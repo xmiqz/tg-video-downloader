@@ -34,9 +34,11 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
+import uuid
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -3858,31 +3860,52 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
                "failed": "✗", "skipped": "→"}
 
 
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+_TASK_ID_LOCK = threading.Lock()
+_TASK_IDS_ISSUED = set()
+
+
+def _validate_task_id(task_id):
+    if not isinstance(task_id, str) or not _TASK_ID_RE.fullmatch(task_id):
+        raise ValueError("任务 ID 格式无效")
+    return task_id
+
+
 def new_task_id():
-    return time.strftime("%Y%m%d_%H%M%S")
+    """Create a sortable, high-entropy ID and avoid IDs already on disk."""
+    root_key = os.path.normcase(str(pathlib.Path(TASK_ROOT).resolve()))
+    with _TASK_ID_LOCK:
+        for _ in range(128):
+            candidate = (
+                time.strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex
+            )
+            issued_key = (root_key, candidate)
+            if issued_key in _TASK_IDS_ISSUED:
+                continue
+            if task_file_path({"id": candidate}).exists():
+                continue
+            _TASK_IDS_ISSUED.add(issued_key)
+            return candidate
+    raise RuntimeError("无法分配唯一任务 ID")
 
 
 def task_file_path(task):
-    return TASK_ROOT / f"{task['id']}.json"
+    tid = _validate_task_id(task.get("id"))
+    return TASK_ROOT / f"{tid}.json"
 
 
-def save_task(task, *, force=False):
+def save_task(task, *, force=False, create_only=False):
     """保存任务清单（T21 防抖合卷 + .bak 轮转）。
 
-    force=False：默认合卷。若该任务正处于合并窗口（冷启动后 1s 内），本次
-    只把最新值入队合并、不阻塞调用方、返回 None；若窗口已关（冷启动），
-    本次同步落盘最新值（durable）后返回 None，保证“冷启动单次写”调用方
-    视角立即可见（兼容既有 保存→load 同进程读）。latest 值胜出；窗口由
-    周期兜底，自最近一次冷启动起 ≤ PERSIST_DEBOUNCE_SECS 必有新写。
-    force=True：走同一有序原子落盘路径并完成 .bak 轮转后同步返回；成功
-    返回 True、失败返回 False（不抛异常）。
+    force=False：默认合卷；force=True：同步等待持久化结果。
+    create_only=True：仅允许原子创建新任务文件；若 ID 已被占用则失败，
+    绝不覆盖已有任务。普通更新仍通过原子 replace 与 .bak 轮转完成。
 
-    并发一致性：入队即 deepcopy 一致快照（锁内），序列化期间调用方改原
-    dict 无影响；force 与合卷走同一通道、按任务 id 只留最新值。
+    并发一致性：入队即 deepcopy 一致快照；同一任务 ID 只保留最新值。
     """
     if force:
-        return _persist_force(task)
-    return _persist_coalesce(task)
+        return _persist_force(task, create_only=create_only)
+    return _persist_coalesce(task, create_only=create_only)
 
 
 # ===================== T21 合卷落盘器（模块级） =====================
