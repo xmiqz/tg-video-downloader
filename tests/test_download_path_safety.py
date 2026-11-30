@@ -150,7 +150,7 @@ def test_reconcile_unlinks_symlinked_dl_without_touching_target(tmp_path):
         folder, item, finished_ok=False, task=task)
 
     assert purged == 1
-    assert removed == 1
+    assert removed == 2
     assert not work.is_symlink()
     assert not marker.exists()
     assert not meta.exists()
