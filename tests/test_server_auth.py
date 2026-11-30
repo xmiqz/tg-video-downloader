@@ -115,8 +115,8 @@ def test_remember_login_survives_restart(tmp_path):
 
     assert result.ok
     token = result.session_token
-    assert token.startswith("r2.")
-    assert token.count(".") == 3
+    assert token.startswith("r3.")
+    assert token.count(".") == 4
     assert result.expires_at == int(now[0] + REMEMBER_SECONDS)
     assert manager.session_valid(token) is True
 
@@ -139,8 +139,8 @@ def test_plain_login_does_not_survive_restart(tmp_path):
 
     assert legacy_call.ok
     assert explicit_call.ok
-    assert not legacy_call.session_token.startswith("r2.")
-    assert not explicit_call.session_token.startswith("r2.")
+    assert not legacy_call.session_token.startswith("r3.")
+    assert not explicit_call.session_token.startswith("r3.")
     assert manager.session_valid(legacy_call.session_token) is True
     assert manager.session_valid(explicit_call.session_token) is True
 
@@ -177,14 +177,14 @@ def test_tampered_and_malformed_remember_tokens_fail(tmp_path):
     manager = _configured_manager(tmp_path, now)
     result = manager.login(GOOD_PASSWORD, "k", remember=True)
     token = result.session_token
-    _, expires, ua8, signature = token.split(".")
+    _, expires, ua8, jti, signature = token.split(".")
 
     flipped = ("1" if signature[0] != "1" else "0") + signature[1:]
-    assert manager.session_valid(f"r2.{expires}.{ua8}.{flipped}") is False
+    assert manager.session_valid(f"r3.{expires}.{ua8}.{jti}.{flipped}") is False
     assert manager.session_valid(
-        f"r2.{int(expires) + 1}.{ua8}.{signature}") is False
+        f"r3.{int(expires) + 1}.{ua8}.{jti}.{signature}") is False
     assert manager.session_valid(
-        f"r2.{int(expires) - 1}.{ua8}.{signature}") is False
+        f"r3.{int(expires) - 1}.{ua8}.{jti}.{signature}") is False
 
     other_dir = tmp_path / "other-instance"
     other = _configured_manager(other_dir, now)
@@ -196,10 +196,10 @@ def test_tampered_and_malformed_remember_tokens_fail(tmp_path):
     )
     forged_exp = int(now[0] + 86400)
     forged_sig = hmac.new(
-        other_key, f"r2.{forged_exp}.{ua8}".encode("utf-8"), hashlib.sha256
+        other_key, f"r3.{forged_exp}.{ua8}.{jti}".encode("utf-8"), hashlib.sha256
     ).hexdigest()
     assert manager.session_valid(
-        f"r2.{forged_exp}.{ua8}.{forged_sig}") is False
+        f"r3.{forged_exp}.{ua8}.{jti}.{forged_sig}") is False
 
     for malformed in [
         None,
@@ -311,7 +311,7 @@ def test_remember_cookie_end_to_end(tmp_path, monkeypatch):
         assert "samesite=strict" in set_cookie
         assert "path=/" in set_cookie
         token = client.cookies.get(server_auth.COOKIE_NAME)
-    assert token and token.startswith("r2.")
+    assert token and token.startswith("r3.")
 
     # Simulated restart over the same data_dir keeps the session alive.
     app2, _auth2 = make_remote_app(tmp_path, monkeypatch, clock=lambda: now[0])
@@ -370,7 +370,7 @@ def test_plain_cookie_rejected_after_restart_end_to_end(tmp_path, monkeypatch):
         login = client.post("/auth/login", json={"password": GOOD_PASSWORD})
         assert login.status_code == 200
         token = client.cookies.get(server_auth.COOKIE_NAME)
-        assert token and not token.startswith("r2.")
+        assert token and not token.startswith("r3.")
         set_cookie = login.headers["set-cookie"].lower()
         assert "max-age=604800" in set_cookie
         assert "max-age=2592000" not in set_cookie
@@ -401,17 +401,18 @@ def test_T60_followup_remember_token_binds_user_agent(tmp_path):
         GOOD_PASSWORD, "k", remember=True, user_agent=UA_ALICE)
     assert result.ok
     token = result.session_token
-    _, expires, ua8, signature = token.split(".")
-    assert token.startswith("r2.")
+    _, expires, ua8, jti, signature = token.split(".")
+    assert token.startswith("r3.")
     assert ua8 == hashlib.sha256(
         UA_ALICE.encode("utf-8")).hexdigest()[:8]
     assert result.expires_at == int(now[0] + 7 * 86400)
-    # r2 tokens are deterministic: same UA + same second => same token
-    # (stateless design; they are indistinguishable sessions).
+    # r3 sessions must differ even at identical UA and expiry.
     twin = manager.login(
         GOOD_PASSWORD, "k", remember=True, user_agent=UA_ALICE)
     assert twin.ok
-    assert twin.session_token == token
+    assert twin.expires_at == result.expires_at
+    assert twin.session_token != token
+    assert twin.session_token.split(".")[3] != jti
 
     assert manager.session_valid(token, UA_ALICE) is True
     assert manager.session_valid(token, UA_BOB) is False
@@ -471,24 +472,24 @@ def test_T60_followup_forged_and_tampered_tokens_fail(tmp_path):
     result = manager.login(
         GOOD_PASSWORD, "k", remember=True, user_agent=UA_ALICE)
     token = result.session_token
-    _, expires, ua8, signature = token.split(".")
+    _, expires, ua8, jti, signature = token.split(".")
     key = bytes.fromhex(json.loads(
         manager.auth_path.read_text(encoding="utf-8"))["session_key"])
 
     # Forged expires_at (not re-signed) is invalid from every UA.
     assert manager.session_valid(
-        f"r2.{int(expires) + 86400}.{ua8}.{signature}", UA_ALICE) is False
+        f"r3.{int(expires) + 86400}.{ua8}.{jti}.{signature}", UA_ALICE) is False
     # Tampered ua8 (not re-signed) is invalid too.
     assert manager.session_valid(
-        f"r2.{expires}.{ua8[::-1]}.{signature}", UA_ALICE) is False
+        f"r3.{expires}.{ua8[::-1]}.{jti}.{signature}", UA_ALICE) is False
 
     # A perfectly self-consistent token signed with the real key but minted
     # for Bob's browser does not validate from Alice's browser.
     bob_ua8 = hashlib.sha256(UA_BOB.encode("utf-8")).hexdigest()[:8]
     bob_sig = hmac.new(
-        key, f"r2.{expires}.{bob_ua8}".encode("utf-8"), hashlib.sha256
+        key, f"r3.{expires}.{bob_ua8}.{jti}".encode("utf-8"), hashlib.sha256
     ).hexdigest()
-    bob_token = f"r2.{expires}.{bob_ua8}.{bob_sig}"
+    bob_token = f"r3.{expires}.{bob_ua8}.{jti}.{bob_sig}"
     assert manager.session_valid(bob_token, UA_BOB) is True  # sanity
     assert manager.session_valid(bob_token, UA_ALICE) is False
 
@@ -543,12 +544,11 @@ def test_T60_followup_logout_revocation_and_rebuild(tmp_path):
     assert a1.ok and b1.ok
     assert a1.session_token != b1.session_token
 
-    # Same browser, a bit later: r2 tokens are deterministic per
-    # (UA, expires_at), so a different second mints a distinct token.
-    now[0] += 120
+    # Same browser, same second: the signed jti alone separates sessions.
     a2 = manager.login(
         GOOD_PASSWORD, "k", remember=True, user_agent=UA_ALICE)
     assert a2.ok
+    assert a2.expires_at == a1.expires_at
     assert a2.session_token != a1.session_token
 
     manager.logout(a1.session_token, UA_ALICE)
@@ -594,7 +594,7 @@ def test_T60_followup_plain_session_is_not_ua_bound(tmp_path):
         GOOD_PASSWORD, "k", remember=False, user_agent=UA_ALICE)
     assert result.ok
     token = result.session_token
-    assert not token.startswith("r2.")
+    assert not token.startswith("r3.")
 
     # In-memory sessions are exact-match keys; the UA argument is irrelevant.
     assert manager.session_valid(token, UA_ALICE) is True
@@ -621,7 +621,7 @@ def test_T60_followup_end_to_end_ua_mismatch_returns_401(tmp_path, monkeypatch):
         assert "max-age=604800" in set_cookie
         assert "max-age=2592000" not in set_cookie
         token = client.cookies.get(server_auth.COOKIE_NAME)
-    assert token and token.startswith("r2.")
+    assert token and token.startswith("r3.")
 
     # Same UA on a fresh app instance (simulated restart) stays authorized.
     app2, _auth2 = make_remote_app(tmp_path, monkeypatch, clock=lambda: now[0])
@@ -680,7 +680,7 @@ def test_T60_followup_end_to_end_logout_binding(tmp_path, monkeypatch):
         )
         assert login.status_code == 200
         token = client.cookies.get(server_auth.COOKIE_NAME)
-    assert token and token.startswith("r2.")
+    assert token and token.startswith("r3.")
 
     app2, _auth2 = make_remote_app(tmp_path, monkeypatch, clock=lambda: now[0])
     with TestClient(app2) as client:
@@ -732,3 +732,68 @@ def test_T60_followup_end_to_end_logout_binding(tmp_path, monkeypatch):
     ids = [entry["id"] for entry in data["revoked_sessions"]]
     assert hashlib.sha256(token.encode("utf-8")).hexdigest() in ids
     assert hashlib.sha256(forged.encode("utf-8")).hexdigest() not in ids
+
+
+def test_r3_jti_tampering_does_not_revoke_or_authenticate(tmp_path):
+    now = [1_000.0]
+    manager = _configured_manager(tmp_path, now)
+    token = manager.login(GOOD_PASSWORD, "k", remember=True,
+                          user_agent=UA_ALICE).session_token
+    version, expiry, ua8, jti, sig = token.split(".")
+    changed_jti = ("A" if jti[0] != "A" else "B") + jti[1:]
+    for altered in (
+        f"{version}.{expiry}.{ua8}.{changed_jti}.{sig}",
+        f"{version}.0{expiry}.{ua8}.{jti}.{sig}",
+        f"{version}.{expiry}.{ua8}.{jti[:-1]}.{sig}",
+        f"{version}.{expiry}.{ua8}.{'!' * 43}.{sig}",
+        f"{version}.{expiry}.{ua8}.{jti}.{sig}extra",
+        f"{version}.{expiry}.{ua8}.{jti}.{sig}\ud800",
+    ):
+        assert not manager.session_valid(altered, UA_ALICE)
+        manager.logout(altered, UA_ALICE)
+    assert manager.session_valid(token, UA_ALICE)
+    assert json.loads(manager.auth_path.read_text(encoding="utf-8"))[
+        "revoked_sessions"] == []
+
+
+def test_legacy_r2_compatibility_expiry_and_revocation(tmp_path):
+    now = [1_000.0]
+    manager = _configured_manager(tmp_path, now)
+    data = json.loads(manager.auth_path.read_text(encoding="utf-8"))
+    key = bytes.fromhex(data["session_key"])
+
+    def legacy_token(expiry):
+        ua8 = hashlib.sha256(UA_ALICE.encode("utf-8")).hexdigest()[:8]
+        payload = f"r2.{expiry}.{ua8}"
+        sig = hmac.new(key, payload.encode("ascii"), hashlib.sha256).hexdigest()
+        return f"{payload}.{sig}"
+
+    expiry = int(now[0]) + 100
+    legacy = legacy_token(expiry)
+    revoked_legacy = legacy_token(expiry + 1)
+    # Simulate a revocation already written by the old implementation.
+    data["revoked_sessions"] = [{
+        "id": hashlib.sha256(revoked_legacy.encode("utf-8")).hexdigest(),
+        "expires_at": expiry + 1,
+    }]
+    manager.auth_path.write_text(json.dumps(data), encoding="utf-8")
+    manager = AuthManager(tmp_path, iterations=1000, clock=lambda: now[0])
+    assert manager.session_valid(legacy, UA_ALICE)
+    assert not manager.session_valid(legacy, UA_BOB)
+    assert not manager.session_valid(revoked_legacy, UA_ALICE)
+    fresh = manager.login(GOOD_PASSWORD, "k", remember=True,
+                          user_agent=UA_ALICE).session_token
+    assert fresh.startswith("r3.")
+    manager.logout(legacy, UA_BOB)
+    # A different spelling of the signed expiry must not evade revocation.
+    alias = legacy.replace(f"r2.{expiry}.", f"r2.0{expiry}.", 1)
+    assert not manager.session_valid(alias, UA_ALICE)
+    restarted = AuthManager(tmp_path, iterations=1000, clock=lambda: now[0])
+    assert not restarted.session_valid(legacy, UA_ALICE)
+    assert not restarted.session_valid(revoked_legacy, UA_ALICE)
+    assert restarted.session_valid(fresh, UA_ALICE)
+    unrevoked = legacy_token(expiry + 2)
+    assert restarted.session_valid(unrevoked, UA_ALICE)
+    now[0] = expiry + 2
+    assert not restarted.session_valid(unrevoked, UA_ALICE)
+    assert restarted.session_valid(fresh, UA_ALICE)
