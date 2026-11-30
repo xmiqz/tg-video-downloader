@@ -3481,6 +3481,27 @@ def _application_dependencies():
     )
 
 
+def get_active_session(task_id):
+    """Compatibility service lookup for a live session."""
+    return ACTIVE_SESSIONS.get(task_id)
+
+
+def is_task_active(task_id):
+    return task_id in ACTIVE_SESSIONS
+
+
+def is_task_moving(task_id):
+    return task_id in MOVING_TASKS
+
+
+def any_task_moving():
+    return bool(MOVING_TASKS)
+
+
+def get_session_tombstone(task_id):
+    return SESSION_TOMBSTONES.get(task_id)
+
+
 def active_states():
     return application_service.active_states(deps=_application_dependencies())
 
@@ -3903,40 +3924,9 @@ async def item_manage_flow(client, task):
         if not ask_yesno("将同时删除本地文件，确定移除所选条目？", True):
             print(paint(" 已取消", DIM))
         else:
-            for ti in task["items"]:
-                if item_key(ti) in keys:
-                    try:
-                        target = taskport.resolve_item_path(
-                            task["folder"], ti["name"])
-                    except ValueError:
-                        continue
-                    artifacts = [
-                        target,
-                        pathlib.Path(str(target) + ".dl"),
-                        pathlib.Path(str(target) + ".dl.meta"),
-                    ]
-                    marker_prefix = target.name + ".dl.part"
-                    try:
-                        with os.scandir(target.parent) as entries:
-                            artifacts.extend(
-                                pathlib.Path(entry.path) for entry in entries
-                                if entry.name.startswith(marker_prefix)
-                                and entry.name.endswith(".done")
-                            )
-                    except OSError:
-                        pass
-                    for artifact in artifacts:
-                        try:
-                            if taskport.is_reparse_point(artifact):
-                                if os.name == "nt" and artifact.is_dir():
-                                    os.rmdir(artifact)
-                                else:
-                                    os.remove(artifact)
-                            elif artifact.is_file():
-                                os.remove(artifact)
-                        except OSError:
-                            pass
-            print(f"已移除 {remove_items(task, keys)} 个条目并删除文件")
+            n = file_service.remove_task_media(
+                task, keys, item_key=item_key, remove_items=remove_items)
+            print(f"已移除 {n} 个条目并删除文件")
     elif act == "5":
         n = 0
         for ti in task["items"]:
