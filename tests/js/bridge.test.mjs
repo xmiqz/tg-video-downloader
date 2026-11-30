@@ -101,9 +101,14 @@ function makeHarness(opts) {
     fetch: (url, init) => {
       calls.push({ url, init });
       if (o.fetchImpl) return o.fetchImpl(url, init);
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({ ok: true }),
+        text: async () => JSON.stringify({ ok: true }),
+      });
     },
     WebSocket: FakeWS,
+    AbortController,
     Event: FakeEvent,
     CustomEvent: FakeCustomEvent,
     setTimeout: (fn, ms) => { const id = ++seq; timers.push({ id, fn, ms }); return id; },
@@ -212,7 +217,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   // 非 2xx + 体含 error
   let h = makeHarness({
     hash: "#/tasks&t=t1",
-    fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ ok: false, error: "参数不合法" }) }),
+    fetchImpl: async () => ({
+      ok: false, status: 400,
+      json: async () => ({ ok: false, error: "参数不合法" }),
+      text: async () => JSON.stringify({ ok: false, error: "参数不合法" }),
+    }),
   });
   await h.settle();
   eq(await msgOf(h.win.pywebview.api.bad()), "参数不合法", "非 2xx 取体 error 作为 Error.message");
@@ -220,7 +229,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   // 非 2xx + 体不可解析
   h = makeHarness({
     hash: "#/tasks&t=t1",
-    fetchImpl: async () => ({ ok: false, status: 503, json: async () => { throw new Error("not json"); } }),
+    fetchImpl: async () => ({
+      ok: false, status: 503,
+      json: async () => { throw new Error("not json"); },
+      text: async () => "upstream unavailable",
+    }),
   });
   await h.settle();
   eq(await msgOf(h.win.pywebview.api.bad()), "HTTP 503", "体不可解析 -> HTTP <status>");
@@ -237,7 +250,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   h = makeHarness({
     fetchImpl: async (url) => {
       if (url === "/auth/status") return { ok: true, status: 200, json: async () => ({ authenticated: true }) };
-      return { ok: false, status: 401, json: async () => ({ ok: false, error: "未登录" }) };
+      return {
+        ok: false, status: 401,
+        json: async () => ({ ok: false, error: "未登录" }),
+        text: async () => JSON.stringify({ ok: false, error: "未登录" }),
+      };
     },
   });
   await h.settle();
@@ -292,6 +309,139 @@ test("TR1-D [回归 V2-D1] 未列入事件一律只 debug（含原型链键名�
     h.push({ event: name, params: [{ x: 1 }] });
     ok(h.logs.debug.length > 0, "事件名 " + name + " 属未列入，应只 console.debug");
   }
+});
+
+
+test("TR1-B2 RPC 默认/按方法/按调用覆盖超时，并区分 timeout", async () => {
+  const pendingFetch = (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener("abort", () => {
+      const error = new Error("aborted");
+      error.name = "AbortError";
+      reject(error);
+    }, { once: true });
+  });
+  const h = makeHarness({
+    hash: "#/tasks&t=timeout-token",
+    fetchImpl: pendingFetch,
+  });
+  await h.settle();
+
+  const timed = h.win.pywebview.api.long_call();
+  await h.settle();
+  eq(h.peek(), 30000, "普通 RPC 默认 30 秒超时");
+  h.flush();
+  const timeoutError = await timed.catch((error) => error);
+  eq(timeoutError.name, "RpcTimeoutError", "超时使用独立错误类型");
+  eq(timeoutError.code, "timeout", "超时错误码明确");
+  eq(timeoutError.timeoutMs, 30000, "超时错误包含实际阈值");
+
+  const methodOverride = h.win.pywebview.api.choose_folder();
+  await h.settle();
+  eq(h.peek(), 660000, "choose_folder 超时略长于后端原生对话框上限");
+  const methodController = new AbortController();
+  const callerOverride = h.win.pywebview.rpc(
+    "long_call", [], { timeoutMs: 1234, signal: methodController.signal });
+  await h.settle();
+  eq(h.peek(), 660000, "并行请求仍保留各自的计时器");
+  ok(h.timers.some((item) => item.ms === 1234), "调用方可覆盖方法默认超时");
+  methodController.abort();
+  const cancelledOverride = await callerOverride.catch((error) => error);
+  eq(cancelledOverride.code, "cancelled", "调用方取消与超时区分");
+
+  // Page teardown cancels any remaining in-flight requests.
+  h.win.dispatchEvent({ type: "pagehide" });
+  const folderError = await methodOverride.catch((error) => error);
+  eq(folderError.code, "page_unload", "页面卸载取消未完成请求");
+});
+
+test("TR1-B3 RPC 响应体异常：空体、非 JSON、204 与读取失败", async () => {
+  let h = makeHarness({
+    hash: "#/tasks&t=response-token",
+    fetchImpl: async () => ({
+      ok: true, status: 200, text: async () => "  ",
+    }),
+  });
+  await h.settle();
+  let error = await h.win.pywebview.api.empty().catch((e) => e);
+  eq(error.name, "RpcResponseError", "空成功响应属于响应协议错误");
+  eq(error.code, "empty_response", "空响应错误码明确");
+
+  h = makeHarness({
+    hash: "#/tasks&t=response-token",
+    fetchImpl: async () => ({
+      ok: true, status: 200, text: async () => "<html>proxy error</html>",
+    }),
+  });
+  await h.settle();
+  error = await h.win.pywebview.api.not_json().catch((e) => e);
+  eq(error.code, "invalid_response", "成功状态下非 JSON 响应被拒绝");
+
+  h = makeHarness({
+    hash: "#/tasks&t=response-token",
+    fetchImpl: async () => ({ ok: true, status: 204, text: async () => "" }),
+  });
+  await h.settle();
+  eq(await h.win.pywebview.api.no_content(), null, "HTTP 204 按空成功返回 null");
+
+  h = makeHarness({
+    hash: "#/tasks&t=response-token",
+    fetchImpl: async () => ({
+      ok: true, status: 200,
+      text: async () => { throw new Error("connection reset while reading"); },
+    }),
+  });
+  await h.settle();
+  error = await h.win.pywebview.api.read_failure().catch((e) => e);
+  eq(error.code, "response_read_error", "响应体读取中断有独立错误码");
+});
+
+test("TR1-B4 RPC 调用方 AbortSignal 取消立即中止 fetch", async () => {
+  const h = makeHarness({
+    hash: "#/tasks&t=abort-token",
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => {
+        const error = new Error("aborted");
+        error.name = "AbortError";
+        reject(error);
+      }, { once: true });
+    }),
+  });
+  await h.settle();
+  const controller = new AbortController();
+  const request = h.win.pywebview.rpc(
+    "slow_operation", [1], { signal: controller.signal, timeoutMs: 5000 });
+  await h.settle();
+  controller.abort();
+  const error = await request.catch((e) => e);
+  eq(error.name, "RpcAbortError", "用户取消错误类型独立");
+  eq(error.code, "cancelled", "用户取消错误码明确");
+  eq(error.method, "slow_operation", "错误携带 RPC 方法名");
+});
+
+
+test("TR1-B5 RPC 超时覆盖响应体读取阶段", async () => {
+  const h = makeHarness({
+    hash: "#/tasks&t=body-timeout-token",
+    fetchImpl: async (_url, init) => ({
+      ok: true,
+      status: 200,
+      text: () => new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("body read aborted");
+          error.name = "AbortError";
+          reject(error);
+        }, { once: true });
+      }),
+    }),
+  });
+  await h.settle();
+  const request = h.win.pywebview.api.slow_body();
+  await h.settle();
+  eq(h.peek(), 30000, "收到响应头后超时计时仍然有效");
+  h.flush();
+  const error = await request.catch((e) => e);
+  eq(error.name, "RpcTimeoutError", "响应体读取挂起也归类为超时");
+  eq(error.code, "timeout", "响应体读取超时使用稳定错误码");
 });
 
 // ---------------------------------------------------------------- D. WS
