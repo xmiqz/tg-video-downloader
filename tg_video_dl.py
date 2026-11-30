@@ -49,6 +49,21 @@ from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
 import taskport
+from tvd_download_errors import DeterministicDownloadError
+from tvd_media import (
+    _scan_boxes_file, _copy_range, _patch_chunk_offsets, faststart_mp4,
+)
+from tvd_search_filters import (
+    SEARCH_MODES, parse_keywords, kw_match, fuzzy_term_hit, advanced_match,
+    _parse_date, _date_in_range,
+)
+from tvd_resume import (
+    RESUME_MANIFEST_VERSION,
+    _resume_identity as _resume_identity_impl,
+    _resume_manifest_payload, _resume_manifest_matches, _resume_marker_payload,
+    _read_resume_json, _write_resume_json, _remove_resume_file,
+    prepare_resume_state,
+)
 
 # 程序所在目录：打包后是 exe 目录，开发态是脚本目录
 if getattr(sys, "frozen", False):
@@ -1082,35 +1097,6 @@ class KeyWatch:
 
 # ---------------- 扫描 ----------------
 
-def parse_keywords(raw):
-    """关键词串 → (包含词, 排除词)。逗号分隔；词首 - 表示排除。
-
-    例：'4K,预告片,-广告' → (['4k','预告片'], ['广告'])
-    """
-    includes, excludes = [], []
-    for tok in re.split(r"[,，]", (raw or "").strip()):
-        tok = tok.strip()
-        if not tok:
-            continue
-        if tok.startswith("-"):
-            w = tok[1:].strip()
-            if w:
-                excludes.append(w.lower())
-        else:
-            includes.append(tok.lower())
-    return includes, excludes
-
-
-def kw_match(text, includes, excludes):
-    """大小写不敏感子串匹配：包含词命中任一即可，排除词命中任一即否决"""
-    t = (text or "").lower()
-    if includes and not any(w in t for w in includes):
-        return False
-    if excludes and any(w in t for w in excludes):
-        return False
-    return True
-
-
 MAX_LOCAL_SCAN = 5000     # 本地兜底扫描条数上限
 HARD_SCAN_CAP = 100000    # 指定起始日期时的绝对安全上限，防止超大频道失控
 
@@ -1134,87 +1120,6 @@ SEARCH_PHASE_TEXT = {
 
 SRC_CHANNEL = "频道"
 SRC_COMMENT = "评论"
-
-SEARCH_MODES = {
-    "phrase": "精确短语",
-    "all": "包含全部词",
-    "any": "包含任一词",
-    "fuzzy": "模糊匹配",
-    "regex": "正则表达式",
-}
-
-
-def fuzzy_term_hit(t, term):
-    """模糊判断 term 是否近似出现在文本 t（均已小写）。
-    短词直接子串；长词用滑窗相似度，避免全量两两比较。"""
-    if not term:
-        return True
-    if term in t:
-        return True
-    if len(term) <= 2 or len(t) < 2:
-        return False
-    sm = difflib.SequenceMatcher(None, term, autojunk=False)
-    if len(term) >= len(t):
-        sm.set_seq2(t)
-        return sm.ratio() >= 0.72
-    L = len(term)
-    step = max(1, L // 3)
-    best = 0.0
-    for i in range(0, len(t) - L + 1, step):
-        sm.set_seq2(t[i:i + L])
-        r = sm.ratio()
-        if r >= 0.72:
-            return True
-        if r > best:
-            best = r
-    return best >= 0.72
-
-
-def advanced_match(text, terms, mode, excludes, raw=""):
-    """高级文本匹配。terms 为包含词（小写），excludes 为排除词。"""
-    t = (text or "").lower()
-    if excludes and any(w in t for w in excludes):
-        return False
-    if not terms:
-        return True
-    if mode == "phrase":
-        return (raw or "").strip().lower() in t
-    if mode == "all":
-        return all(w in t for w in terms)
-    if mode == "any":
-        return any(w in t for w in terms)
-    if mode == "regex":
-        try:
-            return re.search(raw, text or "", re.IGNORECASE) is not None
-        except re.error:
-            return False
-    if mode == "fuzzy":
-        return any(fuzzy_term_hit(t, w) for w in terms)
-    return any(w in t for w in terms)
-
-
-def _parse_date(s):
-    s = (s or "").strip()
-    if not s:
-        return None
-    try:
-        import datetime as _dt
-        return _dt.datetime.combine(
-            _dt.date.fromisoformat(s), _dt.time(), tzinfo=_dt.timezone.utc
-        )
-    except Exception:
-        return None
-
-
-def _date_in_range(dt, dfrom, dto):
-    if dt is None:
-        return True   # 无日期的不因其被滤掉
-    if dfrom and dt < dfrom:
-        return False
-    if dto and dt > dto:
-        return False
-    return True
-
 
 async def get_discuss_entity(client, entity):
     """取频道关联的讨论组（评论区），无则 None"""
@@ -2040,150 +1945,6 @@ def snippet_with_hits(text, includes, excludes, width=180):
 
 
 # ---------------- MP4 快速起播（moov 前置，无损） ----------------
-
-def _scan_boxes_file(f, start, end):
-    """流式枚举文件 [start,end) 内顶层 box：(type, start, header_len, end)。
-    只读取 box 头，不读 box 内容。结构非法返回 None。"""
-    out = []
-    off = start
-    while off + 8 <= end:
-        f.seek(off)
-        hdr = f.read(16)
-        if len(hdr) < 8:
-            return None
-        size, btype = struct.unpack(">I4s", hdr[:8])
-        hlen = 8
-        if size == 1:
-            if len(hdr) < 16:
-                return None
-            size = struct.unpack(">Q", hdr[8:16])[0]
-            hlen = 16
-        elif size == 0:
-            size = end - off
-        box_end = off + size
-        if size < hlen or box_end > end:
-            return None
-        out.append((btype, off, hlen, box_end))
-        off = box_end
-    if off != end:
-        return None
-    return out
-
-
-def _copy_range(fsrc, fdst, start, end):
-    """把文件 [start,end) 区间按 8MB 块复制到输出"""
-    fsrc.seek(start)
-    remaining = end - start
-    while remaining:
-        chunk = fsrc.read(min(remaining, 8 * 1024 * 1024))
-        if not chunk:
-            raise IOError("读取源文件时提前结束")
-        fdst.write(chunk)
-        remaining -= len(chunk)
-
-
-def _patch_chunk_offsets(buf, start, end, delta):
-    """递归容器 box，给 stco/co64 中的每个 chunk 偏移加 delta（就地改写）。"""
-    off = start
-    while off + 8 <= end:
-        size, btype = struct.unpack_from(">I4s", buf, off)
-        hlen = 8
-        if size == 1:
-            size = struct.unpack_from(">Q", buf, off + 8)[0]
-            hlen = 16
-        ds, box_end = off + hlen, off + size
-        if size < hlen or box_end > end:
-            break
-        if btype in (b"trak", b"mdia", b"minf", b"stbl"):
-            _patch_chunk_offsets(buf, ds, box_end, delta)
-        elif btype == b"stco":
-            n = struct.unpack_from(">I", buf, ds + 4)[0]
-            for k in range(n):
-                p = ds + 8 + 4 * k
-                struct.pack_into(
-                    ">I", buf, p,
-                    struct.unpack_from(">I", buf, p)[0] + delta
-                )
-        elif btype == b"co64":
-            n = struct.unpack_from(">I", buf, ds + 4)[0]
-            for k in range(n):
-                p = ds + 8 + 8 * k
-                struct.pack_into(
-                    ">Q", buf, p,
-                    struct.unpack_from(">Q", buf, p)[0] + delta
-                )
-        off = box_end
-
-
-def faststart_mp4(path):
-    """把 MP4 的 moov 移到首个 mdat 之前并重写 chunk 偏移（不重编码）。
-
-    moov 已在 mdat 前、非标准/复杂结构时保持原样、返回 False；
-    完成重排返回 True。整个过程先写 .tmp 再原子替换，失败不破坏原文件。
-    """
-    file_size = os.path.getsize(path)
-    tmp = path + ".tmp"
-    try:
-        with open(path, "rb") as f:
-            head = f.read(min(file_size, 32))
-            if len(head) < 8 or head[4:8] != b"ftyp":
-                return False
-            boxes = _scan_boxes_file(f, 0, file_size)
-            if not boxes:
-                return False
-            moov_idx = [i for i, b in enumerate(boxes) if b[0] == b"moov"]
-            mdat_idx = [i for i, b in enumerate(boxes) if b[0] == b"mdat"]
-            if len(moov_idx) != 1 or len(mdat_idx) != 1:
-                return False  # 缺 moov/mdat 或多 mdat 的复杂结构不处理
-            mi, di = moov_idx[0], mdat_idx[0]
-            _, mo_start, mo_hlen, mo_end = boxes[mi]
-            _, mdat_start, _, mdat_end = boxes[di]
-            if mo_end <= mdat_start:
-                return False  # moov 本来就在前面，无需处理
-
-            # 新排列：原顺序去掉 moov，插到第一个 mdat 之前
-            new_order = [b for b in boxes if b[0] != b"moov"]
-            insert_at = next(i for i, b in enumerate(new_order) if b[0] == b"mdat")
-            new_order.insert(insert_at, boxes[mi])
-
-            # 计算每个 box 的新起点与字节位移
-            pos = 0
-            layout = []
-            delta_by_start = {}
-            for btype, o, hlen, e in new_order:
-                delta_by_start[o] = pos - o
-                layout.append((btype, o, hlen, e, pos))
-                pos += e - o
-            if pos != file_size:
-                return False
-            mdat_delta = delta_by_start[mdat_start]
-
-            # 只读 moov 本体（通常 1–2MB），改写其中 chunk 偏移
-            f.seek(mo_start + mo_hlen)
-            moov_buf = bytearray(f.read(mo_end - mo_start - mo_hlen))
-            _patch_chunk_offsets(moov_buf, 0, len(moov_buf), mdat_delta)
-
-            with open(tmp, "wb") as out:
-                for btype, o, hlen, e, new_pos in layout:
-                    if btype == b"moov":
-                        # 原 box 头 + 改写后的 body
-                        f.seek(o)
-                        out.write(f.read(mo_hlen))
-                        out.write(moov_buf)
-                    else:
-                        _copy_range(f, out, o, e)
-        # 源文件句柄已关闭，Windows 上才能原子替换
-        if os.path.getsize(tmp) != file_size:
-            raise IOError("重排后大小不符")
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-    return True
-
 
 async def _faststart_mp4_async(path):
     """Run MP4 relocation off-loop and drain its worker before cancellation.
@@ -3161,132 +2922,14 @@ def _ctl_or_abort(ctl, state):
     return None
 
 
-RESUME_MANIFEST_VERSION = 1
-
-
 def _resume_identity(task, msg_id, src, name):
-    """Stable task/media identity for a resumable temporary download."""
-    task = task if isinstance(task, dict) else {}
-    try:
-        msg_id = int(msg_id)
-    except (TypeError, ValueError):
-        msg_id = str(msg_id)
-    return {
-        "task_id": str(task.get("id") or ""),
-        "channel": str(task.get("channel") or ""),
-        "source": str(src or SRC_CHANNEL),
-        "message_id": msg_id,
-        "name": os.path.basename(str(name)),
-    }
-
-
-def _resume_manifest_payload(identity, size, part_size, part_count,
-                             generation):
-    return {
-        "version": RESUME_MANIFEST_VERSION,
-        "generation": generation,
-        "identity": identity,
-        "size": size,
-        "part_size": part_size,
-        "part_count": part_count,
-    }
-
-
-def _resume_manifest_matches(manifest, identity, size, part_size,
-                             part_count):
-    if not isinstance(manifest, dict):
-        return False
-    generation = manifest.get("generation")
-    return (
-        manifest.get("version") == RESUME_MANIFEST_VERSION
-        and isinstance(generation, str)
-        and len(generation) == 32
-        and all(c in "0123456789abcdef" for c in generation)
-        and manifest.get("identity") == identity
-        and manifest.get("size") == size
-        and manifest.get("part_size") == part_size
-        and manifest.get("part_count") == part_count
-    )
-
-
-def _resume_marker_payload(manifest, part_index, offset, length):
-    return {
-        "version": RESUME_MANIFEST_VERSION,
-        "generation": manifest["generation"],
-        "identity": manifest["identity"],
-        "size": manifest["size"],
-        "part_size": manifest["part_size"],
-        "part_count": manifest["part_count"],
-        "part_index": part_index,
-        "offset": offset,
-        "length": length,
-    }
-
-
-def _read_resume_json(path):
-    try:
-        with open(path, "r", encoding="utf-8") as stream:
-            value = json.load(stream)
-        return value if isinstance(value, dict) else None
-    except (OSError, ValueError, TypeError, UnicodeError):
-        return None
-
-
-def _write_resume_json(path, payload):
-    """Write a small resume record durably; partial JSON is rejected on read."""
-    if taskport.is_reparse_point(path):
-        raise DeterministicDownloadError(
-            "续传标记不能写入符号链接或重解析点")
-    with open(path, "w", encoding="utf-8") as stream:
-        json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
-                  separators=(",", ":"))
-        stream.flush()
-        os.fsync(stream.fileno())
-
-
-def _remove_resume_file(path):
-    try:
-        os.remove(path)
-        return True
-    except OSError:
-        return False
+    return _resume_identity_impl(task, msg_id, src, name,
+                                 default_source=SRC_CHANNEL)
 
 
 def _prepare_resume_state(work, ranges, identity, size):
-    """Validate the .dl generation or start a fresh generation safely."""
-    meta_path = work + ".meta"
-    if taskport.is_reparse_point(work):
-        raise DeterministicDownloadError(
-            "临时下载文件不能是符号链接或重解析点")
-    if taskport.is_reparse_point(meta_path):
-        raise DeterministicDownloadError(
-            "续传 manifest 不能是符号链接或重解析点")
-    part_count = len(ranges)
-    try:
-        work_ok = os.path.isfile(work) and os.path.getsize(work) == size
-    except OSError:
-        work_ok = False
-    manifest = _read_resume_json(meta_path) if work_ok else None
-    if not _resume_manifest_matches(
-            manifest, identity, size, PART, part_count):
-        # Old zero-byte markers, markers from another media item, and markers
-        # from a previous .dl incarnation are never trusted in a new generation.
-        for old_mark in glob.glob(glob.escape(work) + ".part*.done"):
-            if taskport.is_reparse_point(old_mark):
-                raise DeterministicDownloadError(
-                    "分片标记不能是符号链接或重解析点")
-            _remove_resume_file(old_mark)
-        if not work_ok:
-            _remove_resume_file(meta_path)
-            with open(work, "wb") as stream:
-                stream.truncate(size)
-                stream.flush()
-                os.fsync(stream.fileno())
-        generation = os.urandom(16).hex()
-        manifest = _resume_manifest_payload(
-            identity, size, PART, part_count, generation)
-        _write_resume_json(meta_path, manifest)
-    return manifest
+    # The engine owns shard size; the resume module is independent of it.
+    return prepare_resume_state(work, ranges, identity, size, part_size=PART)
 
 
 async def parallel_download(client, item, target, ctl, state=None):
@@ -3621,11 +3264,6 @@ async def simple_download(client, item, target, ctl, state=None):
 
 
 # ============ T22 重试分类公共件（FR-9 / AC-6，refresh/download 邻域） ============
-
-class DeterministicDownloadError(Exception):
-    """永久无效下载错误（消息已删除/无文档/评论组不可用）：
-    重试无意义，download_one 收到即零 sleep 快失败（§2 契约）。"""
-
 
 def _validate_download_target(target, item, state=None):
     """Revalidate the final filename and canonical path immediately pre-I/O."""
