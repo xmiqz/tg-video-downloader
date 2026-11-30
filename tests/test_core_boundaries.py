@@ -18,6 +18,9 @@ import tvd_messages as messages
 import tvd_storage as storage
 import tvd_reconcile as reconcile
 import tvd_files as files
+import tvd_application as application
+import tvd_persistence as persistence
+import tvd_download_ui as download_ui
 from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
@@ -550,3 +553,97 @@ def test_file_move_service_conflict_and_resume_without_engine(tmp_path):
     assert not (src / "one.mp4").exists()
     assert (dst / "one.mp4").read_bytes() == b"1234"
     assert saved == [str(dst)] and not moving
+
+
+def test_application_registry_lifecycle_without_engine():
+    from dataclasses import fields
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected application dependency")
+
+    class Monitor:
+        def __init__(self, planned, parallel, channel, vt):
+            self.phase = None
+
+        async def set_phase(self, phase, detail=""):
+            self.phase = phase
+
+    class Session:
+        def __init__(self, task, mon, loop):
+            self.task = task
+            self.task_id = task["id"]
+            self.mon = mon
+
+        def state(self):
+            return {"task_id": self.task_id, "phase": self.mon.phase}
+
+    active, tombstones, moving, saves = {}, {}, set(), []
+    kwargs = {f.name: unused for f in fields(application.ApplicationDependencies)}
+    kwargs.update(monitor=Monitor, session=Session, active_sessions=active,
+                  tombstones=tombstones, moving_tasks=moving, tombstone_ttl=3,
+                  save_task=lambda task, **kw: saves.append((task["id"], kw)),
+                  default_source="频道")
+    deps = application.ApplicationDependencies(**kwargs)
+    task = {"id": "t", "items": [
+        {"msg": 1, "name": "one.mp4", "size": 4, "status": "pending"}]}
+    plan = application.build_planned(task, None, {"pending"}, deps=deps)
+    assert plan[0]["src"] == "频道"
+
+    async def run():
+        moving.add("t")
+        with pytest.raises(RuntimeError):
+            await application.open_download_session(None, task, plan, 1,
+                                                    deps=deps)
+        moving.clear()
+        sess = await application.open_download_session(None, task, plan, 1,
+                                                       deps=deps)
+        assert active["t"] is sess
+        assert application.any_active(deps=deps)
+        assert await application.open_download_session(
+            None, task, plan, 1, deps=deps) is None
+        await application.close_session("t", "done", "", deps=deps)
+        assert not application.any_active(deps=deps)
+        assert application.active_states(deps=deps) == [
+            {"task_id": "t", "phase": "done"}]
+        assert saves == [("t", {"force": True})]
+
+    asyncio.run(run())
+
+
+def test_persistence_writer_instances_and_snapshot_isolation():
+    first, second = [], []
+    writer = persistence.PersistenceWriter(
+        write_one=lambda task, force: first.append(task) or True,
+        debounce_secs=lambda: 0.01, max_wait_secs=lambda: 1)
+    other = persistence.PersistenceWriter(
+        write_one=lambda task, force: second.append(task) or True,
+        debounce_secs=lambda: 0.01, max_wait_secs=lambda: 1)
+    try:
+        task = {"id": "same", "items": [{"size": 1}]}
+        assert writer.force(task)
+        task["items"][0]["size"] = 2
+        assert other.force(task)
+        assert first == [{"id": "same", "items": [{"size": 1}]}]
+        assert second == [{"id": "same", "items": [{"size": 2}]}]
+        assert writer.seq == other.seq == 1
+    finally:
+        writer.reset()
+        other.reset()
+    assert not writer.thread.is_alive() and not other.thread.is_alive()
+
+
+def test_terminal_key_adapter_wakes_abort():
+    async def run():
+        keys = SimpleNamespace(**{name: asyncio.Event() for name in
+                                 ("abort", "skip", "pause", "remove", "resume")})
+        sess = SimpleNamespace(abort=asyncio.Event(), wake=asyncio.Event(),
+                               ctls={}, paused={})
+        keys.abort.set()
+        t = asyncio.create_task(download_ui.translate_keys(sess, keys))
+        try:
+            await asyncio.wait_for(sess.wake.wait(), 1)
+            assert sess.abort.is_set() and not keys.abort.is_set()
+        finally:
+            t.cancel()
+            await asyncio.gather(t, return_exceptions=True)
+    asyncio.run(run())
