@@ -52,6 +52,9 @@ import taskport
 from tvd_download_errors import DeterministicDownloadError
 import tvd_retry as retry_policy
 import tvd_transfer as transfer_engine
+import tvd_download as download_orchestration
+import tvd_session as session_runtime
+import tvd_scheduler as download_scheduler
 from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
 from tvd_integrity import (
     DOWNLOAD_META_DIR, DOWNLOAD_META_VERSION, _validate_download_target,
@@ -3087,272 +3090,38 @@ async def refresh_record(client, sess, item):
 
 
 async def download_one(client, item, target, ctl, state=None):
-    """返回 ok / skipped / skip-exists / paused / removed / ('fail', reason)
-
-    T22 重试分类（§2 行为契约，入口/返回词表与现状一致）：
-      - flood：严格等待（UI 走 mon.enter_flood；无 mon 时句柄 sleep
-        seconds+1），不消耗任何重试预算，等待后原 attempt 重新执行；
-      - reference：独立刷新预算（单条上限 FILE_REFRESH_MAX=3），成功
-        刷新后重下且不占瞬时次数；第 4 次过期=确定性失败；刷新动作
-        异常按分类落入 deterministic（立即失败）/transient（占一次
-        瞬时预算并按退避）口径；
-      - deterministic：立即 fail（零 sleep）；
-      - transient：RETRY_BACKOFF 3/6/12 封顶 12s，总尝试次数=有效
-        retries（默认 RETRIES=3；params.retries 0..8 任务级可配，
-        cfg['retries'] 全局可选），上限即 failed（不自动重入队）。
-    机读日志前缀 [retry]（一行一条，仅 msg id/异常类名/秒数）。"""
-    size = item["size"]
-    mon = state["monitor"] if state else None
-    try:
-        target = _validate_download_target(target, item, state)
-    except DeterministicDownloadError as exc:
-        return "fail", str(exc)
-    key = (item.get("src", SRC_CHANNEL), item["msg"].id)
-    mid = item["msg"].id
-    sess = (state or {}).get("session")
-    cfg = (state or {}).get("cfg") if state else None
-
-    meta_dir, meta_path = _download_meta_paths(target)
-    if os.path.lexists(target):
-        if await _existing_download_matches(target, item, state):
-            return "skip-exists"
-        return (
-            "fail",
-            "目标文件已存在，但无法验证它属于当前 Telegram 媒体；"
-            "为保护原文件，本次未覆盖或删除。请先重命名/移走原文件后重试。",
-        )
-    if (taskport.is_reparse_point(meta_dir)
-            or taskport.is_reparse_point(meta_path)
-            or meta_path.exists()
-            or (meta_dir.exists() and not meta_dir.is_dir())):
-        return (
-            "fail",
-            "下载身份元数据路径异常或存在孤立记录；为避免覆盖，"
-            "请检查下载目录中的 .tgvd-meta 后重试。",
-        )
-
-    def _task_for_retries():
-        return getattr(sess, "task", None) if sess is not None else None
-
-    async def _fail(info):
-        """统一失败出口：默认界面只见友好文案，technical 仅存字段。"""
-        info = dict(info)
-        if (info.get("retryable")
-                and "已自动重试" not in info["message"]
-                and "已自动重置" not in info["message"]):
-            info["message"] += (
-                "；已自动重试 " + str(exec_cap) + " 次；已下载进度保留")
-        if mon:
-            await mon.error(
-                key, info["message"], code=info["code"],
-                retryable=info["retryable"], action=info["action"],
-                retry_after=info["retry_after"],
-                attempt=transient_attempt, max_attempts=exec_cap,
-                technical=info["technical"])
-        return "fail", info["message"], info
-
-    # T22：两类独立计数（flood/成功刷新不占任何预算）；有界 for——
-    # 界 = 执行上限 + 刷新上限 + flood 安全阀（§2：任何路径不得无限重试）。
-    transient_attempt = 0
-    ref_refresh = 0
-    base_tries = _exec_cap(resolve_retries(_task_for_retries(), cfg))
-    for _round in range(base_tries + FILE_REFRESH_MAX + RETRY_FLOOD_SPARE):
-        # 每 attempt 头重取有效 retries（正在下载的条目改
-        # params.retries/cfg 后下次重试即生效——edit_task live 同步依
-        # 赖此行为）。0=不重试即仅 1 次尝试在此兑现（见 _exec_cap）。
-        tries = resolve_retries(_task_for_retries(), cfg)
-        exec_cap = _exec_cap(tries)
-        # 新一轮尝试开始即清掉上一轮的“限速等待/Ns 后重试”提示：
-        # 否则本次成功后旧报错仍残留在卡片上。
-        if mon:
-            await mon.error(key, "")
-        try:
-            # Each retry revalidates the final target, not just the import-time
-            # name, so a changed symlink/reparse point cannot be followed.
-            target = _validate_download_target(target, item, state)
-            if size > 4 * 1024 * 1024:
-                await parallel_download(client, item, target, ctl, state)
-            else:
-                await simple_download(client, item, target, ctl, state)
-            # Both download paths post-process private staging files before
-            # publication. Revalidate the final path before reading its hash
-            # or creating the identity record.
-            target = _validate_download_target(target, item, state)
-            try:
-                identity = _download_identity(item, state, target)
-                digest = await asyncio.to_thread(_sha256_file, target)
-                if not _write_download_metadata(target, identity, digest):
-                    raise OSError("已有身份记录与本次下载不匹配")
-            except (OSError, ValueError, TypeError) as exc:
-                return (
-                    "fail",
-                    "文件已下载并保留，但身份校验记录写入失败；"
-                    f"请检查下载目录权限和磁盘空间（{type(exc).__name__}）。",
-                )
-            return "ok"
-        except PauseFile:
-            # Downloads publish only completed staging files with no-replace.
-            # A final target may have appeared after preflight; never delete it.
-            return "paused"
-        except RemoveFile:
-            # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
-            for p in glob.glob(glob.escape(target) + ".dl*"):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
-            return "removed"
-        except SkipFile:
-            # 用户主动跳过：清理 .dl 临时文件与完成标记，不保留
-            for p in glob.glob(glob.escape(target) + ".dl*"):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
-            return "skipped"
-        except FileReferenceExpiredError:
-            # 文件引用过期（T49 刷新 + T22 独立预算）：成功刷新→重下
-            # 不占任何预算；上限后→确定性失败（reason 含刷新上限）；
-            # 刷新异常按分类落入 deterministic（立即失败）/transient
-            # （占一次瞬时预算并退避）口径（消息文本透传）。
-            if ref_refresh >= FILE_REFRESH_MAX:
-                _retry_log(f"giveup id={mid} reason=refresh_cap")
-                return await _fail(describe_exception(
-                    RuntimeError("文件引用刷新已达上限"),
-                    attempt=transient_attempt, max_attempts=exec_cap))
-            _retry_log(f"kind=reference id={mid} "
-                       f"refresh={ref_refresh + 1}/{FILE_REFRESH_MAX}")
-            if mon:
-                await mon.set_phase("refreshing", f"#{mid}")
-            try:
-                if sess is None:
-                    raise RuntimeError("会话缺失，无法刷新文件引用")
-                await refresh_record(client, sess, item)
-            except Exception as rexc:
-                if mon:
-                    await mon.set_phase(
-                        "downloading",
-                        f"引用刷新失败 {type(rexc).__name__}")
-                rkind = classify_download_error(rexc)
-                if rkind == "deterministic":
-                    _retry_log(f"kind=deterministic id={mid} fail_fast=1 "
-                               f"exc={type(rexc).__name__}")
-                    _retry_log(f"giveup id={mid} reason=deterministic")
-                    return await _fail(describe_exception(
-                        rexc, attempt=transient_attempt,
-                        max_attempts=exec_cap))
-                # transient（及同名怪例→旧通用退化口径）：
-                # 第 k=ta+1 个瞬时错误；k==exec_cap 即本尝试为第
-                # exec_cap 次（总尝试上限）的失败——直接 giveup。
-                if transient_attempt + 1 >= exec_cap:
-                    _retry_log(f"giveup id={mid} reason=exhausted")
-                    return await _fail(describe_exception(
-                        rexc, attempt=transient_attempt + 1,
-                        max_attempts=exec_cap))
-                wait = (RETRY_BACKOFF[transient_attempt]
-                        if transient_attempt < len(RETRY_BACKOFF)
-                        else RETRY_BACKOFF_CAP)
-                transient_attempt += 1
-                _retry_log(f"kind=transient id={mid} "
-                           f"attempt={transient_attempt}/{tries} "
-                           f"wait={wait:g} exc={type(rexc).__name__}")
-                info = describe_exception(
-                    rexc, attempt=transient_attempt, max_attempts=tries,
-                    retry_after=wait)
-                if mon:
-                    await mon.error(
-                        key, f"{info['message']}；约 {wait:g} 秒后自动重试"
-                             f"（{transient_attempt}/{tries}）",
-                        code=info["code"], retryable=info["retryable"],
-                        action=info["action"], retry_after=wait,
-                        attempt=transient_attempt, max_attempts=tries,
-                        technical=info["technical"])
-                    await mon.set_phase(
-                        "downloading",
-                        f"{info['message']}；约 {wait:g} 秒后自动重试"
-                        f"（{transient_attempt}/{tries}）")
-                await _RETRY_SLEEP(wait)
-                continue
-            ref_refresh += 1
-            if mon:
-                await mon.set_phase("downloading", "引用已刷新")
-            # 刷新成功：重下不占任何预算
-        except FloodWaitError as e:
-            # T22：等待不消耗任何重试预算，等待后原 attempt 重新执行。
-            _retry_log(f"kind=flood id={mid} "
-                       f"seconds={getattr(e, 'seconds', '?')}")
-            if mon:
-                await mon.error(key, f"限速等待 {e.seconds}s")
-            if mon:
-                # T49 缺口 C 收口：等待期探测命中的控制异常（P/R/S）在
-                # enter_flood 内上抛，不会落进本 try 的兄弟 except——
-                # 必须在此按顶层同语义分类，否则会被 worker 误判为致命
-                # 错误（限速等待中按键会把整个任务打成 error）。
-                # CancelledError（会话 abort）不在此捕获，穿出由 schedule
-                # 收场（现行取消语义）。
-                try:
-                    await mon.enter_flood(
-                        e.seconds, "downloading",
-                        probe=lambda: _ctl_or_abort(ctl, state))
-                except PauseFile:
-                    # The final target may have appeared while waiting for
-                    # FloodWait. Pausing must never delete a file we did not publish.
-                    return "paused"
-                except (RemoveFile, SkipFile) as ce:
-                    for p in glob.glob(glob.escape(target) + ".dl*"):
-                        try:
-                            os.remove(p)
-                        except OSError:
-                            pass
-                    return "removed" if isinstance(ce, RemoveFile) \
-                        else "skipped"
-            else:
-                await _RETRY_SLEEP(e.seconds + 1)
-        except Exception as e:
-            # T22：先分类。deterministic→零 sleep 快失败；control 真类
-            # （PauseFile 等）有专属 except 前置、BaseException 天然穿透——
-            # 到不了此分支；同名怪例（名字判定为 control/flood 但类型
-            # 不匹配者）按现状旧通用语义退避（分类器不截留，TR-22.8）。
-            kind = classify_download_error(e)
-            if kind == "deterministic":
-                _retry_log(f"kind=deterministic id={mid} fail_fast=1 "
-                           f"exc={type(e).__name__}")
-                _retry_log(f"giveup id={mid} reason=deterministic")
-                return await _fail(describe_exception(
-                    e, attempt=transient_attempt, max_attempts=exec_cap))
-            # transient：第 k=ta+1 个瞬时错误；k==exec_cap 即本尝试为
-            # 第 exec_cap 次（总尝试上限）的失败——到达上限即 fail。
-            if transient_attempt + 1 >= exec_cap:
-                _retry_log(f"giveup id={mid} reason=exhausted")
-                return await _fail(describe_exception(
-                    e, attempt=transient_attempt + 1,
-                    max_attempts=exec_cap))
-            wait = (RETRY_BACKOFF[transient_attempt]
-                    if transient_attempt < len(RETRY_BACKOFF)
-                    else RETRY_BACKOFF_CAP)
-            transient_attempt += 1
-            _retry_log(f"kind=transient id={mid} "
-                       f"attempt={transient_attempt}/{tries} "
-                       f"wait={wait:g} exc={type(e).__name__}")
-            info = describe_exception(
-                e, attempt=transient_attempt, max_attempts=tries,
-                retry_after=wait)
-            if mon:
-                await mon.error(
-                    key, f"{info['message']}；约 {wait:g} 秒后自动重试"
-                         f"（{transient_attempt}/{tries}）",
-                    code=info["code"], retryable=info["retryable"],
-                    action=info["action"], retry_after=wait,
-                    attempt=transient_attempt, max_attempts=tries,
-                    technical=info["technical"])
-                await mon.set_phase(
-                    "downloading",
-                    f"{info['message']}；约 {wait:g} 秒后自动重试"
-                    f"（{transient_attempt}/{tries}）")
-            await _RETRY_SLEEP(wait)
-    return await _fail(describe_exception(
-        RuntimeError("重试次数用完"), attempt=exec_cap,
-        max_attempts=exec_cap))
+    policy = download_orchestration.DownloadPolicy(
+        default_source=SRC_CHANNEL,
+        refresh_max=FILE_REFRESH_MAX,
+        flood_spare=RETRY_FLOOD_SPARE,
+        backoff=RETRY_BACKOFF,
+        backoff_cap=RETRY_BACKOFF_CAP,
+    )
+    hooks = download_orchestration.DownloadHooks(
+        validate_target=_validate_download_target,
+        metadata_paths=_download_meta_paths,
+        existing_matches=_existing_download_matches,
+        exec_cap=_exec_cap,
+        resolve_retries=resolve_retries,
+        parallel_download=parallel_download,
+        simple_download=simple_download,
+        identity=_download_identity,
+        hash_file=_sha256_file,
+        write_metadata=_write_download_metadata,
+        retry_log=_retry_log,
+        describe_exception=describe_exception,
+        refresh_record=refresh_record,
+        classify_error=classify_download_error,
+        retry_sleep=_RETRY_SLEEP,
+        control=_ctl_or_abort,
+        pause_error=PauseFile,
+        remove_error=RemoveFile,
+        skip_error=SkipFile,
+        flood_error=FloodWaitError,
+        reference_error=FileReferenceExpiredError,
+    )
+    return await download_orchestration.download_one(
+        client, item, target, ctl, state, policy=policy, hooks=hooks)
 
 
 # ---------------- 任务清单持久化 ----------------
@@ -4946,279 +4715,32 @@ def append_records(task, records, status="pending"):
 
 # ---------------- 下载执行（新建/续传共用） ----------------
 
-class DownloadSession:
-    """单个任务的下载会话：独立监控/调度/控制。不同任务各一个，互不干扰。"""
+class DownloadSession(session_runtime.DownloadSession):
+    """Compatibility constructor; runtime owns session state and behavior."""
 
     def __init__(self, task, mon, loop):
-        self.task = task
-        self.task_id = task["id"]
-        self.mon = mon
-        self.loop = loop
-        self.abort = asyncio.Event()
-        self.ctls = {}            # key -> ItemCtl（正在下载）
-        self.paused = {}          # key -> record（暂停中）
-        self.records = {}         # key -> record（本会话全部，供失败重试）
-        self.queue = None         # collections.deque（待调度）
-        self.resume_q = None      # 优先队列（暂停/失败恢复）
-        self.wake = None          # asyncio.Event（唤醒调度器）
-        self.tasks = {}           # key -> asyncio.Task
-        self._want = {}           # key -> action（排队中预置命令）
-        # v2.7 任务级熔断（纯内存态；不进任务 JSON）：
-        self.recent_failures = collections.deque()
-        self.breaker_round = 0
-        self.breaker_until = 0.0
-        self.breaker_hold = collections.deque()   # 熔断恢复后回队首的条目
-        self.health = None
+        def policy():
+            return session_runtime.BreakerPolicy(
+                window_seconds=RETRY_BREAKER_WINDOW_SEC,
+                threshold=RETRY_BREAKER_THRESHOLD,
+                max_rounds=RETRY_BREAKER_MAX_ROUNDS,
+                delays=RETRY_BREAKER_DELAYS,
+            )
 
-    # ----- 控制入口（可从其他线程调用） -----
-    def request(self, action, keys):
-        if not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self._apply, action, list(keys))
-
-    def _do_abort(self):
-        # T57 取消双根因 B：abort 与 wake 双事件同置（跑在事件循环内，
-        # 免去跨线程 set 的线程安全限制）——唤醒被 wake.wait() 挂住的
-        # 调度器，使循环顶即有的取消全套（cancel feeder+全部 worker）
-        # 能真正进入；wake 为 None（尚未 open/测试直接构造）防御性跳过。
-        self.abort.set()
-        if self.wake is not None:
-            self.wake.set()
-
-    def request_abort(self):
-        if not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self._do_abort)
-
-    def _apply(self, action, keys):
-        # 仅在下载事件循环线程内执行
-        for key in keys:
-            ctl = self.ctls.get(key)
-            if ctl is not None:
-                if action == "skip":
-                    ctl.skip.set()
-                elif action == "pause":
-                    ctl.pause.set()
-                elif action == "remove":
-                    ctl.cancel.set()
-            elif key in self.paused:
-                if action == "resume":
-                    self._begin_resume(key)
-                elif action == "remove":
-                    self.paused.pop(key, None)
-                    self._begin_remove(key)
-            else:
-                # 排队中或已落定（完成/失败）
-                if action in ("skip", "pause", "remove"):
-                    self._want[key] = action
-                if action == "remove":
-                    self._begin_remove(key)
-                elif action == "resume":
-                    self._begin_resume(key)
-
-    def _begin_resume(self, key, tail=False):
-        rec = self.paused.pop(key, None) or self.records.get(key)
-        if rec is None:
-            return
-        self._want.pop(key, None)
-
-        async def _do():
-            ti = find_item(self.task, key)
-            if ti is not None and ti["status"] != "pending":
-                ti["status"] = "pending"
-                ti.pop("error", None)
-                save_task(self.task, force=True)
-            mode = rec.get("_mode") or (
-                "parallel" if rec["size"] > 4 * 1024 * 1024
-                else "simple")
-            await self.mon.restart(key, keep_done=mode != "simple")
-            # T25：tail=True（让路条目恢复）追加 sess.queue 尾——
-            # "排队尾"语义（入 resume_q 会前插抢在排队条目之前，违背
-            # 让路初衷）；缺省 False 手动暂停/失败恢复依旧前插
-            # resume_q，手动路径逐字零变化。
-            if tail:
-                self.queue.append(rec)
-            else:
-                self.resume_q.append(rec)
-            self.wake.set()
-
-        asyncio.ensure_future(_do())
-
-    def _begin_remove(self, key):
-        async def _do():
-            await self._do_remove(key)
-
-        asyncio.ensure_future(_do())
-
-    async def _do_remove(self, key):
-        ti = find_item(self.task, key)
-        if ti is not None:
-            self.task["items"] = [
-                x for x in self.task["items"] if item_key(x) != key
-            ]
-            save_task(self.task, force=True)
-        await self.mon.remove(key)
-        self.wake.set()
-
-    def state(self):
-        snap = self.mon.snapshot_json()
-        c = task_counts(self.task)
-        snap["task_id"] = self.task_id
-        snap["task_total"] = c["total"]
-        snap["task_finished"] = c["finished"]
-        snap["health"] = self._health_snapshot()
-        return snap
-
-    def _health_snapshot(self):
-        """动态计算 retry_in；hold/health 清空后返回 None。"""
-        h = self.health
-        if not h:
-            return None
-        return dict(h, retry_in=max(
-            0, round(self.breaker_until - time.monotonic())))
-
-    def note_item_failure(self, key, rec, info):
-        """记录条目可重试失败；同类达阈值时激活任务级熔断。
-
-        返回 True 表示 worker 不再写 failed；返回 False 走正常落盘。
-        120s 窗内同类失败达到 3 次且未超过 3 轮才激活；超过轮次上限
-        落 exhausted 文案，不再 hold。
-        """
-        if not info.get("retryable") or info.get("scope") != "item":
-            return False
-        now = time.monotonic()
-        code = info.get("code") or "download_failed"
-        self.recent_failures = collections.deque(
-            f for f in self.recent_failures
-            if now - f[0] <= RETRY_BREAKER_WINDOW_SEC)
-        self.recent_failures.append((now, code, key, rec, info))
-        hold_key = self._hold_key(key, rec)
-        hold_rec = rec if isinstance(rec, dict) else key
-        if self.breaker_until > now or self.breaker_hold:
-            if hold_key not in self.breaker_hold:
-                self.breaker_hold.append(hold_rec)
-            asyncio.ensure_future(
-                self.mon.restart(hold_key, keep_done=True))
-            return True
-        if len(self.recent_failures) < RETRY_BREAKER_THRESHOLD:
-            return False
-        if self.breaker_round >= RETRY_BREAKER_MAX_ROUNDS:
-            self.health = {
-                "code": "breaker_exhausted",
-                "message": "连接不稳定，自动重试已达上限，请检查网络后手动重试",
-                "retryable": False,
-                "retry_in": 0,
-                "attempt": self.breaker_round,
-                "max_attempts": RETRY_BREAKER_MAX_ROUNDS,
-                "action": "manual_retry",
-                "scope": "task",
-            }
-            return False
-        delay = RETRY_BREAKER_DELAYS[min(
-            self.breaker_round, len(RETRY_BREAKER_DELAYS) - 1)]
-        self.breaker_round += 1
-        self.breaker_until = now + delay
-        recent = [
-            (ts, failure_code, self._hold_key(failure_key, failure_rec),
-             failure_rec if isinstance(failure_rec, dict) else failure_key,
-             failure_info)
-            for ts, failure_code, failure_key, failure_rec, failure_info
-            in self.recent_failures
-        ]
-        self.recent_failures.clear()
-        held = [f[3] for f in recent]
-        self.breaker_hold = collections.deque(held)
-
-        async def _activate():
-            for fail_rec in list(self.breaker_hold):
-                fail_key = self._hold_key(fail_rec, fail_rec)
-                ti = find_item(self.task, fail_key)
-                if ti is not None and ti.get("status") == "failed":
-                    ti["status"] = "pending"
-                    ti.pop("error", None)
-                try:
-                    await self.mon.restart(fail_key, keep_done=True)
-                except Exception:
-                    _retry_log(
-                        f"kind=breaker_restart_skip key={fail_key[1]}")
-            save_task(self.task, force=True)
-            self.health = {
-                "code": code,
-                "message": f"连接不稳定，已暂停新任务，约 {delay:g} 秒后自动重试",
-                "retryable": True,
-                "retry_in": max(0, round(self.breaker_until - time.monotonic())),
-                "attempt": self.breaker_round,
-                "max_attempts": RETRY_BREAKER_MAX_ROUNDS,
-                "action": "auto_retry",
-                "scope": "task",
-            }
-            await self.mon.set_phase(
-                "downloading", self.health["message"])
-            if self.wake is not None:
-                self.wake.set()
-
-        asyncio.ensure_future(_activate())
-        return True
-
-    def note_item_success(self):
-        """任一条目成功：最近失败与轮次清零。
-
-        熔断 hold 未恢复时保留 health/breaker_until，避免调度器
-        丢掉正在等待的自动重试；hold 已清空才一并清 health。
-        """
-        self.recent_failures.clear()
-        if not self.breaker_hold and self.breaker_until <= time.monotonic():
-            self.breaker_round = 0
-            self.health = None
+        hooks = session_runtime.SessionHooks(
+            find_item=lambda *a, **kw: find_item(*a, **kw),
+            save_task=lambda *a, **kw: save_task(*a, **kw),
+            item_key=lambda *a, **kw: item_key(*a, **kw),
+            task_counts=lambda *a, **kw: task_counts(*a, **kw),
+            retry_log=lambda *a, **kw: _retry_log(*a, **kw),
+            breaker_sleep=lambda *a, **kw: _BREAKER_SLEEP(*a, **kw),
+        )
+        super().__init__(task, mon, loop, policy=policy, hooks=hooks)
 
     @staticmethod
     def _hold_key(key, rec):
-        """hold 始终保存 _rec_key(rec) 形状，兼容元组/rec 两种入参。"""
-        def _mid(value):
-            if isinstance(value, dict):
-                value = value.get("msg", value.get("mid"))
-            return getattr(value, "id", value)
-
-        if isinstance(key, dict):
-            return (key.get("src", SRC_CHANNEL), _mid(key))
-        if len(key) == 2 and not isinstance(rec, dict):
-            return key
-        if isinstance(rec, dict):
-            return (rec.get("src", SRC_CHANNEL), _mid(rec))
-        return key
-
-    async def await_breaker(self):
-        """调度器安排新任务前的熔断等待；abort 立即退出。
-
-        返回 True 表示已恢复可继续调度，False 表示会话已中止。
-        """
-        while self.breaker_until > time.monotonic():
-            if self.abort.is_set():
-                return False
-            remaining = max(0.0, self.breaker_until - time.monotonic())
-            acq = asyncio.ensure_future(_BREAKER_SLEEP(min(remaining, 1.0)))
-            abt = asyncio.ensure_future(self.abort.wait())
-            try:
-                await asyncio.wait({acq, abt},
-                                   return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                if not acq.done():
-                    acq.cancel()
-                abt.cancel()
-        if self.abort.is_set():
-            return False
-        self.breaker_until = 0.0
-        held = list(self.breaker_hold)
-        self.breaker_hold.clear()
-        if not held:
-            held = [f[3] if isinstance(f[3], dict) else f[2]
-                    for f in self.recent_failures]
-        self.resume_q.extendleft(reversed(held))
-        self.recent_failures.clear()
-        self.health = None
-        save_task(self.task, force=True)
-        await self.mon.set_phase("downloading", "连接恢复，继续下载")
-        if self.wake is not None:
-            self.wake.set()
-        return True
+        return session_runtime.DownloadSession._hold_key(
+            key, rec, default_source=SRC_CHANNEL)
 
 
 # ---------------- T25 慢任务让路（FR-12；默认关——开关关时本段零实例化） ----------------
@@ -6989,60 +6511,9 @@ async def run_download_session(client, task, sess, *, gui=None,
     sem = asyncio.Semaphore(mon.parallel)   # 并发路数以 Monitor 为单一来源
 
     async def schedule():
-        while True:
-            if sess.abort.is_set():
-                if feeder_task is not None:
-                    feeder_task.cancel()
-                for tsk in list(sess.tasks.values()):
-                    tsk.cancel()
-                pending = list(sess.tasks.values())
-                if feeder_task is not None:
-                    pending.append(feeder_task)
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
-                return
-            if sess.breaker_until > time.monotonic() or sess.breaker_hold:
-                if not await sess.await_breaker():
-                    continue
-            if sess.resume_q or sess.queue:
-                # T57 根因 B：sem.acquire 改为与任务级 abort 竞争等待。
-                # 槽位被在途条目占满时 abort 能立即抢占（原 await
-                # sem.acquire() 只能等某 worker 结束释放槽位，取消要等
-                # 空闲时最长整文件下完）；acquire 与 abort 同拍竞态到达
-                # 时归还冗余 permit，信号量平衡不破坏。
-                acq = asyncio.ensure_future(sem.acquire())
-                abt = asyncio.ensure_future(sess.abort.wait())
-                try:
-                    await asyncio.wait({acq, abt},
-                                       return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    if not acq.done():
-                        acq.cancel()
-                if sess.abort.is_set():
-                    if acq.done():
-                        # 竞态：槽位与 abort 同时到达，释放未用槽位
-                        sem.release()
-                    abt.cancel()
-                    continue
-                abt.cancel()
-                rec = (sess.resume_q.popleft() if sess.resume_q
-                       else sess.queue.popleft())
-                sess.tasks[_rec_key(rec)] = asyncio.create_task(
-                    worker(rec)
-                )
-            else:
-                sess.tasks = {
-                    k: t for k, t in sess.tasks.items() if not t.done()
-                }
-                # 队列暂时空了：工作任务全落定且消息也全部读取完才结束；
-                # 否则等 feeder 取下一批或有其他唤醒。
-                # 还有「已暂停」条目时不得收场：会话一旦结束就会落终态墓碑、
-                # 3 秒后从「下载中」列表消失（用户实测「暂停一会就不在列表」），
-                # 且 Resume 需要 live 会话才走得通。留会话挂起等 wake。
-                if not sess.tasks and feeder_done and not sess.paused:
-                    return
-                sess.wake.clear()
-                await sess.wake.wait()
+        await download_scheduler.schedule(
+            sess, sem, worker, feeder_task=feeder_task,
+            feeder_done=lambda: feeder_done, record_key=_rec_key)
     # 控制台按键 → 会话控制。独立轮询，不依赖 schedule：
     # 所有槽位占满、调度器挂起等待时按键也能即时生效。
     async def translate_keys():
