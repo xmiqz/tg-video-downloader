@@ -1728,6 +1728,12 @@ class Api:
             if key not in ("scan_token", "scan_group_info")
         }
         with self._preview_lock:
+            # Some compatibility tests/embedders construct Api via __new__
+            # and intentionally bypass __init__; lazily add the new fields.
+            if not hasattr(self, "_search_event_state"):
+                self._search_event_state = {}
+            if not hasattr(self, "_last_search_job_id"):
+                self._last_search_job_id = ""
             self._last_search_job_id = job_id
             self._search_event_state[job_id] = {
                 "channel": str(params.get("channel") or ""),
