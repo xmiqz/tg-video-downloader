@@ -6,8 +6,9 @@
 //                    或同源 HttpOnly 会话 Cookie（v2.4 浏览器）
 //        体 {"method": str, "params": [...]}；200 体即方法原返回值；
 //        非 2xx 体 {"ok":false,"error": str}
-//   WS   /events    连上首消息 {"token": token}，服务端回 {"type":"auth_ok"}
-//        推送包络 {"event": name, "params": [...]}
+//   WS   /events    首帧 {"token": token}；鉴权回 {"type":"auth_ok","seq":n}
+//        客户端发送 {"type":"resync"}；服务端回 {"type":"state_snapshot","seq":n,"snapshot":{...}}
+//        推送包络 {"seq":n,"event": name, "params": [...]}
 //
 // 本模块顶替 v1.2.6 的 window.pywebview.api 接缝：app.js / editor.js
 // 零改动——模块默认 defer，于文档解析后执行，此时两页脚本的监听均已注册。
