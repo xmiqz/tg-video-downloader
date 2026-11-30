@@ -3011,7 +3011,6 @@ def _write_resume_json(path, payload):
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
                   separators=(",", ":"))
-        stream.write("\\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -3053,8 +3052,8 @@ def _prepare_resume_state(work, ranges, identity, size):
 
 
 async def parallel_download(client, item, target, ctl, state=None):
-    """断点续传：完成的分片写一个零字节 .partN.done 标记；重试时只下
-    未完成分片（未完成分片从头覆盖重下）。
+    """断点续传：完成的分片写带代次与身份的 .partN.done 标记；重试时只下
+    当前 manifest 中尚未完成的分片（未完成分片从头覆盖重下）。
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
     """
