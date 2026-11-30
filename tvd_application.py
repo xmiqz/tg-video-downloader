@@ -166,6 +166,31 @@ async def close_session(task_id, phase, detail, error="", *, deps):
         deps.save_task(sess.task, force=True)
 
 
+def persist_download_item(task: Task, key, status: str, error=None, *, deps) -> bool:
+    """Persist one worker result unless it conflicts with a newer state intent.
+
+    A manual skip may race with an already-running download. Rejecting the
+    stale completion is expected control flow, not a worker exception.
+    """
+    ti = deps.find_item(task, key)
+    if ti is None:
+        return False
+    try:
+        transition_item(ti, status, cause="download")
+    except ValueError:
+        deps.retry_log(
+            f"status_transition_rejected task={task.get('id', '?')} cause=download")
+        return False
+    if error:
+        ti["error"] = error
+    else:
+        ti.pop("error", None)
+    if status in ("done", "exists"):
+        deps.apply_pending_rename(task, ti)
+    deps.save_task(task, force=(status in deps.force_statuses))
+    return True
+
+
 async def run_download_session(client, task: Task, sess, *, gui=None,
                                lazy_statuses=None, deps) -> DownloadSessionResult:
     """执行已 open 的下载会话（T49）。返回
@@ -187,20 +212,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     _yield_cfg = deps.yield_config(task)
 
     def persist(key, status, error=None):
-        ti = deps.find_item(task, key)
-        if ti is None:
-            return
-        transition_item(ti, status, cause="download")
-        if error:
-            ti["error"] = error
-        else:
-            ti.pop("error", None)
-        # 2.3 智能重命名收口：条目登记了拟用新名且已落盘
-        # （done/exists）→ 下载完成即按此命名（重名 (N) 后缀，
-        # orig_name 记原名供还原；失败静默保留现名）。
-        if status in ("done", "exists"):
-            deps.apply_pending_rename(task, ti)
-        deps.save_task(task, force=(status in deps.force_statuses))
+        # A late worker result must not overwrite a newer manual skip.
+        persist_download_item(task, key, status, error, deps=deps)
 
     # ---- b. TUI 按键/显示任务（照现状创建：keys.start() 延后到磁盘
     #      y/N 询问之后——msvcrt 与 input 同抢控制台输入会把用户的
