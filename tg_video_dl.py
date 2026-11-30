@@ -3078,7 +3078,8 @@ async def parallel_download(client, item, target, ctl, state=None):
     marker_prefix = work + ".part"
     for mark in glob.glob(work + ".part*.done"):
         token = mark[len(marker_prefix):-len(".done")]
-        if not token.isdigit() or int(token) >= len(ranges):
+        if (not token.isdigit() or str(int(token)) != token
+                or int(token) >= len(ranges)):
             _remove_resume_file(mark)
             continue
         i = int(token)
@@ -4277,7 +4278,8 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
 
     for p in found:
         token = p.name[len(prefix):-len(".done")]
-        if not token.isdigit() or int(token) >= nparts:
+        if (not token.isdigit() or str(int(token)) != token
+                or int(token) >= nparts):
             if _safe_remove(p):
                 trimmed += 1
             continue
