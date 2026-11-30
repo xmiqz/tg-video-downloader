@@ -2935,9 +2935,125 @@ def _ctl_or_abort(ctl, state):
     return None
 
 
+RESUME_MANIFEST_VERSION = 1
+
+
+def _resume_identity(task, msg_id, src, name):
+    """Stable task/media identity for a resumable temporary download."""
+    task = task if isinstance(task, dict) else {}
+    try:
+        msg_id = int(msg_id)
+    except (TypeError, ValueError):
+        msg_id = str(msg_id)
+    return {
+        "task_id": str(task.get("id") or ""),
+        "channel": str(task.get("channel") or ""),
+        "source": str(src or SRC_CHANNEL),
+        "message_id": msg_id,
+        "name": os.path.basename(str(name)),
+    }
+
+
+def _resume_manifest_payload(identity, size, part_size, part_count,
+                             generation):
+    return {
+        "version": RESUME_MANIFEST_VERSION,
+        "generation": generation,
+        "identity": identity,
+        "size": size,
+        "part_size": part_size,
+        "part_count": part_count,
+    }
+
+
+def _resume_manifest_matches(manifest, identity, size, part_size,
+                             part_count):
+    if not isinstance(manifest, dict):
+        return False
+    generation = manifest.get("generation")
+    return (
+        manifest.get("version") == RESUME_MANIFEST_VERSION
+        and isinstance(generation, str)
+        and len(generation) == 32
+        and all(c in "0123456789abcdef" for c in generation)
+        and manifest.get("identity") == identity
+        and manifest.get("size") == size
+        and manifest.get("part_size") == part_size
+        and manifest.get("part_count") == part_count
+    )
+
+
+def _resume_marker_payload(manifest, part_index, offset, length):
+    return {
+        "version": RESUME_MANIFEST_VERSION,
+        "generation": manifest["generation"],
+        "identity": manifest["identity"],
+        "size": manifest["size"],
+        "part_size": manifest["part_size"],
+        "part_count": manifest["part_count"],
+        "part_index": part_index,
+        "offset": offset,
+        "length": length,
+    }
+
+
+def _read_resume_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return None
+
+
+def _write_resume_json(path, payload):
+    """Write a small resume record durably; partial JSON is rejected on read."""
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
+                  separators=(",", ":"))
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _remove_resume_file(path):
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
+def _prepare_resume_state(work, ranges, identity, size):
+    """Validate the .dl generation or start a fresh generation safely."""
+    meta_path = work + ".meta"
+    part_count = len(ranges)
+    try:
+        work_ok = os.path.isfile(work) and os.path.getsize(work) == size
+    except OSError:
+        work_ok = False
+    manifest = _read_resume_json(meta_path) if work_ok else None
+    if not _resume_manifest_matches(
+            manifest, identity, size, PART, part_count):
+        # Old zero-byte markers, markers from another media item, and markers
+        # from a previous .dl incarnation are never trusted in a new generation.
+        for old_mark in glob.glob(work + ".part*.done"):
+            _remove_resume_file(old_mark)
+        if not work_ok:
+            _remove_resume_file(meta_path)
+            with open(work, "wb") as stream:
+                stream.truncate(size)
+                stream.flush()
+                os.fsync(stream.fileno())
+        generation = os.urandom(16).hex()
+        manifest = _resume_manifest_payload(
+            identity, size, PART, part_count, generation)
+        _write_resume_json(meta_path, manifest)
+    return manifest
+
+
 async def parallel_download(client, item, target, ctl, state=None):
-    """断点续传：完成的分片写一个零字节 .partN.done 标记；重试时只下
-    未完成分片（未完成分片从头覆盖重下）。
+    """断点续传：完成的分片写带代次与身份的 .partN.done 标记；重试时只下
+    当前 manifest 中尚未完成的分片（未完成分片从头覆盖重下）。
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
     """
@@ -2947,24 +3063,40 @@ async def parallel_download(client, item, target, ctl, state=None):
     ranges = [(off, min(PART, size - off)) for off in range(0, size, PART)]
     sem = asyncio.Semaphore(CONCURRENT)
 
-    # 下载写入 .dl 临时文件，完成后才改名为成品，避免半成品被误判
+    # 下载写入 .dl 临时文件，完成后才改名为成品，避免半成品被误判。
+    # 每个 .dl 有独立 generation；旧版零字节标记或与当前任务/媒体/
+    # 大小/分片布局不匹配的标记一律失效，避免新预分配文件继承旧完成态。
     work = target + ".dl"
-    if not (os.path.exists(work) and os.path.getsize(work) == size):
-        with open(work, "wb") as f:
-            f.truncate(size)
+    task = getattr((state or {}).get("session"), "task", None)
+    identity = _resume_identity(
+        task, msg.id, item.get("src", SRC_CHANNEL), target)
+    manifest = _prepare_resume_state(work, ranges, identity, size)
 
-    # 续传：统计已完成分片的字节，作为面板初始进度（不计入下载速度）
+    # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
+    completed_parts = set()
     already = 0
-    for i, (_, ln) in enumerate(ranges):
-        if os.path.exists(f"{work}.part{i}.done"):
+    marker_prefix = work + ".part"
+    for mark in glob.glob(work + ".part*.done"):
+        token = mark[len(marker_prefix):-len(".done")]
+        if (not token.isdigit() or str(int(token)) != token
+                or int(token) >= len(ranges)):
+            _remove_resume_file(mark)
+            continue
+        i = int(token)
+        off, ln = ranges[i]
+        expected = _resume_marker_payload(manifest, i, off, ln)
+        if _read_resume_json(mark) == expected:
+            completed_parts.add(i)
             already += ln
+        else:
+            _remove_resume_file(mark)
     if mon:
         await mon.seed(key, already)
         await mon.start(key)
 
     async def grab(off, ln, idx):
         mark = f"{work}.part{idx}.done"
-        if os.path.exists(mark):
+        if idx in completed_parts:
             return
         got = 0
         reset = 0               # T24 停滞重置计数（每代新迭代器超时 +1）
@@ -3065,6 +3197,10 @@ async def parallel_download(client, item, target, ctl, state=None):
                         if got >= ln:
                             complete = True
                             break
+                    if complete:
+                        # A completion marker must never outrun the shard data.
+                        f.flush()
+                        os.fsync(f.fileno())
                 if net_down:
                     continue            # 外层 while 头：断网轮询等待
                 if complete:
@@ -3072,8 +3208,9 @@ async def parallel_download(client, item, target, ctl, state=None):
                 # 停滞重置分支：got < ln 且非断网 → 外层循环重新取迭代器
         if got < ln:
             raise IOError(f"分片 {idx} 不完整")
-        # 零字节完成标记
-        open(mark, "wb").close()
+        # 只有分片数据 flush+fsync 成功后才持久化带代次的完成记录。
+        _write_resume_json(
+            mark, _resume_marker_payload(manifest, idx, off, ln))
 
     # Keep explicit ownership of every shard task. asyncio.gather() propagates
     # the first child exception but does not cancel its siblings; without this
@@ -3107,12 +3244,10 @@ async def parallel_download(client, item, target, ctl, state=None):
         raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
-    for i in range(len(ranges)):
-        try:
-            os.remove(f"{work}.part{i}.done")
-        except OSError:
-            pass
     os.replace(work, target)   # 原子改名，成品落位
+    for i in range(len(ranges)):
+        _remove_resume_file(f"{work}.part{i}.done")
+    _remove_resume_file(work + ".meta")
 
 
 async def simple_download(client, item, target, ctl, state=None):
@@ -4079,24 +4214,18 @@ RECONCILE_ACTIVE = frozenset(("downloading",))
 RECONCILE_PROMOTABLE = frozenset(("pending", "failed", "downloading"))
 
 
-def _reconcile_artifacts(folder, ti, *, finished_ok):
-    """T23 工件修复：只碰本条目严格命名的分片工件——work=<name>.dl 与
-    <work>.part<N>.done 标记（任何删除前断言路径仍在 folder 内，防
-    name 穿越；成品文件永不删，错误大小的 work 也保留——parallel_
-    download 开工时自行 truncate）。
+def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
+    """Repair only this item's strictly named resume artifacts.
 
-    - finished_ok（成品在且大小匹配）：work 与标记都属收尾 replace 后
-      清理窗口的残留，全部删除；
-    - 无匹配成品：size==0 无分片方案不动；work 在且大小==size 时仅删
-      越界/畸形标记（idx 解析不出或 idx>=nparts；界内零字节标记信任
-      ——Telegram 无 piece hash，FR-10 不做内容校验）；work 缺失或
-      大小不符时删全部标记（防零字节洞）。
-    返回 (purged, trimmed, kept, work_removed)：purged/trimmed 为删除
-    的标记数，kept 为界内保留数（无成品分支），work_removed 0/1。"""
+    A .dl file is resumable only with a matching generation manifest. Each
+    .partN.done record must also match that manifest, media identity, size,
+    part layout, and exact byte range. Legacy zero-byte markers are invalid.
+    """
     folder = pathlib.Path(folder)
     name = ti["name"]
     size = ti.get("size") or 0
     work = folder / (name + ".dl")
+    meta = folder / (name + ".dl.meta")
     prefix = name + ".dl.part"
     found = sorted(folder.glob(name + ".dl.part*.done"))
     purged = trimmed = kept = work_removed = 0
@@ -4114,30 +4243,61 @@ def _reconcile_artifacts(folder, ti, *, finished_ok):
             if _safe_remove(p):
                 purged += 1
         if work.exists() and _safe_remove(work):
-            work_removed = 1
+            work_removed += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
         return purged, trimmed, kept, work_removed
     if size == 0:
         return purged, trimmed, kept, work_removed
+
     nparts = -(-size // PART)
-    work_ok = work.exists() and work.stat().st_size == size
+    try:
+        work_ok = work.exists() and work.stat().st_size == size
+    except OSError:
+        work_ok = False
+    if not work_ok:
+        for p in found:
+            if _safe_remove(p):
+                purged += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
+        return purged, trimmed, kept, work_removed
+
+    identity = _resume_identity(
+        task, ti["msg"], ti.get("src", SRC_CHANNEL), name)
+    manifest = _read_resume_json(meta)
+    if not _resume_manifest_matches(
+            manifest, identity, size, PART, nparts):
+        # Missing/corrupt/foreign manifests invalidate every completion marker.
+        for p in found:
+            if _safe_remove(p):
+                purged += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
+        return purged, trimmed, kept, work_removed
+
     for p in found:
         token = p.name[len(prefix):-len(".done")]
-        in_range = token.isdigit() and int(token) < nparts
-        if work_ok:
-            if in_range:
-                kept += 1
-            elif _safe_remove(p):
+        if (not token.isdigit() or str(int(token)) != token
+                or int(token) >= nparts):
+            if _safe_remove(p):
                 trimmed += 1
+            continue
+        idx = int(token)
+        off = idx * PART
+        ln = min(PART, size - off)
+        expected = _resume_marker_payload(manifest, idx, off, ln)
+        if _read_resume_json(p) == expected:
+            kept += 1
         elif _safe_remove(p):
-            purged += 1
+            trimmed += 1
     return purged, trimmed, kept, work_removed
-
 
 def reconcile_task(task):
     """启动对账（T23 重写，FR-10/AC-7）：按磁盘事实全量重建——成品/
-    .dl/.partN.done/大小四要素核对；崩溃活动态（downloading 残留）回
-    pending；反向补登（成品在且大小匹配的未终态 →exists）；残留分片
-    工件修复（孤儿 purge / 越界畸形 trim / 成品匹配的 stale 清理）。
+    .dl/.meta/.partN.done 的代次、身份、范围和大小核对；崩溃活动态
+    （downloading 残留）回 pending；反向补登（成品在且大小匹配的未终态
+    →exists）；残留分片工件修复（孤儿 purge / 越界畸形 trim / stale 清理）。
     纯磁盘、零网络、幂等（第二遍 changed=0 零机读行）；skipped 是用户
     意图终态永不自动改。机读日志前缀 [reconcile]（仅任务 id/msg id/
     状态名/字节数，禁文件名与敏感信息）。返回计数 dict：
@@ -4203,7 +4363,7 @@ def reconcile_task(task):
         #      成品匹配时清 replace 后清理窗口残留） ----
         try:
             purged, trimmed, kept, work_removed = _reconcile_artifacts(
-                folder, ti, finished_ok=finished)
+                folder, ti, finished_ok=finished, task=task)
         except OSError:
             purged = trimmed = kept = work_removed = 0
         if finished:
@@ -4211,9 +4371,10 @@ def reconcile_task(task):
                 _ev("stale_work", ti, detail=f"{purged}/{work_removed}")
                 stats["stale_work"] += purged + work_removed
         else:
-            if purged:
-                _ev("markers_purge", ti, detail=f"{purged}/{-(-size // PART)}")
-                stats["markers"] += purged
+            if purged or work_removed:
+                _ev("markers_purge", ti,
+                    detail=f"{purged}/{-(-size // PART)} meta={work_removed}")
+                stats["markers"] += purged + work_removed
             if trimmed:
                 _ev("markers_trim", ti, detail=f"{trimmed}/{kept}")
                 stats["markers"] += trimmed
@@ -4568,9 +4729,10 @@ def _norm_dir(p):
 
 def plan_move_files(task, new_path):
     """T50 搬运规划（单一来源，GUI 首帧估算与 change_folder 共用）：
-    对每个 item 枚举成品 / .dl / .dl.partN.done 三类候选，按判定表定
-    处置。只做 stat，不读文件内容、不做任何搬运动作——"动手前一次性
-    规划，禁边搬边 glob"即本函数。
+    对每个 item 枚举成品 / .dl / .dl.meta / .dl.partN.done 四类候选，按判定表定
+    处置。媒体大文件只做 stat；小型 resume sidecar 逐字节比较，避免同大小
+    的不同代次被误判为同一工件。不做任何搬运动作——"动手前一次性规划，
+    禁边搬边 glob"即本函数。
 
     返回 (plan, total_bytes)：
       plan 条目 {"name", "src", "dst", "size", "action"}，按处理顺序：
@@ -4592,7 +4754,7 @@ def plan_move_files(task, new_path):
     plan, total_bytes = [], 0
     for ti in task["items"]:
         name = ti["name"]
-        cands = [name, name + ".dl"]
+        cands = [name, name + ".dl", name + ".dl.meta"]
         cands += [os.path.basename(p) for p in sorted(
             glob.glob(os.path.join(old, name + ".dl.part*.done")))]
         for fn in cands:
@@ -4607,7 +4769,17 @@ def plan_move_files(task, new_path):
                 ssize = os.path.getsize(src)
                 size = os.path.getsize(dst) if d_ok else ssize
                 if d_ok:
-                    action = "clean" if size == ssize else "conflict"
+                    if fn.endswith((".meta", ".done")):
+                        try:
+                            same = (
+                                pathlib.Path(src).read_bytes()
+                                == pathlib.Path(dst).read_bytes()
+                            )
+                        except OSError:
+                            same = False
+                    else:
+                        same = size == ssize
+                    action = "clean" if same else "conflict"
                 else:
                     action = "move"
             plan.append({"name": fn, "src": src, "dst": dst,
