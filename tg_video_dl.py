@@ -3271,13 +3271,14 @@ async def parallel_download(client, item, target, ctl, state=None):
 
 
 async def simple_download(client, item, target, ctl, state=None):
-    """小文件/未知大小：普通下载 + 停滞/控制轮询，进度上报统一面板"""
+    """Small/unknown-size download to a unique temp file, then no-clobber publish."""
     target = _validate_download_target(target, item, state)
     msg = item["msg"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
     loop = asyncio.get_running_loop()
     prev = [0]
+    temp_target = _new_simple_download_temp(target)
 
     if mon:
         await mon.start(key)
@@ -3286,21 +3287,21 @@ async def simple_download(client, item, target, ctl, state=None):
         delta = cur - prev[0]
         prev[0] = cur
         if mon and delta > 0:
-            # 回调可能来自线程，用线程安全方式投递到事件循环
             asyncio.run_coroutine_threadsafe(mon.add(key, delta), loop)
 
     async def pump():
-        # Revalidate immediately before handing the path to Telethon.
-        safe_target = _validate_download_target(target, item, state)
+        # Validate the final name immediately before handing the unique temp
+        # path to Telethon. Never let the client open the user's final target.
+        _validate_download_target(target, item, state)
+        if taskport.is_reparse_point(temp_target):
+            raise DeterministicDownloadError(
+                "下载临时文件被替换为符号链接，已拒绝写入")
         task = asyncio.create_task(
-            client.download_media(msg, file=safe_target,
+            client.download_media(msg, file=temp_target,
                                   progress_callback=prog)
         )
-        # T24：硬 wait_for(1800) 替换为基于循环时间的 deadline；断网期
-        # 每轮轮询给 deadline 顺延一个轮询周期时长（等价暂停计时，
-        # 断网前已用额度保留）。pump 控制轮询仍是 0.2s。
         deadline = loop.time() + SIMPLE_TIMEOUT_SECS
-        net_down = False        # T24 断网等待态（simple 路径 part 用 -）
+        net_down = False
         net_rounds = 0
         while not task.done():
             tripped = _ctl_or_abort(ctl, state)
@@ -3312,16 +3313,13 @@ async def simple_download(client, item, target, ctl, state=None):
                     pass
                 raise tripped
             if not _net_is_connected(client):
-                # T24 断网：暂停总超时计时 + down/recover 事件（去重）
                 if not net_down:
                     net_down = True
                     net_rounds = 0
                     _net_log(f"id={msg.id} part=- down=1")
                     if mon:
-                        await mon.set_phase("downloading",
-                                            "网络断开，等待自动恢复")
-                # 每轮顺延一个轮询周期（=本轮等待时长）：等价暂停
-                # 计时——断网期不消耗总额度，断网前已用时间保留。
+                        await mon.set_phase(
+                            "downloading", "网络断开，等待自动恢复")
                 deadline += NET_POLL_SECS
                 await _NET_SLEEP(NET_POLL_SECS)
                 net_rounds += 1
@@ -3333,7 +3331,6 @@ async def simple_download(client, item, target, ctl, state=None):
                 if mon:
                     await mon.set_phase("downloading", "")
             if loop.time() >= deadline:
-                # 超过总额度：维持原 TimeoutError 语义
                 task.cancel()
                 try:
                     await task
@@ -3343,7 +3340,24 @@ async def simple_download(client, item, target, ctl, state=None):
             await asyncio.sleep(0.2)
         task.result()
 
-    await pump()
+    try:
+        await pump()
+        if taskport.is_reparse_point(temp_target) or not os.path.isfile(temp_target):
+            raise IOError("下载临时文件缺失或类型异常")
+        expected_size = int(item.get("size") or 0)
+        if expected_size and os.path.getsize(temp_target) != expected_size:
+            raise IOError("最终文件大小不符")
+        _validate_download_target(target, item, state)
+        if not _publish_no_replace(temp_target, target):
+            raise DeterministicDownloadError(
+                "下载期间目标文件被其他操作创建，未覆盖原文件")
+    finally:
+        try:
+            os.remove(temp_target)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
 
 
 # ============ T22 重试分类公共件（FR-9 / AC-6，refresh/download 邻域） ============
