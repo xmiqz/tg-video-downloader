@@ -13,7 +13,6 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from tvd_scheduler import schedule as schedule_queue
 
 
 @dataclass(frozen=True)
@@ -41,6 +40,9 @@ class ApplicationDependencies:
     paint: Callable
     monitor: Callable
     session: Callable
+    schedule_queue: Callable
+    translate_keys: Callable
+    show_summary: Callable
     force_statuses: frozenset
     terminal_phases: frozenset
     red: str
@@ -447,7 +449,7 @@ async def run_download_session(client, task, sess, *, gui=None,
                                "cfg": _cfg_snapshot},
                         )
                     except deps.account_denied:
-                        r = ("fail", "deps.account_denied: 主号也无权限")
+                        r = ("fail", "AccountDenied: 主号也无权限")
             finally:
                 if busy_on and pool is not None:
                     pool.busy_sub(acct)
@@ -497,41 +499,14 @@ async def run_download_session(client, task, sess, *, gui=None,
     sem = asyncio.Semaphore(mon.parallel)   # 并发路数以 Monitor 为单一来源
 
     async def schedule():
-        await schedule_queue(
+        await deps.schedule_queue(
             sess, sem, worker, feeder_task=feeder_task,
             feeder_done=lambda: feeder_done, record_key=deps.record_key)
     # 控制台按键 → 会话控制。独立轮询，不依赖 schedule：
     # 所有槽位占满、调度器挂起等待时按键也能即时生效。
-    async def translate_keys():
-        while True:
-            if keys.abort.is_set():
-                keys.abort.clear()
-                # T57 根因 B（TUI 同修）：中止同步置 wake，唤起被
-                # wake.wait() 挂住的调度器进入循环顶取消全套
-                sess.abort.set()
-                if sess.wake is not None:
-                    sess.wake.set()
-            if keys.skip.is_set():
-                keys.skip.clear()
-                if sess.ctls:
-                    next(iter(sess.ctls.values())).skip.set()
-            if keys.pause.is_set():
-                keys.pause.clear()
-                if sess.ctls:
-                    next(iter(sess.ctls.values())).pause.set()
-            if keys.remove.is_set():
-                keys.remove.clear()
-                if sess.ctls:
-                    next(iter(sess.ctls.values())).cancel.set()
-            if keys.resume.is_set():
-                keys.resume.clear()
-                if sess.paused:
-                    sess._begin_resume(next(iter(sess.paused)))
-            await asyncio.sleep(0.15)
-
     translate = (
         None if gui is not None
-        else asyncio.create_task(translate_keys())
+        else asyncio.create_task(deps.translate_keys(sess, keys))
     )
     display = (
         None if gui is not None
@@ -614,31 +589,8 @@ async def run_download_session(client, task, sess, *, gui=None,
                 "error": (sess.fatal_error if status == "error" else ""),
                 "counters": counters}
 
-    # 收尾：清掉面板，打印纯文本汇总
-    if vt:
-        sys.stdout.write("\033[H\033[J")
-        sys.stdout.flush()
-    else:
-        os.system("cls" if os.name == "nt" else "clear")
-
-    c = deps.task_counts(task)
-    print("=" * 50)
-    print(
-        f"本次：新下载 {counters['ok']} | 手动跳过 {counters['skipped']} "
-        f"| 已存在 {counters['exists']} | 失败 {counters['fail']}"
-    )
-    bits = []
-    if c["failed"]:
-        bits.append(f"失败 {c['failed']}")
-    if sess.abort.is_set():
-        bits.append("已中止（未完成视频可随时继续）")
-    if status == "error":
-        # 错误文案醒目（deps.red；管道下 USE_COLOR=False 时退化为纯文本）
-        bits.append(deps.paint(f"发生错误：{sess.fatal_error}", deps.red))
-    tail = "，" + "，".join(bits) if bits else ""
-    print(f"任务总进度：{c['finished']}/{c['total']} 完成{tail}")
-    print(f"保存位置：{folder}")
-    print("=" * 50)
+    deps.show_summary(sess, task, folder, counters, status, vt,
+                      task_counts=deps.task_counts, paint=deps.paint, red=deps.red)
     return {"status": status,
             "error": (sess.fatal_error if status == "error" else ""),
             "counters": counters}
