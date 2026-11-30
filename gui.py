@@ -2227,8 +2227,14 @@ class Api:
             for task in tasks:
                 if max_mid > 0:
                     task["last_msg_id"] = max_mid
+        created_tasks = []
         for t in tasks:
-            core.save_task(t)
+            if not core.create_task(t):
+                for created_task in created_tasks:
+                    core.delete_task(created_task)
+                return {"ok": False,
+                        "error": "任务 ID 冲突或任务清单无法安全创建，请重试"}
+            created_tasks.append(t)
         n_split = len(tasks)
 
         # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
@@ -3521,8 +3527,9 @@ class Api:
         try:
             parsed = taskport.parse_bundle(bundle)
             root = core.get_download_root(self.cfg)
-            tasks = taskport.materialize(parsed, root,
-                                         new_task_id=core.new_task_id)
+            tasks = taskport.materialize(
+                parsed, root, new_task_id=core.new_task_id,
+                id_exists=core.task_id_exists)
             # Re-check imported folder components immediately before mkdir;
             # a symlink/reparse point must not redirect creation outside root.
             for raw_task, task in zip(parsed, tasks):
@@ -3534,10 +3541,22 @@ class Api:
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
         saved = []
+        created_tasks = []
         for t in tasks:
-            with contextlib.suppress(OSError):
-                pathlib.Path(t["folder"]).mkdir(parents=True, exist_ok=True)
-            core.save_task(t, force=True)
+            try:
+                pathlib.Path(t["folder"]).mkdir(
+                    parents=True, exist_ok=True)
+            except OSError as exc:
+                for created_task in created_tasks:
+                    core.delete_task(created_task)
+                return {"ok": False,
+                        "error": f"导入目录不可用：{type(exc).__name__}"}
+            if not core.create_task(t):
+                for created_task in created_tasks:
+                    core.delete_task(created_task)
+                return {"ok": False,
+                        "error": "导入任务 ID 冲突或清单无法安全创建，请重试"}
+            created_tasks.append(t)
             saved.append({"id": t["id"], "title": t["channel_title"]})
         return {"ok": True, "count": len(saved), "tasks": saved}
 
