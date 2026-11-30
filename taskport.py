@@ -18,6 +18,10 @@ import pathlib
 import stat
 import time
 
+from tvd_models import (
+    Task, TaskBundle, TaskBundleTask, validate_task,
+)
+
 BUNDLE_VERSION = 1
 EXPORT_LIMIT_ITEMS = 5000
 
@@ -148,20 +152,21 @@ def resolve_folder(rel, root):
         raise ValueError(f"无法安全解析导入目录：{exc}") from exc
 
 
-def export_task(task, root, *, keep_status=True):
-    """Convert one stored task into its portable form.
+def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask:
+    """Convert one validated stored task into its portable JSON form.
 
     Media is never included: items carry no file bytes and no absolute path.
     """
+    issue = validate_task(task)
+    if issue is not None:
+        raise ValueError(f"任务数据无效：{issue}")
     items = []
-    for ti in task.get("items") or []:
-        if not isinstance(ti, dict):
-            continue
+    for ti in task["items"]:
         items.append({
-            "msg": ti.get("msg"),
+            "msg": ti["msg"],
             "src": ti.get("src", ""),
-            "name": str(ti.get("name") or ""),
-            "size": ti.get("size", 0),
+            "name": ti["name"],
+            "size": ti["size"],
             "date": str(ti.get("date") or ""),
             "duration": ti.get("duration", 0),
             "text": str(ti.get("text") or "")[:400],
@@ -170,23 +175,21 @@ def export_task(task, root, *, keep_status=True):
             "ref_text": str(ti.get("ref_text") or "")[:120],
             # "done" means "the file was on the old machine" and is
             # meaningless after import, so it is reset to pending.
-            "status": ("pending"
-                       if str(ti.get("status")) == "done"
-                       else str(ti.get("status") or "pending"))
+            "status": ("pending" if ti["status"] == "done" else ti["status"])
             if keep_status else "pending",
         })
     return {
-        "id": str(task.get("id") or ""),
-        "created": str(task.get("created") or ""),
+        "id": task.get("id", ""),
+        "created": task.get("created", ""),
         "channel": str(task.get("channel") or ""),
-        "channel_title": str(task.get("channel_title") or ""),
+        "channel_title": task.get("channel_title", ""),
         "params": dict(task.get("params") or {}),
         "folder_rel": relative_folder(task.get("folder"), root),
         "items": items[:EXPORT_LIMIT_ITEMS],
     }
 
-
-def build_bundle(tasks, root, *, keep_status=True):
+def build_bundle(tasks: list[Task], root, *,
+                 keep_status: bool = True) -> TaskBundle:
     return {
         "format": "tgvd-task-bundle",
         "version": BUNDLE_VERSION,
@@ -197,14 +200,14 @@ def build_bundle(tasks, root, *, keep_status=True):
     }
 
 
-def parse_bundle(payload):
-    """Validate an uploaded bundle; raise ValueError with a readable reason."""
+def parse_bundle(payload: object) -> list[TaskBundleTask]:
+    """Validate an uploaded bundle without silently dropping malformed records."""
     if not isinstance(payload, dict):
         raise ValueError("不是有效的 JSON 对象")
     if payload.get("format") != "tgvd-task-bundle":
         raise ValueError("不是本应用导出的任务包")
     version = payload.get("version")
-    if not isinstance(version, int) or version < 1:
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise ValueError("任务包版本无效")
     if version > BUNDLE_VERSION:
         raise ValueError(f"任务包版本 {version} 高于本程序支持的 {BUNDLE_VERSION}")
@@ -213,42 +216,85 @@ def parse_bundle(payload):
         raise ValueError("任务包缺少 tasks 列表")
     if not tasks:
         raise ValueError("任务包里没有任务")
-    out = []
-    for raw in tasks:
+    if "count" in payload:
+        count = payload["count"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError("任务包 count 字段无效")
+        if count != len(tasks):
+            raise ValueError("任务包 count 与 tasks 数量不一致")
+    if "exported_at" in payload and not isinstance(payload["exported_at"], str):
+        raise ValueError("任务包 exported_at 字段无效")
+
+    def text_field(value, field):
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError(f"任务包 {field} 必须是文本")
+        return value
+
+    out: list[TaskBundleTask] = []
+    for task_index, raw in enumerate(tasks):
         if not isinstance(raw, dict):
-            continue
+            raise ValueError(f"任务包 tasks[{task_index}] 必须是对象")
+        raw_items = raw.get("items")
+        if raw_items is None:
+            raw_items = []
+        if not isinstance(raw_items, list):
+            raise ValueError(f"任务包 tasks[{task_index}].items 必须是列表")
         items = []
-        for ti in raw.get("items") or []:
+        for item_index, ti in enumerate(raw_items):
             if not isinstance(ti, dict):
-                continue
+                raise ValueError(
+                    f"任务包 tasks[{task_index}].items[{item_index}] 必须是对象")
             msg = ti.get("msg")
-            if not isinstance(msg, int):
-                continue
+            if isinstance(msg, bool) or not isinstance(msg, int):
+                raise ValueError(
+                    f"任务包 tasks[{task_index}].items[{item_index}].msg 无效")
+            size = ti.get("size", 0)
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ValueError(
+                    f"任务包 tasks[{task_index}].items[{item_index}].size 无效")
+            duration = ti.get("duration", 0)
+            if duration is None:
+                duration = 0
+            if (isinstance(duration, bool) or not isinstance(duration, int)
+                    or duration < 0):
+                raise ValueError(
+                    f"任务包 tasks[{task_index}].items[{item_index}].duration 无效")
             name = validate_media_name(ti.get("name"))
             items.append({
                 "msg": msg,
-                "size": ti.get("size", 0),
+                "size": size,
                 "name": name,
-                "date": str(ti.get("date") or ""),
-                "status": "pending",     # 导入后一律重新下载
-                "src": str(ti.get("src") or ""),
-                "text": str(ti.get("text") or ""),
-                "ref_text": str(ti.get("ref_text") or "")[:120],
-                "duration": ti.get("duration", 0),
+                "date": text_field(ti.get("date"), "date"),
+                "status": "pending",  # 导入后一律重新下载
+                "src": text_field(ti.get("src"), "src"),
+                "text": text_field(ti.get("text"), "text"),
+                "ref_text": text_field(ti.get("ref_text"), "ref_text")[:120],
+                "duration": duration,
             })
         if not items:
             continue
+        params = raw.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ValueError(f"任务包 tasks[{task_index}].params 必须是对象")
+        channel = raw.get("channel")
+        if channel is None:
+            channel = ""
+        if isinstance(channel, bool) or not isinstance(channel, (str, int)):
+            raise ValueError(f"任务包 tasks[{task_index}].channel 无效")
         out.append({
-            "channel": str(raw.get("channel") or ""),
-            "channel_title": str(raw.get("channel_title") or ""),
-            "params": dict(raw.get("params") or {}),
-            "folder_rel": str(raw.get("folder_rel") or ""),
+            "channel": str(channel),
+            "channel_title": text_field(raw.get("channel_title"), "channel_title"),
+            "params": dict(params),
+            "folder_rel": text_field(raw.get("folder_rel"), "folder_rel"),
             "items": items,
         })
     if not out:
         raise ValueError("任务包里没有可用任务")
     return out
-
 
 def _unique_id(base, taken):
     cand = base
@@ -259,13 +305,21 @@ def _unique_id(base, taken):
     return cand
 
 
-def materialize(parsed, root, *, new_task_id, now=None, id_exists=None):
-    """Build saveable task dicts from a parsed bundle.
+def materialize(parsed: list[TaskBundleTask], root, *,
+                new_task_id, now=None, id_exists=None) -> list[Task]:
+    """Build fully validated saveable task dicts from a parsed bundle."""
+    if not isinstance(parsed, list) or not parsed:
+        raise ValueError("任务包里没有可导入任务")
+    for index, task in enumerate(parsed):
+        if not isinstance(task, dict):
+            raise ValueError(f"导入任务[{index}] 必须是对象")
+        if not isinstance(task.get("items"), list) or not task["items"]:
+            raise ValueError(f"导入任务[{index}] 缺少有效条目")
+        if not isinstance(task.get("params", {}), dict):
+            raise ValueError(f"导入任务[{index}].params 必须是对象")
+        if not isinstance(task.get("folder_rel", ""), str):
+            raise ValueError(f"导入任务[{index}].folder_rel 必须是文本")
 
-    ``new_task_id`` is injected so ids stay collision-free per instance.
-    ``root`` is this instance's download root; folders are re-anchored under
-    it. Nothing from the source machine's absolute paths survives.
-    """
     # IDs are unique within the bundle and checked against the persistent
     # task store when the caller supplies id_exists. Retry the whole stamp so
     # split-task suffixes are checked as one reservation set.
@@ -277,6 +331,9 @@ def materialize(parsed, root, *, new_task_id, now=None, id_exists=None):
             candidate if id_count == 1 else f"{candidate}_{n}"
             for n in range(1, id_count + 1)
         ]
+        for candidate_id in candidate_ids:
+            if validate_task({"id": candidate_id, "items": []}) is not None:
+                raise ValueError("生成的任务 ID 无效")
         if (id_exists is None
                 or not any(id_exists(tid) for tid in candidate_ids)):
             stamp = candidate
@@ -284,36 +341,71 @@ def materialize(parsed, root, *, new_task_id, now=None, id_exists=None):
     if stamp is None:
         raise ValueError("无法分配不冲突的任务 ID，请重试")
     taken = set()
-    out = []
+    out: list[Task] = []
     created = (now or time.strftime)("%Y-%m-%d %H:%M:%S")
     for n, task in enumerate(parsed, 1):
         tid = stamp if len(parsed) == 1 else f"{stamp}_{n}"
         tid = _unique_id(tid, taken)
         taken.add(tid)
-        folder = resolve_folder(task.get("folder_rel"), root)
+        folder = resolve_folder(task.get("folder_rel", ""), root)
         items = []
-        for raw_item in task["items"]:
+        for item_index, raw_item in enumerate(task["items"]):
+            if not isinstance(raw_item, dict):
+                raise ValueError(f"导入条目[{item_index}] 必须是对象")
+            msg = raw_item.get("msg")
+            if isinstance(msg, bool) or not isinstance(msg, int):
+                raise ValueError(f"导入条目[{item_index}].msg 无效")
+            size = raw_item.get("size", 0)
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise ValueError(f"导入条目[{item_index}].size 无效")
             item = dict(raw_item)
+            item["msg"] = msg
+            item["size"] = size
             item["name"] = validate_media_name(item.get("name"))
+            for field in ("src", "date", "text", "ref_text"):
+                value = item.get(field, "")
+                if value is None:
+                    value = ""
+                if not isinstance(value, str):
+                    raise ValueError(f"导入条目[{item_index}].{field} 必须是文本")
+                item[field] = value
+            duration = item.get("duration", 0)
+            if duration is None:
+                duration = 0
+            if (isinstance(duration, bool) or not isinstance(duration, int)
+                    or duration < 0):
+                raise ValueError(f"导入条目[{item_index}].duration 无效")
+            item["duration"] = duration
+            # The imported file is not on this machine; always start pending.
+            item["status"] = "pending"
             items.append(item)
-        out.append({
+        channel = task.get("channel", "")
+        if not isinstance(channel, str):
+            raise ValueError("导入任务 channel 必须是文本")
+        channel_title = task.get("channel_title", "")
+        if not isinstance(channel_title, str):
+            raise ValueError("导入任务 channel_title 必须是文本")
+        materialized: Task = {
             "id": tid,
             "created": created,
-            "channel": task.get("channel", ""),
-            "channel_title": task.get("channel_title", ""),
+            "channel": channel,
+            "channel_title": channel_title,
             "params": dict(task.get("params") or {}),
             "folder": str(folder),
             "items": items,
-        })
+        }
+        issue = validate_task(materialized)
+        if issue is not None:
+            raise ValueError(f"导入任务数据无效：{issue}")
+        out.append(materialized)
     return out
 
-
-def safe_bundle_filename(stamp=None):
+def safe_bundle_filename(stamp: str | None = None) -> str:
     s = stamp or time.strftime("%Y%m%d-%H%M%S")
     return f"tgvd-tasks-{s}.json"
 
 
-def write_bundle(path, bundle):
+def write_bundle(path: str | pathlib.Path, bundle: TaskBundle) -> str | pathlib.Path:
     pathlib.Path(path).write_text(
         json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8"
     )
