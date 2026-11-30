@@ -802,13 +802,14 @@ function delWin(name, fn) {
   window.removeEventListener(name, fn);
   winListeners--;
 }
-let bound = null; // {dlPhase, jobUpd, acctHint, online, offline, vis, touchStart, touchMove, touchEnd, resize}
+let bound = null; // {dlPhase, jobUpd, acctHint, snapshot, online, offline, vis, touchStart, touchMove, touchEnd, resize}
 function bindEvents() {
   if (bound) return;
   bound = {
     dlPhase: addWin("tg:dl_phase", onDlPhaseEvent),
     jobUpd: addWin("tg:job_update", onJobUpdateEvent),
     acctHint: addWin("tg:acct_hint", onAcctHintEvent),
+    snapshot: addWin("tg:state_snapshot", onStateSnapshotEvent),
     online: addWin("online", function () { setOffline(false); refreshActive(); }),
     offline: addWin("offline", function () { setOffline(true); }),
     vis: addWin("visibilitychange", function () {
@@ -848,6 +849,7 @@ function unbindEvents() {
   delWin("tg:dl_phase", bound.dlPhase);
   delWin("tg:job_update", bound.jobUpd);
   delWin("tg:acct_hint", bound.acctHint);
+  delWin("tg:state_snapshot", bound.snapshot);
   delWin("online", bound.online);
   delWin("offline", bound.offline);
   delWin("visibilitychange", bound.vis);
@@ -1267,14 +1269,16 @@ function syncStageBand(scene) {
 // ============================================================
 // 八、状态刷新主链（refreshActive app.js:1104-1167）
 // ============================================================
-async function refreshActive() {
+async function refreshActive(snapshotStates) {
   if (!refs || refreshBusy) return;
   refreshBusy = true;
-  let states = null;
+  let states = Array.isArray(snapshotStates) ? snapshotStates : null;
   try {
-    const ready = await ensureApi();                    // 布尔（thenable 不变量）
-    if (!ready) return;
-    states = await window.pywebview.api.active_states(); // 同步直调
+    if (!states) {
+      const ready = await ensureApi();                    // 布尔（thenable 不变量）
+      if (!ready) return;
+      states = await window.pywebview.api.active_states(); // 同步直调
+    }
   } catch (e) {
     // RPC 网络异常可见（断网 banner；恢复自动补拉）——不弹错误轰炸
     setOffline(true, e);
@@ -1860,6 +1864,13 @@ function onJobUpdateEvent(ev) {
   const job = ev && ev.detail ? ev.detail : ev;
   const c = classifyDownloadJob(job);
   if (c.kind === "refresh" && refs) refreshActive();
+}
+
+function onStateSnapshotEvent(ev) {
+  const snapshot = ev && ev.detail ? ev.detail : null;
+  if (snapshot && Array.isArray(snapshot.active)) {
+    refreshActive(snapshot.active);
+  }
 }
 
 function onAcctHintEvent(ev) {

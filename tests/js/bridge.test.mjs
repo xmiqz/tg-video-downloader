@@ -33,6 +33,7 @@ function makeHarness(opts) {
   const logs = { debug: [], info: [], error: [], warn: [] };
   const timers = [];
   let seq = 0;
+  let eventSeq = 0;
 
   const location = {
     hash: o.hash || "",
@@ -131,16 +132,33 @@ function makeHarness(opts) {
     async settle() {
       for (let i = 0; i < 8; i++) await Promise.resolve();
     },
-    /** 走完鉴权：open -> send 首帧 -> auth_ok */
-    auth(idx) {
+    /** 走完鉴权；默认同时模拟服务端返回初始状态快照。 */
+    auth(idx, baseSeq, skipSnapshot) {
       const s = sockets[idx === undefined ? sockets.length - 1 : idx];
+      const baseline = Number.isSafeInteger(baseSeq) ? baseSeq : 0;
+      eventSeq = baseline;
       s.fire("open", {});
-      s.fire("message", { data: JSON.stringify({ type: "auth_ok" }) });
+      s.fire("message", {
+        data: JSON.stringify({ type: "auth_ok", seq: baseline }),
+      });
+      if (!skipSnapshot) {
+        s.fire("message", {
+          data: JSON.stringify({
+            type: "state_snapshot", seq: baseline, snapshot: {},
+          }),
+        });
+      }
       return s;
     },
     push(obj, idx) {
       const s = sockets[idx === undefined ? sockets.length - 1 : idx];
-      s.fire("message", { data: JSON.stringify(obj) });
+      const message = Object.assign({}, obj);
+      if (message.event && !Number.isSafeInteger(message.seq)) {
+        message.seq = ++eventSeq;
+      } else if (Number.isSafeInteger(message.seq)) {
+        eventSeq = Math.max(eventSeq, message.seq);
+      }
+      s.fire("message", { data: JSON.stringify(message) });
       return s;
     },
     tg(name) { return emitted.filter((e) => e.type === "tg:" + name); },
@@ -297,7 +315,10 @@ test("TR1-E WS 鉴权首帧语义", async () => {
   eq(h.sockets.length, 2, "close 后退避重连出新连接");
   // 鉴权后推送才转发
   const s1 = h.auth();
-  eq(s1.sent.length, 1, "同一连接只发一次首帧");
+  eq(s1.sent.length, 2, "鉴权后自动发送一次 resync 请求");
+  deep(s1.sent.map((x) => JSON.parse(x)), [
+    { token: "ws-tok" }, { type: "resync" },
+  ], "鉴权首帧之后发送重同步控制帧");
   eq(s0.sent.length, 1, "旧连接仍只有首帧");
   h.push({ event: "job_update", params: [{ job_id: "j" }] });
   eq(h.tg("job_update").length, 1, "auth_ok 之后推送走白名单");
@@ -336,6 +357,72 @@ test("TR1-F WS 断线指数退避 500..10000 封顶 + 鉴权复位 + pagehide �
   eq(h.sockets.length, before, "pagehide 后不再新建连接");
 });
 
+test("TR1-H WS 序列缺口触发快照重同步并按序回放缓冲事件", async () => {
+  const h = makeHarness({ hash: "#/tasks&t=seq-t1" });
+  await h.settle();
+  const s = h.auth(undefined, 10, true);
+
+  deep(s.sent.map((x) => JSON.parse(x)), [
+    { token: "seq-t1" }, { type: "resync" },
+  ], "auth_ok 后立即请求完整快照");
+
+  h.push({
+    event: "job_update", seq: 11,
+    params: [{ job_id: "j1", state: "running" }],
+  });
+  eq(h.tg("job_update").length, 0, "初始快照到达前暂存事件");
+
+  h.push({ type: "state_snapshot", seq: 10, snapshot: { jobs: [] } });
+  deep(h.win.__TVG_LAST_STATE_SNAPSHOT, { jobs: [] }, "快照保存到 bridge 全局状态");
+  eq(h.tg("job_update").length, 1, "初始快照后回放连续事件");
+
+  h.push({
+    event: "job_update", seq: 13,
+    params: [{ job_id: "j1", state: "done" }],
+  });
+  eq(h.tg("job_update").length, 1, "发现 seq=12 缺口时暂停派发");
+  deep(JSON.parse(s.sent[s.sent.length - 1]), { type: "resync" }, "缺口后请求快照");
+
+  h.push({
+    event: "dl_phase", seq: 14,
+    params: [{ task_id: "t1", phase: "downloading" }],
+  });
+  eq(h.tg("dl_phase").length, 0, "重同步期间事件进入有界缓冲");
+
+  h.push({
+    type: "state_snapshot", seq: 13,
+    snapshot: { jobs: [{ job_id: "j1", state: "done" }] },
+  });
+  eq(h.tg("state_snapshot").length, 2, "初始与缺口快照均派发给状态消费者");
+  eq(h.tg("dl_phase").length, 1, "快照后连续的 seq=14 被回放");
+  deep(h.tg("dl_phase")[0].detail, {
+    task_id: "t1", phase: "downloading",
+  }, "回放保留原事件 payload");
+
+  h.push({
+    event: "dl_phase", seq: 14,
+    params: [{ task_id: "t1", phase: "old" }],
+  });
+  eq(h.tg("dl_phase").length, 1, "重复序列直接丢弃");
+});
+
+test("TR1-I WS 快照缓冲溢出后再次请求完整快照", async () => {
+  const h = makeHarness({ hash: "#/tasks&t=overflow-t1" });
+  await h.settle();
+  const s = h.auth(undefined, 2, true);
+  h.push({ type: "state_snapshot", seq: 2, snapshot: {} });
+
+  h.push({
+    event: "job_update", seq: 4,
+    params: [{ job_id: "j1", state: "running" }],
+  });
+  deep(JSON.parse(s.sent[s.sent.length - 1]), { type: "resync" }, "序列缺口开始重同步");
+  h.push({
+    type: "state_snapshot", seq: 4, snapshot: {}, overflow: true,
+  });
+  eq(s.sent.filter((x) => JSON.parse(x).type === "resync").length, 3,
+     "初始快照、缺口和快照缓冲溢出分别触发重同步请求");
+});
 test("TR1-G startBridge 会话分流（无 token）", async () => {
   // 已认证 -> boot
   let h = makeHarness({

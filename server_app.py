@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import pathlib
@@ -103,29 +104,58 @@ class _SessionExpired(Exception):
 
 
 class _EventHub:
-    """Thread-safe event fan-out with a bounded queue per browser."""
+    """Thread-safe sequenced event fan-out with bounded per-browser queues.
+
+    Delivery policy:
+    - job_update / dl_phase are full state snapshots and may be coalesced.
+    - acct_hint / _setBackdrop are transient; only the newest same-key frame
+      matters and they may be coalesced.
+    - search_items is append-only and must not be coalesced. If any event is
+      dropped under pressure, the sequence gap forces a full state resync;
+      recent search snapshots contain all accumulated items for each retained job.
+    """
+
+    COALESCIBLE_EVENTS = frozenset({
+        "job_update", "dl_phase", "acct_hint", "_setBackdrop",
+    })
+    RELIABLE_EVENTS = frozenset({"search_items"})
 
     def __init__(self, loop):
         self._loop = loop
         self._lock = threading.Lock()
         self._queues = set()
+        self._seq = 0
 
     def bind(self, queue):
+        """Bind a client and return the sequence baseline for auth_ok."""
         with self._lock:
             self._queues.add(queue)
+            return self._seq
 
     def unbind(self, queue):
         with self._lock:
             self._queues.discard(queue)
 
-    def push(self, name, params):
+    def current_sequence(self):
         with self._lock:
+            return self._seq
+
+    def push(self, name, params):
+        # Allocate and schedule under one lock: callbacks from different
+        # worker threads enter the event loop in the same order as their seq.
+        with self._lock:
+            self._seq += 1
+            message = {
+                "seq": self._seq,
+                "event": str(name),
+                "params": params,
+            }
             queues = list(self._queues)
-        if not queues:
-            return
-        message = {"event": name, "params": params}
-        with contextlib.suppress(RuntimeError):
-            self._loop.call_soon_threadsafe(self._fanout, queues, message)
+            if queues:
+                with contextlib.suppress(RuntimeError):
+                    self._loop.call_soon_threadsafe(
+                        self._fanout, queues, message)
+            return self._seq
 
     def close_all(self):
         with self._lock:
@@ -134,12 +164,138 @@ class _EventHub:
         with contextlib.suppress(RuntimeError):
             self._loop.call_soon_threadsafe(self._put_sentinels, queues)
 
+    def enqueue_snapshot(self, queue, seq, snapshot):
+        """Put a consistent resync marker before events newer than seq.
+
+        Events already delivered to the browser are buffered there while it
+        waits for this marker. Queued events <= seq are covered by the
+        snapshot; queued events > seq must follow it. If this bounded queue
+        cannot retain all newer events, overflow=True makes the browser take
+        another snapshot rather than silently accepting an incomplete stream.
+        """
+        with self._lock:
+            if queue not in self._queues:
+                return False
+
+        pending = []
+        while not queue.empty():
+            try:
+                message = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if (isinstance(message, dict)
+                    and isinstance(message.get("seq"), int)
+                    and message["seq"] > seq):
+                pending.append(message)
+
+        max_pending = max(0, queue.maxsize - 1) if queue.maxsize else len(pending)
+        overflow = len(pending) > max_pending
+        if overflow:
+            pending = pending[:max_pending]
+
+        queue.put_nowait({
+            "type": "state_snapshot",
+            "seq": int(seq),
+            "snapshot": snapshot if isinstance(snapshot, dict) else {},
+            "overflow": overflow,
+        })
+        for message in pending:
+            queue.put_nowait(message)
+        return True
+
+    @classmethod
+    def _coalesce_key(cls, message):
+        if not isinstance(message, dict):
+            return None
+        name = message.get("event")
+        if name not in cls.COALESCIBLE_EVENTS:
+            return None
+        params = message.get("params")
+        payload = params[0] if isinstance(params, list) and params else {}
+        if not isinstance(payload, dict):
+            payload = {}
+        if name == "job_update":
+            key = payload.get("job_id")
+            return (name, key) if key else None
+        if name == "dl_phase":
+            key = payload.get("task_id")
+            return (name, key) if key else None
+        if name == "acct_hint":
+            data = payload.get("data") or {}
+            if not isinstance(data, dict):
+                data = {}
+            key = (payload.get("task_id"), data.get("reason"))
+            return (name,) + key if key[0] else None
+        if name == "_setBackdrop":
+            return (name,)
+        return None
+
     @staticmethod
-    def _fanout(queues, message):
+    def _drop_one(queue, predicate):
+        items = []
+        while not queue.empty():
+            try:
+                items.append(queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        index = next(
+            (i for i, item in enumerate(items) if predicate(item)), None)
+        if index is None:
+            for item in items:
+                queue.put_nowait(item)
+            return False
+        items.pop(index)
+        for item in items:
+            queue.put_nowait(item)
+        return True
+
+    @classmethod
+    def _fanout(cls, queues, message):
+        key = cls._coalesce_key(message)
         for queue in queues:
             if queue.full():
-                with contextlib.suppress(asyncio.QueueEmpty):
-                    queue.get_nowait()
+                removed = False
+                if key is not None:
+                    removed = cls._drop_one(
+                        queue, lambda old: cls._coalesce_key(old) == key)
+                if not removed:
+                    # Coalescible state frames are expendable under pressure;
+                    # preserve append-only search frames when possible.
+                    removed = cls._drop_one(
+                        queue, lambda old: cls._coalesce_key(old) is not None)
+                if (not removed and isinstance(message, dict)
+                        and message.get("event") in cls.RELIABLE_EVENTS):
+                    # If the queue contains only reliable search deltas, the
+                    # oldest one may be evicted only with a sequence gap; the
+                    # complete search snapshot is the recovery guarantee.
+                    removed = cls._drop_one(
+                        queue,
+                        lambda old: isinstance(old, dict)
+                        and old.get("event") in cls.RELIABLE_EVENTS,
+                    )
+                if not removed:
+                    # Keep a pending snapshot at the head of the protocol:
+                    # dropping it would leave a resyncing browser waiting
+                    # forever. Prefer evicting ordinary event frames first.
+                    removed = cls._drop_one(
+                        queue,
+                        lambda old: not (
+                            isinstance(old, dict)
+                            and old.get("type") == "state_snapshot"),
+                    )
+                if not removed:
+                    # A size-1 queue containing only the snapshot cannot
+                    # accept another frame. Mark it incomplete; the client
+                    # will request another snapshot after applying it.
+                    try:
+                        marker = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        marker = None
+                    if (isinstance(marker, dict)
+                            and marker.get("type") == "state_snapshot"):
+                        marker["overflow"] = True
+                        queue.put_nowait(marker)
+                    continue
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(message)
 
@@ -599,11 +755,11 @@ def create_app(config, *, engine, api, token="", auth=None):
         if hub is None:
             await ws.close(code=1011)
             return
-        hub.bind(queue)
+        baseline = hub.bind(queue)
         try:
-            # A client may request events as soon as it receives auth_ok.
-            # Bind first, so that no event is lost in that handshake window.
-            await ws.send_json({"type": "auth_ok"})
+            # Bind first; auth_ok establishes the sequence baseline. The
+            # browser immediately requests a snapshot after this handshake.
+            await ws.send_json({"type": "auth_ok", "seq": baseline})
         except BaseException:
             hub.unbind(queue)
             raise
@@ -613,6 +769,35 @@ def create_app(config, *, engine, api, token="", auth=None):
                 message = await ws.receive()
                 if message.get("type") == "websocket.disconnect":
                     raise _ClientGone
+                raw = message.get("text")
+                if not raw:
+                    continue
+                try:
+                    control = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(control, dict) or control.get("type") != "resync":
+                    continue
+                # Capture the high-water mark before reading state. Mutations
+                # after this point carry larger seq values and are retained
+                # behind the snapshot marker (or cause a second resync).
+                snapshot_seq = hub.current_sequence()
+                snapshot_fn = getattr(api, "events_snapshot", None)
+                try:
+                    # Search snapshots can contain many accumulated results.
+                    # Keep serialization/copy work off the event loop so one
+                    # resync cannot stall every connected WebSocket client.
+                    snapshot = (
+                        await asyncio.to_thread(snapshot_fn)
+                        if callable(snapshot_fn) else {}
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "WebSocket state snapshot failed: %s",
+                        type(exc).__name__,
+                    )
+                    snapshot = {}
+                hub.enqueue_snapshot(queue, snapshot_seq, snapshot)
 
         def check_session():
             # Check the exact session that authenticated this socket, not

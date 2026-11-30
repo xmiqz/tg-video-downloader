@@ -322,7 +322,7 @@ def test_tr9_ws_first_frame_matrix(tmp_path, monkeypatch):
             "/events", headers={"origin": "http://testserver"}
         ) as ws:
             ws.send_json({"token": "desk-token-ascii"})
-            assert ws.receive_json() == {"type": "auth_ok"}
+            assert ws.receive_json() == {"type": "auth_ok", "seq": 0}
     assert non_ascii.value.code == 4401
     assert missing.value.code == 4401
     assert not_object.value.code == 4401

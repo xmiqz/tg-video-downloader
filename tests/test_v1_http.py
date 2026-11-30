@@ -169,7 +169,7 @@ def test_tr6_same_origin_websocket_still_authenticates(tmp_path, monkeypatch):
             "/events", headers={"origin": "http://testserver"}
         ) as ws:
             ws.send_json({"token": "desk-token"})
-            assert ws.receive_json() == {"type": "auth_ok"}
+            assert ws.receive_json() == {"type": "auth_ok", "seq": 0}
 
 
 @pytest.mark.parametrize(
