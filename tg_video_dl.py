@@ -22,6 +22,7 @@ Telegram 频道视频下载器（交互选择版）
 import asyncio
 import bisect
 import collections
+import contextlib
 import ctypes
 import difflib
 import glob
@@ -4178,9 +4179,10 @@ def _persist_flush_on_exit():
             with _PERSIST_LOCK:
                 batch = list(_PERSIST_PENDING.items())
                 _PERSIST_PENDING.clear()
-            for tid, (snap, seq, force) in batch:
+            for tid, (snap, seq, force, create_only) in batch:
                 try:
-                    _persist_write_one(snap, force)
+                    _persist_write_one(
+                        snap, force, create_only=create_only)
                 except Exception:
                     pass
     except Exception:
