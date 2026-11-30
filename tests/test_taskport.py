@@ -99,14 +99,9 @@ def test_import_rejects_path_traversal_in_folder():
                        {"msg": 1, "name": "x.mp4", "size": 1}]}],
     }
     parsed = taskport.parse_bundle(payload)
-    out = taskport.materialize(parsed, "/safe/root",
-                               new_task_id=lambda: "N")
-    folder = out[0]["folder"].replace("\\", "/")
-    assert ".." not in folder
-    # Windows resolves a leading /safe/root to C:/safe/root, so compare the
-    # resolved form rather than the literal prefix.
-    root = str(pathlib.Path("/safe/root").resolve()).replace("\\", "/")
-    assert folder.startswith(root)
+    with pytest.raises(ValueError, match=r"\.\."):
+        taskport.materialize(parsed, "/safe/root",
+                             new_task_id=lambda: "N")
 
 
 def test_import_rejects_items_without_integer_msg():
@@ -127,7 +122,7 @@ def test_import_rejects_items_without_integer_msg():
     ({"format": "tgvd-task-bundle"}, "版本无效"),
     ({"format": "tgvd-task-bundle", "version": 99, "tasks": []}, "高于本程序支持"),
     ({"format": "tgvd-task-bundle", "version": 1, "tasks": []}, "没有任务"),
-    ({"format": "tgvd-task-bundle", "version": 1, "tasks": [{}]}, "没有可用任务"),
+    ({"format": "tgvd-task-bundle", "version": 1, "tasks": [{}]}, "items"),
 ])
 def test_parse_rejects_bad_bundles(payload, frag):
     with pytest.raises(ValueError) as exc:
@@ -313,3 +308,80 @@ def test_export_rejects_invalid_stored_task_item():
     value["items"][0]["status"] = "invented"
     with pytest.raises(ValueError, match="status"):
         taskport.export_task(value, "/data/downloads")
+
+
+
+def test_large_bundle_roundtrip_never_truncates_items_or_text(tmp_path):
+    value = task(folder=str(tmp_path / "source" / "电影"))
+    value["items"] = [
+        {"msg": i, "name": f"{i}.mp4", "size": i, "status": "pending",
+         "text": "正文" * 250, "ref_text": "引用" * 100}
+        for i in range(5001)
+    ]
+    bundle = taskport.build_bundle([value], tmp_path / "source")
+    assert bundle["tasks"][0]["item_count"] == 5001
+    parsed = taskport.parse_bundle(json.loads(json.dumps(bundle, ensure_ascii=False)))
+    out = taskport.materialize(parsed, tmp_path / "target",
+                               new_task_id=lambda: "large")
+    assert len(out[0]["items"]) == 5001
+    assert out[0]["items"][-1]["msg"] == 5000
+    assert out[0]["items"][-1]["text"] == "正文" * 250
+    assert out[0]["items"][-1]["ref_text"] == "引用" * 100
+    with pytest.raises(ValueError, match="1 MiB"):
+        taskport.validate_import_rpc_size(bundle)
+
+
+def test_explicit_empty_task_roundtrip_and_numeric_channel(tmp_path):
+    empty = task(tid="empty")
+    empty["items"] = []
+    empty["channel"] = -1001234567890
+    bundle = taskport.build_bundle([empty, task(tid="other")], "/data/downloads")
+    parsed = taskport.parse_bundle(bundle)
+    result = taskport.materialize(parsed, tmp_path, new_task_id=lambda: "new")
+    assert len(result) == 2
+    assert result[0]["items"] == []
+    assert result[0]["channel"] == -1001234567890
+
+
+def test_missing_items_and_incorrect_item_count_reject_entire_bundle():
+    bundle = taskport.build_bundle([task(), task(tid="other")], "/data/downloads")
+    bundle["tasks"][1]["item_count"] = 3
+    with pytest.raises(ValueError, match="item_count"):
+        taskport.parse_bundle(bundle)
+    del bundle["tasks"][1]["items"]
+    with pytest.raises(ValueError, match="items"):
+        taskport.parse_bundle(bundle)
+
+
+def test_legacy_source_defaults_to_channel_and_unknown_source_rejected(tmp_path):
+    bundle = taskport.build_bundle([task()], "/data/downloads")
+    del bundle["tasks"][0]["items"][0]["src"]
+    bundle["tasks"][0]["items"][1]["src"] = ""
+    parsed = taskport.parse_bundle(bundle)
+    result = taskport.materialize(parsed, tmp_path, new_task_id=lambda: "source")
+    assert all(item["src"] == "频道" for item in result[0]["items"])
+    bundle["tasks"][0]["items"][0]["src"] = "unexpected"
+    with pytest.raises(ValueError, match="来源"):
+        taskport.parse_bundle(bundle)
+
+
+@pytest.mark.parametrize("folder", ["CON", "a/NUL.txt", "a/bad?", "a/../b"])
+def test_folder_components_are_portable(folder, tmp_path):
+    with pytest.raises(ValueError):
+        taskport.resolve_folder(folder, tmp_path)
+
+
+def test_rpc_export_refuses_partial_selection_and_oversized_bundle(tmp_path):
+    from types import SimpleNamespace
+    import tvd_task_application as app
+
+    value = task(folder=str(tmp_path / "channel"))
+    deps = SimpleNamespace(download_root=lambda: tmp_path, load_tasks=lambda: [value])
+    assert not app.export_tasks([value["id"], "missing"], deps=deps)["ok"]
+    value["items"][0]["text"] = "中" * (taskport.RPC_BODY_LIMIT_BYTES // 3 + 1)
+    result = app.export_tasks([value["id"]], deps=deps)
+    assert not result["ok"] and "1 MiB" in result["error"]
+    value["items"][0]["text"] = "普通文本"
+    result = app.export_tasks([value["id"]], deps=deps)
+    assert result["ok"] and result["count"] == 1
+    taskport.validate_import_rpc_size(result["bundle"])

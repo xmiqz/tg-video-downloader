@@ -34,6 +34,7 @@ from fastapi.staticfiles import StaticFiles
 
 import gui
 import server_auth
+import taskport
 import tg_video_dl as core
 import wallpaper
 from server_config import RuntimeConfig, build_info
@@ -86,7 +87,7 @@ WS_SESSION_CHECK_SECS = 1.0
 STARTUP_TIMEOUT_SECS = 15.0
 SERVER_THREAD_JOIN_SECS = 15.0
 ENGINE_STOP_SECS = 5.0
-MAX_RPC_BODY_BYTES = 1024 * 1024
+MAX_RPC_BODY_BYTES = taskport.RPC_BODY_LIMIT_BYTES
 BODY_READ_CONCURRENCY = 4
 BODY_READ_SLOT_TIMEOUT_SECS = 2.0
 BODY_READ_IDLE_TIMEOUT_SECS = 10.0
