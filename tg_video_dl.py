@@ -58,6 +58,9 @@ import tvd_scheduler as download_scheduler
 import tvd_accounts as accounts_runtime
 import tvd_search as search_service
 import tvd_messages as message_service
+import tvd_storage as task_storage
+import tvd_reconcile as reconcile_service
+import tvd_files as file_service
 from tvd_accounts import AccountUnavailable, AccountBusy, AccountDenied
 from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
 from tvd_integrity import (
@@ -2437,26 +2440,15 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
 
 
 def task_id_exists(task_id):
-    """Return whether a task ID is already occupied on disk."""
-    value = str(task_id or "")
-    if (not value or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value)):
-        return True
-    path = TASK_ROOT / f"{value}.json"
-    return path.exists() or path.is_symlink()
+    return task_storage.task_id_exists(task_id, root=TASK_ROOT)
 
 
 def new_task_id():
-    """Sortable, high-entropy ID; old timestamp-only IDs remain readable."""
-    for _attempt in range(100):
-        stamp = time.strftime("%Y%m%d_%H%M%S")
-        candidate = f"{stamp}_{uuid.uuid4().hex}"
-        if not task_id_exists(candidate):
-            return candidate
-    raise RuntimeError("无法生成唯一任务 ID")
+    return task_storage.new_task_id(exists=task_id_exists)
 
 
 def task_file_path(task):
-    return TASK_ROOT / f"{task['id']}.json"
+    return task_storage.task_file_path(task, root=TASK_ROOT)
 
 
 def save_task(task, *, force=False):
@@ -2605,80 +2597,16 @@ def _persist_writer_main():
                 _PERSIST_COND.notify_all()
 
 
-def _bak_rotate(path, tid):
-    """best-effort 3 份 .bak 轮转：replace 成功后把上一版正式内容滚入
-    bak1（copy 而非 move，绝不删/截断当前正式文件），bak1→bak2→bak3，
-    删 bak4。轮转失败只记机读日志、不影响正式写成功。"""
-    p = str(path)
-    b1, b2, b3, b4 = p + ".bak1", p + ".bak2", p + ".bak3", p + ".bak4"
-    if os.path.exists(b3):
-        os.replace(b3, b4)
-    if os.path.exists(b2):
-        os.replace(b2, b3)
-    if os.path.exists(b1):
-        os.replace(b1, b2)
-    if os.path.exists(b4):
-        os.remove(b4)
-    if os.path.exists(path):
-        shutil.copyfile(path, b1)
+_bak_rotate = task_storage._bak_rotate
 
 
 def _persist_write_one_locked(task, force):
-    """单任务原子落盘：json.dumps 预检 → 写 .tmp(flush+fsync) →
-    os.replace 12×25ms → replace 成功后再轮转备份。返回是否成功。"""
-    path = task_file_path(task)
-    tid = task["id"]
-    try:
-        data = json.dumps(task, ensure_ascii=False, indent=2)
-    except (TypeError, ValueError, RecursionError) as e:
-        # 不可序列化：丢弃该次脏值，正式与 bak 一律不动，不阻塞后续好写
-        _persist_log(f"serialize_error id={tid} "
-                     f"force={1 if force else 0} "
-                     f"exc={type(e).__name__} msg={e}")
-        return False
-    try:
-        TASK_ROOT.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        _persist_log(f"write_error id={tid} force={1 if force else 0} "
-                     f"attempt=0 exc={type(e).__name__} msg={e}")
-        return False
-    tmp = str(path) + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-    except OSError as e:
-        _persist_log(f"write_error id={tid} force={1 if force else 0} "
-                     f"attempt=0 exc={type(e).__name__} msg={e}")
-        return False
-    ok = False
-    # 先轮转（把 replace 前正式内容滚入 bak1，bak1→bak2→bak3，绝不碰正式）
-    try:
-        _bak_rotate(path, tid)
-    except OSError as e:
-        _persist_log(f"rotate_error id={tid} exc={type(e).__name__} "
-                     f"msg={e}")
-    for attempt in range(12):
-        try:
-            os.replace(tmp, path)
-            ok = True
-            break
-        except PermissionError:
-            if attempt == 11:
-                _persist_log(
-                    f"write_error id={tid} force={1 if force else 0} "
-                    f"attempt={attempt + 1} exc=PermissionError "
-                    f"msg=replace 12 次仍被占用")
-                return False
-            time.sleep(0.025)
-        except OSError as e:
-            _persist_log(f"write_error id={tid} force={1 if force else 0} "
-                         f"attempt={attempt + 1} exc={type(e).__name__} "
-                         f"msg={e}")
-            return False
     global _PERSIST_REPLACE_COUNT
-    _PERSIST_REPLACE_COUNT += 1
+    ok = task_storage.write_task(
+        task, force, root=TASK_ROOT, path_for=task_file_path,
+        log=_persist_log, rotate=_bak_rotate)
+    if ok:
+        _PERSIST_REPLACE_COUNT += 1
     return ok
 
 
@@ -2688,60 +2616,8 @@ def _persist_write_one(task, force):
 
 
 def create_task(task):
-    """Create a task file exactly once; never replace an existing task ID.
-
-    The complete JSON is fsynced to a unique same-directory temporary file.
-    os.link then publishes that already-complete inode under the final name
-    atomically and fails if another process has claimed the ID. This is
-    deliberately separate from save_task(), which remains the update path.
-    """
-    tmp = None
-    tid = str((task or {}).get("id") or "")
-    if task_id_exists(tid):
-        return False
-    path = TASK_ROOT / f"{tid}.json"
-    try:
-        data = json.dumps(task, ensure_ascii=False, indent=2)
-        TASK_ROOT.mkdir(parents=True, exist_ok=True)
-        tmp = TASK_ROOT / f".{tid}.{uuid.uuid4().hex}.tmp"
-        with open(tmp, "x", encoding="utf-8") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        # Hard-link creation is atomic and, unlike os.replace, never
-        # overwrites a concurrently-created destination. Some Windows
-        # removable filesystems do not support hard links; os.rename on
-        # Windows is also atomic and refuses an existing destination.
-        try:
-            os.link(tmp, path)
-        except FileExistsError:
-            raise
-        except OSError:
-            if os.name != "nt":
-                raise
-            os.rename(tmp, path)
-        if os.name != "nt":
-            try:
-                fd = os.open(str(TASK_ROOT), os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-            except OSError:
-                pass
-        return True
-    except FileExistsError:
-        return False
-    except (OSError, TypeError, ValueError, RecursionError) as exc:
-        _persist_log(
-            f"create_error id={tid} exc={type(exc).__name__} msg={exc}")
-        return False
-    finally:
-        if tmp is not None:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
+    return task_storage.create_task(
+        task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log)
 
 
 def reset_persistence():
@@ -2791,120 +2667,20 @@ _atexit.register(_persist_flush_on_exit)
 
 
 def _read_task_payload(path, expected_id):
-    """Read and validate one task file; missing schema_version means legacy v1."""
-    try:
-        raw = pathlib.Path(path).read_bytes()
-        task = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
-        return None, "parse_error", type(exc).__name__, None
-    if (not isinstance(task, dict) or not task.get("id")
-            or not isinstance(task.get("items"), list)):
-        return None, "invalid_shape", None, raw
-    if task.get("id") != expected_id:
-        return None, "id_mismatch", task.get("id"), raw
-    version = task.get("schema_version", 1)
-    if isinstance(version, bool) or not isinstance(version, int):
-        return None, "invalid_version", version, raw
-    if version > TASK_SCHEMA_VERSION:
-        return None, "future_version", version, raw
-    if version != TASK_SCHEMA_VERSION:
-        return None, "incompatible_version", version, raw
-    return task, None, None, raw
+    return task_storage._read_task_payload(
+        path, expected_id, schema_version=TASK_SCHEMA_VERSION)
 
 
 def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None):
-    """Restore the newest valid backup without overwriting the damaged original."""
-    path = pathlib.Path(path)
-    if main_reason == "future_version":
-        _persist_log(
-            f"recovery_skipped id={expected_id} reason=future_version "
-            f"version={main_detail}")
-        return None
-    for suffix in (".bak1", ".bak2", ".bak3"):
-        backup = pathlib.Path(str(path) + suffix)
-        if not backup.exists():
-            continue
-        try:
-            is_reparse = taskport.is_reparse_point(backup)
-        except ValueError:
-            _persist_log(
-                f"backup_reject id={expected_id} source={suffix} "
-                "reason=path_check_error")
-            continue
-        if is_reparse:
-            _persist_log(
-                f"backup_reject id={expected_id} source={suffix} "
-                "reason=reparse_point")
-            continue
-        task, reason, detail, raw = _read_task_payload(backup, expected_id)
-        if task is None:
-            _persist_log(
-                f"backup_reject id={expected_id} source={suffix} "
-                f"reason={reason} detail={detail or '-'}")
-            # A newer writer's backup is evidence of a future schema. Do not
-            # fall back to an older snapshot and silently downgrade the task.
-            if reason == "future_version":
-                _persist_log(
-                    f"recovery_skipped id={expected_id} "
-                    f"reason=future_backup_version version={detail}")
-                return None
-            continue
-
-        preserved = None
-        temp = path.with_name(
-            f".{path.name}.{uuid.uuid4().hex}.restore.tmp")
-        try:
-            if os.path.lexists(path):
-                preserved = path.with_name(
-                    f"{path.name}.corrupt-{uuid.uuid4().hex}")
-                # Preserve the exact damaged bytes before replacing the main file.
-                shutil.copy2(path, preserved)
-            with open(temp, "xb") as stream:
-                stream.write(raw)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, path)
-        except OSError as exc:
-            try:
-                os.remove(temp)
-            except OSError:
-                pass
-            _persist_log(
-                f"recovery_error id={expected_id} source={suffix} "
-                f"exc={type(exc).__name__}")
-            return None
-
-        preserved_name = preserved.name if preserved is not None else "-"
-        _persist_log(
-            f"recovered id={expected_id} source={suffix} "
-            f"preserved={preserved_name}")
-        return task
-
-    _persist_log(
-        f"recovery_unavailable id={expected_id} reason={main_reason}")
-    return None
+    return task_storage._recover_task_from_backups(
+        path, expected_id, main_reason, main_detail,
+        read_payload=_read_task_payload, log=_persist_log)
 
 
 def _load_task_path_locked(path, expected_id):
-    path = pathlib.Path(path)
-    try:
-        is_reparse = taskport.is_reparse_point(path)
-    except ValueError:
-        _persist_log(
-            f"load_reject id={expected_id} reason=path_check_error")
-        return None
-    if is_reparse:
-        _persist_log(
-            f"load_reject id={expected_id} reason=reparse_point")
-        return None
-    task, reason, detail, _raw = _read_task_payload(path, expected_id)
-    if task is not None:
-        return task
-    _persist_log(
-        f"load_invalid id={expected_id} reason={reason} "
-        f"detail={detail or '-'}")
-    return _recover_task_from_backups(
-        path, expected_id, reason, detail)
+    return task_storage.load_task_path(
+        path, expected_id, read_payload=_read_task_payload,
+        recover=_recover_task_from_backups, log=_persist_log)
 
 
 def _load_task_path(path, expected_id):
@@ -2914,16 +2690,7 @@ def _load_task_path(path, expected_id):
 
 
 def load_tasks():
-    """读取任务清单；坏文件记录诊断，并从最近有效备份安全恢复。"""
-    if not TASK_ROOT.exists():
-        return []
-    out = []
-    for path in TASK_ROOT.glob("*.json"):
-        task = _load_task_path(path, path.stem)
-        if task is not None:
-            out.append(task)
-    out.sort(key=lambda task: task.get("id", ""), reverse=True)
-    return out
+    return task_storage.load_tasks(root=TASK_ROOT, load_path=_load_task_path)
 
 
 SCAN_SUFFIX_RE = re.compile(r"\s*[（(]\s*\d+\s*/\s*\d+\s*[）)]\s*$")
@@ -3012,28 +2779,14 @@ def scan_group_info(task, tasks=None):
 
 
 def load_task(task_id):
-    """按 id 直读单个任务；坏文件尝试从有效备份恢复，保持 T49 热路径。"""
-    if not task_id or pathlib.Path(task_id).name != str(task_id):
-        return None
-    path = TASK_ROOT / f"{task_id}.json"
-    if not path.exists():
-        return None
-    return _load_task_path(path, str(task_id))
+    return task_storage.load_task(
+        task_id, root=TASK_ROOT, load_path=_load_task_path)
 
 
 def delete_task(task):
-    """Delete one task file; return True only when it is absent afterwards."""
-    with _PERSIST_IO_LOCK:
-        try:
-            os.remove(task_file_path(task))
-            return True
-        except FileNotFoundError:
-            return True
-        except OSError as exc:
-            _persist_log(
-                f"delete_error id={task.get('id', '?')} "
-                f"exc={type(exc).__name__} msg={exc}")
-            return False
+    return task_storage.delete_task(
+        task, io_lock=_PERSIST_IO_LOCK, path_for=task_file_path,
+        log=_persist_log)
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
@@ -3047,221 +2800,18 @@ RECONCILE_PROMOTABLE = frozenset(("pending", "failed", "downloading"))
 
 
 def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
-    """Repair only this item's strictly named resume artifacts.
+    return reconcile_service.reconcile_artifacts(
+        folder, ti, finished_ok=finished_ok, task=task, part_size=PART,
+        default_source=SRC_CHANNEL, resume_identity=_resume_identity,
+        read_resume_json=_read_resume_json, manifest_matches=_resume_manifest_matches,
+        marker_payload=_resume_marker_payload)
 
-    A .dl file is resumable only with a matching generation manifest. Each
-    .partN.done record must also match that manifest, media identity, size,
-    part layout, and exact byte range. Legacy markers are invalid. Symlinks
-    and Windows reparse points are unlinked as links only; their targets are
-    never read, followed, or deleted.
-    """
-    folder = pathlib.Path(folder)
-    name = ti["name"]
-    size = ti.get("size") or 0
-    work = folder / (name + ".dl")
-    meta = folder / (name + ".dl.meta")
-    prefix = name + ".dl.part"
-    found = sorted(folder.glob(glob.escape(name) + ".dl.part*.done"))
-    purged = trimmed = kept = work_removed = 0
-
-    def _safe_remove(p):
-        assert p.parent == folder, f"对账工件越界: {p}"
-        try:
-            os.remove(p)
-            return True
-        except OSError:
-            # Windows directory junctions are reparse points but require
-            # rmdir to unlink the junction itself (never the target).
-            try:
-                if taskport.is_reparse_point(p) and p.is_dir():
-                    os.rmdir(p)
-                    return True
-            except OSError:
-                pass
-            return False
-
-    work_link = taskport.is_reparse_point(work)
-    meta_link = taskport.is_reparse_point(meta)
-    if finished_ok:
-        for p in found:
-            if _safe_remove(p):
-                purged += 1
-        if (work.exists() or work_link) and _safe_remove(work):
-            work_removed += 1
-        if (meta.exists() or meta_link) and _safe_remove(meta):
-            work_removed += 1
-        return purged, trimmed, kept, work_removed
-    if size == 0:
-        return purged, trimmed, kept, work_removed
-
-    nparts = -(-size // PART)
-    if work_link:
-        if _safe_remove(work):
-            work_removed += 1
-        work_ok = False
-    else:
-        try:
-            work_ok = work.is_file() and work.stat().st_size == size
-        except OSError:
-            work_ok = False
-    if not work_ok:
-        for p in found:
-            if _safe_remove(p):
-                purged += 1
-        if (meta.exists() or meta_link) and _safe_remove(meta):
-            work_removed += 1
-        return purged, trimmed, kept, work_removed
-
-    identity = _resume_identity(
-        task, ti["msg"], ti.get("src", SRC_CHANNEL), name)
-    manifest = None if meta_link else _read_resume_json(meta)
-    if not _resume_manifest_matches(
-            manifest, identity, size, PART, nparts):
-        # Missing/corrupt/foreign manifests invalidate every completion marker.
-        for p in found:
-            if _safe_remove(p):
-                purged += 1
-        if (meta.exists() or meta_link) and _safe_remove(meta):
-            work_removed += 1
-        return purged, trimmed, kept, work_removed
-
-    for p in found:
-        if taskport.is_reparse_point(p):
-            if _safe_remove(p):
-                trimmed += 1
-            continue
-        token = p.name[len(prefix):-len(".done")]
-        if (not token.isdigit() or str(int(token)) != token
-                or int(token) >= nparts):
-            if _safe_remove(p):
-                trimmed += 1
-            continue
-        idx = int(token)
-        off = idx * PART
-        ln = min(PART, size - off)
-        expected = _resume_marker_payload(manifest, idx, off, ln)
-        if _read_resume_json(p) == expected:
-            kept += 1
-        elif _safe_remove(p):
-            trimmed += 1
-    return purged, trimmed, kept, work_removed
 
 def reconcile_task(task):
-    """启动对账（T23 重写，FR-10/AC-7）：按磁盘事实全量重建——成品/
-    .dl/.meta/.partN.done 的代次、身份、范围和大小核对；崩溃活动态
-    （downloading 残留）回 pending；反向补登（成品在且大小匹配的未终态
-    →exists）；残留分片工件修复（孤儿 purge / 越界畸形 trim / stale 清理）。
-    纯磁盘、零网络、幂等（第二遍 changed=0 零机读行）；skipped 是用户
-    意图终态永不自动改。机读日志前缀 [reconcile]（仅任务 id/msg id/
-    状态名/字节数，禁文件名与敏感信息）。返回计数 dict：
-    {"changed": 变更条目数, "reset": 重置 pending 条数,
-     "promote": 补登 exists 条数, "markers": purge+trim 删除标记数,
-     "stale_work": 成品匹配清理的 work+markers 文件数}。"""
-    folder = pathlib.Path(task["folder"])
-    tid = task.get("id", "?")
-    stats = {"changed": 0, "reset": 0, "promote": 0,
-             "markers": 0, "stale_work": 0}
-    touched = set()
-
-    def _ev(kind, ti, from_st=None, to_st=None, detail=None):
-        line = f"[reconcile] task={tid} item={ti.get('msg')} kind={kind}"
-        if from_st is not None:
-            line += f" from={from_st}"
-        if to_st is not None:
-            line += f" to={to_st}"
-        if detail is not None:
-            line += f" detail={detail}"
-        print(line)
-        touched.add(ti.get("msg"))
-
-    for ti in task["items"]:
-        try:
-            name = taskport.validate_media_name(ti.get("name"))
-        except ValueError as exc:
-            if ti.get("status") not in ("failed", "skipped"):
-                ti["status"] = "failed"
-                ti["error"] = f"文件名不安全，已拒绝访问：{exc}"
-                _ev("reject_name", ti, detail=type(exc).__name__)
-            continue
-        raw_target = folder / name
-        target_unsafe = False
-        try:
-            target = taskport.resolve_item_path(folder, name)
-        except ValueError as exc:
-            # Do not stat/open a symlink, reparse point, or escaped target.
-            target = raw_target
-            target_unsafe = True
-            _ev("reject_target", ti, detail=type(exc).__name__)
-        size = ti.get("size") or 0
-        try:
-            finished = (not target_unsafe and target.exists() and (
-                size == 0 or target.stat().st_size == size))
-        except OSError:
-            finished = False
-        st = ti["status"]
-        # ---- 状态判定（判定表；skipped 永不自动改） ----
-        if target_unsafe:
-            if st not in ("pending", "skipped"):
-                ti["status"] = "pending"
-                ti.pop("error", None)
-                _ev("reset_unsafe_target", ti, from_st=st,
-                    to_st="pending")
-                stats["reset"] += 1
-        elif finished:
-            if st in RECONCILE_PROMOTABLE:       # done/exists/skipped 不动
-                ti["status"] = "exists"
-                ti.pop("error", None)
-                _ev("promote_exists", ti, from_st=st, to_st="exists")
-                stats["promote"] += 1
-        elif target.exists():                    # 成品在但大小不符
-            if st not in ("pending", "skipped"):
-                try:
-                    got = target.stat().st_size
-                except OSError:
-                    got = -1
-                ti["status"] = "pending"
-                ti.pop("error", None)
-                _ev("reset_size", ti, from_st=st, to_st="pending",
-                    detail=f"{got}/{size}")
-                stats["reset"] += 1
-        else:                                    # 成品缺失
-            if st in DONE_STATUSES:
-                ti["status"] = "pending"
-                ti.pop("error", None)
-                _ev("reset_missing", ti, from_st=st, to_st="pending")
-                stats["reset"] += 1
-            elif st in RECONCILE_ACTIVE:         # 崩溃活动态回 pending
-                ti["status"] = "pending"
-                ti.pop("error", None)
-                _ev("active_reset", ti, from_st=st, to_st="pending")
-                stats["reset"] += 1
-        # ---- 工件修复（与 status 无关，凡无匹配成品时执行；
-        #      成品匹配时清 replace 后清理窗口残留） ----
-        try:
-            purged, trimmed, kept, work_removed = _reconcile_artifacts(
-                folder, ti, finished_ok=finished, task=task)
-        except OSError:
-            purged = trimmed = kept = work_removed = 0
-        if finished:
-            if purged or work_removed:
-                _ev("stale_work", ti, detail=f"{purged}/{work_removed}")
-                stats["stale_work"] += purged + work_removed
-        else:
-            if purged or work_removed:
-                _ev("markers_purge", ti,
-                    detail=f"{purged}/{-(-size // PART)} meta={work_removed}")
-                stats["markers"] += purged + work_removed
-            if trimmed:
-                _ev("markers_trim", ti, detail=f"{trimmed}/{kept}")
-                stats["markers"] += trimmed
-
-    stats["changed"] = len(touched)
-    if touched:
-        print(f"[reconcile] task={tid} changed={stats['changed']} "
-              f"reset={stats['reset']} promote={stats['promote']} "
-              f"markers={stats['markers']} "
-              f"stale_work={stats['stale_work']}")
-    return stats
+    return reconcile_service.reconcile_task(
+        task, part_size=PART, done_statuses=DONE_STATUSES,
+        active_statuses=RECONCILE_ACTIVE, promotable_statuses=RECONCILE_PROMOTABLE,
+        reconcile_artifacts=_reconcile_artifacts)
 
 
 def task_counts(task):
@@ -3518,370 +3068,44 @@ def smart_name_for(text, query, orig_name="", ref_text=None, wide=False):
 
 
 def _rename_on_disk(folder, cur, want):
-    """folder 内把 cur 改名为 want（重名自动 ' (N)' 后缀）。
-    返回 (最终名, 错误串)；错误时最终名为 None。want 需已含扩展名。"""
-    try:
-        cur = taskport.validate_media_name(cur)
-        want = taskport.validate_media_name(want)
-        src_path = taskport.resolve_item_path(folder, cur)
-    except ValueError as exc:
-        return None, f"文件路径不安全：{exc}"
-    stem, ext = _split_name_stem(want)
-    if not stem:
-        return None, "新名为空"
-    if len(stem) > NAME_MAX_LEN:
-        stem = stem[:NAME_MAX_LEN]
-    n = 1
-    while True:
-        suffix = f" ({n})" if n > 1 else ""
-        cut = NAME_MAX_TOTAL - len(ext) - len(suffix)
-        cand = stem[:cut] + suffix + ext
-        try:
-            cand = taskport.validate_media_name(cand)
-            dst_path = taskport.resolve_item_path(folder, cand)
-        except ValueError as exc:
-            return None, f"新文件路径不安全：{exc}"
-        if cand == cur:
-            return cur, ""
-        if not dst_path.exists():
-            try:
-                os.rename(src_path, dst_path)
-            except OSError as e:
-                return None, f"{type(e).__name__}: {e}"
-            return cand, ""
-        n += 1
+    return file_service.rename_on_disk(
+        folder, cur, want, split_name_stem=_split_name_stem,
+        max_len=NAME_MAX_LEN, max_total=NAME_MAX_TOTAL)
 
 
 def apply_item_rename(task, ti, new_name=None):
-    """执行单条目改名（新建任务下载完成命名 / 任务库确认改名共用）。
-
-    - 文件已落盘：os.rename（重名 ' (N)' 后缀），orig_name 记首次
-      原名（还原目标），name/rename 同步为最终名；
-    - 文件未落盘（未下载）：只登记 ti["rename"]（拟用新名），待下载
-      完成由 apply_pending_rename 收口。
-    返回 {"ok","renamed","name","error"}（不 print，P5）。"""
-    want = (new_name if new_name is not None else ti.get("rename", "")) or ""
-    want = safe_name(str(want).strip(), "").strip()
-    if not want:
-        return {"ok": False, "renamed": False, "name": ti["name"],
-                "error": "新名为空"}
-    cur = ti["name"]
-    try:
-        cur = taskport.validate_media_name(cur)
-        _ws, wext = _split_name_stem(want)
-        if not wext:
-            _os, oext = _split_name_stem(cur)
-            want = want + oext
-        want = taskport.validate_media_name(want)
-        cur_path = taskport.resolve_item_path(task["folder"], cur)
-    except ValueError as exc:
-        return {"ok": False, "renamed": False, "name": cur,
-                "error": f"文件路径不安全：{exc}"}
-    folder = pathlib.Path(task["folder"])
-    if not cur_path.exists():
-        if ti.get("status") in DONE_STATUSES:
-            return {"ok": False, "renamed": False, "name": cur,
-                    "error": "原文件不存在，无法改名"}
-        ti["rename"] = want
-        return {"ok": True, "renamed": False, "name": cur, "error": ""}
-    final, err = _rename_on_disk(folder, cur, want)
-    if err:
-        return {"ok": False, "renamed": False, "name": cur, "error": err}
-    if final != cur:
-        ti.setdefault("orig_name", cur)   # 只记首次原名（还原目标）
-        ti["name"] = final
-    ti["rename"] = final
-    return {"ok": True, "renamed": final != cur, "name": final, "error": ""}
+    return file_service.apply_item_rename(
+        task, ti, new_name, safe_name=safe_name, split_name_stem=_split_name_stem,
+        done_statuses=DONE_STATUSES, rename_on_disk=_rename_on_disk)
 
 
 def apply_pending_rename(task, ti):
-    """下载完成收口：登记过拟用新名且与现名不同 → 落盘改名。
-    返回是否实际改名；失败静默保留现名（P5：不 print）。"""
-    want = ti.get("rename") or ""
-    if not want or want == ti["name"]:
-        return False
-    return apply_item_rename(task, ti)["renamed"]
+    return file_service.apply_pending_rename(
+        task, ti, apply_item_rename=apply_item_rename)
 
 
 def restore_item_names(task, keys):
-    """还原命名（支持多选）：已改名条目回到 orig_name（重名自动
-    ' (N)' 后缀；文件缺失时仅复位 name 记录）。返回
-    {"ok","restored","skipped","errors"}（不 print，P5）。"""
-    folder = pathlib.Path(task["folder"])
-    out = {"ok": True, "restored": 0, "skipped": 0, "errors": []}
-    for key in keys:
-        ti = find_item(task, (key[0], key[1]))
-        if ti is None or not ti.get("orig_name"):
-            out["skipped"] += 1
-            continue
-        cur, orig = ti["name"], ti["orig_name"]
-        try:
-            cur = taskport.validate_media_name(cur)
-            orig = taskport.validate_media_name(orig)
-            cur_path = taskport.resolve_item_path(folder, cur)
-        except ValueError as exc:
-            out["errors"].append(f"#{ti['msg']} 文件路径不安全：{exc}")
-            continue
-        if cur_path.exists():
-            final, err = _rename_on_disk(folder, cur, orig)
-            if err:
-                out["errors"].append(f"#{ti['msg']} {err}")
-                continue
-            ti["name"] = final
-        else:
-            ti["name"] = orig
-        ti.pop("orig_name", None)
-        out["restored"] += 1
-    return out
+    return file_service.restore_item_names(
+        task, keys, find_item=find_item, rename_on_disk=_rename_on_disk)
 
 
-def _norm_dir(p):
-    """目录路径规范化（T50）：expanduser + abspath（normpath 语义，
-    折叠分隔符/相对段，不改动盘符大小写）。"""
-    return os.path.abspath(os.path.expanduser(str(p).strip()))
+_norm_dir = file_service._norm_dir
 
 
 def plan_move_files(task, new_path):
-    """T50 搬运规划（单一来源，GUI 首帧估算与 change_folder 共用）：
-    对每个 item 枚举成品 / .dl / .dl.meta / .dl.partN.done 四类候选，按判定表定
-    处置。媒体大文件只做 stat；小型 resume sidecar 逐字节比较，避免同大小
-    的不同代次被误判为同一工件。不做任何搬运动作——"动手前一次性规划，
-    禁边搬边 glob"即本函数。
-
-    返回 (plan, total_bytes)：
-      plan 条目 {"name", "src", "dst", "size", "action"}，按处理顺序：
-        move     src 在、dst 不在 → 执行搬运（同卷 rename/跨卷分块拷贝）
-        skip     src 不在、dst 在且同大小（上次已完成）→ 自动跳过
-        clean    src/dst 同在且同大小（上次跨卷拷贝完成但漏删 src）→
-                 删 src，计入 moved
-        conflict src/dst 同在但大小不同 → 确定性失败，立即停（两文件不动）
-      两边都不存在的候选不进 plan、不计 total。
-      size 一律取"目标尺寸"（dst 存在用 dst，否则 src）；
-      total_bytes 为全部入 plan 候选的目标尺寸之和（skipped 按其大小
-      计入，保证重跑时百分比连续）。
-
-    分片标记 glob 用真实写出名 {name}.dl.part*.done（T50 修正：旧实现
-    模式 {name}.part*.done 与下载管线实际写出的 {name}.dl.part{idx}.done
-    前缀不符，永远匹配不到，跨目录移动从不搬续传标记）。"""
-    old = _norm_dir(task["folder"])
-    new = _norm_dir(new_path)
-    plan, total_bytes = [], 0
-    for ti in task["items"]:
-        name = taskport.validate_media_name(ti["name"])
-        cands = [name, name + ".dl", name + ".dl.meta"]
-        marker_prefix = name + ".dl.part"
-        try:
-            with os.scandir(old) as entries:
-                cands += sorted(
-                    entry.name for entry in entries
-                    if entry.name.startswith(marker_prefix)
-                    and entry.name.endswith(".done")
-                )
-        except OSError:
-            pass
-        for fn in cands:
-            src = os.path.join(old, fn)
-            dst = os.path.join(new, fn)
-            try:
-                if (taskport.is_reparse_point(src)
-                        or taskport.is_reparse_point(dst)):
-                    plan.append({"name": fn, "src": src, "dst": dst,
-                                 "size": 0, "action": "conflict"})
-                    continue
-            except ValueError:
-                plan.append({"name": fn, "src": src, "dst": dst,
-                             "size": 0, "action": "conflict"})
-                continue
-            s_ok, d_ok = os.path.exists(src), os.path.exists(dst)
-            if not s_ok and not d_ok:
-                continue                       # 两边都不在：不属于本批
-            if not s_ok:
-                action, size = "skip", os.path.getsize(dst)
-            else:
-                ssize = os.path.getsize(src)
-                size = os.path.getsize(dst) if d_ok else ssize
-                if d_ok:
-                    if fn.endswith((".meta", ".done")):
-                        try:
-                            same = (
-                                pathlib.Path(src).read_bytes()
-                                == pathlib.Path(dst).read_bytes()
-                            )
-                        except OSError:
-                            same = False
-                    else:
-                        same = size == ssize
-                    action = "clean" if same else "conflict"
-                else:
-                    action = "move"
-            plan.append({"name": fn, "src": src, "dst": dst,
-                         "size": size, "action": action})
-            total_bytes += size
-    return plan, total_bytes
+    return file_service.plan_move_files(task, new_path, norm_dir=_norm_dir)
 
 
 def _copy_file_chunked(src, dst_tmp, on_bytes):
-    """跨卷分块拷贝（T50）：以 MOVE_CHUNK 循环读 src 写到 dst_tmp，
-    每块 flush（不要求 fsync），每块回调 on_bytes(本文件已拷字节)。
-    读到 EOF 结束。测试缝：TR harness 可包本函数注入慢盘节拍/计数器。"""
-    got = 0
-    with open(src, "rb") as f, open(dst_tmp, "wb") as g:
-        while True:
-            block = f.read(MOVE_CHUNK)
-            if not block:
-                break
-            g.write(block)
-            g.flush()
-            got += len(block)
-            on_bytes(got)
-    return got
+    return file_service.copy_file_chunked(
+        src, dst_tmp, on_bytes, chunk_size=MOVE_CHUNK)
 
 
 def change_folder(task, new_path, move_files=False, progress=None):
-    """修改任务保存目录（T50 重写，清除 P0-1 半截指向）。
-
-    返回 dict（不再返回元组；两个调用点 gui.edit_task / TUI task_edit_flow
-    均按此契约使用）：
-      成功/无变化：{"ok": True, "unchanged": bool, "moved": [名...],
-                    "skipped": [名...], "pending": [], "error": ""}
-      失败（单文件失败即停）：{"ok": False, "unchanged": False,
-                    "moved": [...], "skipped": [...], "pending": [...],
-                    "error": "文件名: ErrorType: msg"}
-    清单元素一律用 basename（ti 文件名本身，含 .dl/.partN.done 后缀）。
-
-    P0-1 语义：task["folder"] 仅在全部文件确认到目标后一次性更新落盘；
-    单文件失败即停、不再动后续文件，folder 仍指旧路径——可再次发起，
-    已在目标且同大小的文件自动跳过（幂等判定只认 os.path.getsize 大小
-    相等：下载管线自身对 .dl 完成度的既有判据即"存在且大小==目标尺寸"，
-    成品经原子 rename 产生；同大小即内容完整，重哈希大文件代价不可接受，
-    mtime 在 copy/rename 后不可靠）。
-
-    progress：可调用 progress(done, total, bytes_done, bytes_total, name)。
-    帧序：开工一次 (0, n, 0, total_bytes, "")；每文件开始
-    (i-1, n, 累计, total_bytes, name) 与搬完 (i, n, 累计, total_bytes,
-    name)（skipped/clean 同样两帧、无 IO）；跨卷分块期间每块追加
-    (i-1, n, 此前累计+本文件已拷, total_bytes, name)。done/bytes_done
-    全程非递减，末帧即 (n, n, total_bytes, total_bytes)（最后文件的
-    完成帧）。name 为 basename、超长截断 80 字符；回调异常 try 吞掉。"""
-    new_path = _norm_dir(new_path)
-    os.makedirs(new_path, exist_ok=True)
-    old = _norm_dir(task["folder"])
-    if new_path == old:
-        return {"ok": True, "unchanged": True, "moved": [], "skipped": [],
-                "pending": [], "error": ""}
-
-    def _emit(done, total, bd, bt, name):
-        if progress is None:
-            return
-        try:
-            progress(done, total, bd, bt, name)
-        except Exception:
-            pass
-
-    if not move_files:
-        # 纯路径修改：不搬任何文件，一次 save_task（行为与旧版一致）
-        task["folder"] = new_path
-        save_task(task, force=True)
-        return {"ok": True, "unchanged": False, "moved": [], "skipped": [],
-                "pending": [], "error": ""}
-
-    # ---- 搬运：进入进程级移动表（防同任务并发两个搬运，TUI/GUI 共用）----
-    tid = task["id"]
-    with _move_lock:
-        if tid in MOVING_TASKS:
-            return {"ok": False, "unchanged": False, "moved": [],
-                    "skipped": [], "pending": [],
-                    "error": "目录正在移动中，请勿重复提交"}
-        MOVING_TASKS.add(tid)
-    try:
-        plan, total_bytes = plan_move_files(task, new_path)
-        conflicts = [c for c in plan if c["action"] == "conflict"]
-        if conflicts:
-            # 大小冲突：确定性失败，立即停（两文件都不动，不写盘）
-            c = conflicts[0]
-            ssize = os.path.getsize(c["src"])
-            return {"ok": False, "unchanged": False, "moved": [],
-                    "skipped": [p["name"] for p in plan
-                                if p["action"] == "skip"],
-                    "pending": [p["name"] for p in plan
-                                if p["action"] != "skip"],
-                    "error": (f"{c['name']}: 目标已存在但大小不一致"
-                              f"（src {ssize} 字节/dst {c['size']} 字节），"
-                              f"为避免覆盖已停止")}
-        # 同卷判定（测试缝：TG_T50_FORCE_COPY=1 强制走分块拷贝分支，
-        # 供单卷机器覆盖真实跨卷代码；生产禁设）
-        force_copy = os.environ.get("TG_T50_FORCE_COPY") == "1"
-        same_volume = (not force_copy
-                       and os.stat(old).st_dev == os.stat(new_path).st_dev)
-        # 测试缝：TG_T50_FAIL_AT=k 时第 k 个（1-based）实际搬运动作
-        # （同卷 rename / 跨卷拷贝）开始处抛 OSError，供半截故障注入；
-        # 生产禁设。skip/clean 不计动作序号。
-        fail_at = None
-        if (os.environ.get("TG_T50_FAIL_AT", "").strip().lstrip("-")
-                .isdigit()):
-            fail_at = int(os.environ["TG_T50_FAIL_AT"])
-        n = len(plan)
-        moved, skipped, action_no = [], [], 0
-        done = 0
-        bytes_done = 0
-        _emit(0, n, 0, total_bytes, "")
-        for idx, ent in enumerate(plan):
-            fn, act, size = ent["name"], ent["action"], ent["size"]
-            disp = fn[:80]
-            _emit(done, n, bytes_done, total_bytes, disp)   # 文件开始帧
-            try:
-                if act == "skip":
-                    skipped.append(fn)
-                elif act == "clean":
-                    # 上次拷贝已完成但漏删 src：删 src 即完成，计入 moved
-                    os.remove(ent["src"])
-                    moved.append(fn)
-                else:                                      # move
-                    action_no += 1
-                    if fail_at is not None and action_no == fail_at:
-                        raise OSError("[T50 fault injection]")
-                    if same_volume:
-                        os.rename(ent["src"], ent["dst"])
-                    else:
-                        tmp = ent["dst"] + ".t50tmp"
-                        try:
-                            os.remove(tmp)          # best-effort 清残留
-                        except OSError:
-                            pass
-                        base = bytes_done
-                        _copy_file_chunked(
-                            ent["src"], tmp,
-                            lambda got, _b=base, _d=done, _nm=disp:
-                                _emit(_d, n, _b + got, total_bytes, _nm))
-                        os.replace(tmp, ent["dst"])
-                        os.remove(ent["src"])
-                    moved.append(fn)
-            except Exception as e:
-                # 单文件失败即停：best-effort 清理该文件临时副本，不再
-                # 动后续文件；不写 folder、不 save_task
-                tmp = ent["dst"] + ".t50tmp"
-                try:
-                    if os.path.exists(tmp):
-                        os.remove(tmp)
-                except OSError:
-                    pass
-                msg = str(e)[:200]
-                pending = [fn] + [p["name"] for p in plan[idx + 1:]
-                                  if p["action"] != "skip"]
-                return {"ok": False, "unchanged": False, "moved": moved,
-                        "skipped": skipped, "pending": pending,
-                        "error": f"{fn}: {type(e).__name__}: {msg}"}
-            done += 1
-            bytes_done += size
-            _emit(done, n, bytes_done, total_bytes, disp)  # 文件完成帧
-        # 全部确认到目标：folder 一次性更新落盘（仍在 MOVING_TASKS 内）
-        task["folder"] = new_path
-        save_task(task, force=True)
-        return {"ok": True, "unchanged": False, "moved": moved,
-                "skipped": skipped, "pending": [], "error": ""}
-    finally:
-        with _move_lock:
-            MOVING_TASKS.discard(tid)
+    return file_service.change_folder(
+        task, new_path, move_files, progress, norm_dir=_norm_dir,
+        save_task=save_task, move_lock=_move_lock, moving_tasks=MOVING_TASKS,
+        plan_move_files=plan_move_files, copy_file_chunked=_copy_file_chunked)
 
 
 def set_item_status(task, key, status):
