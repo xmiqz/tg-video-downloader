@@ -9,6 +9,7 @@ import uuid
 
 import taskport
 from tvd_download_errors import DeterministicDownloadError
+from tvd_io import run_blocking
 
 
 def _validate_download_target(target, item, state=None):
@@ -136,11 +137,13 @@ def _new_simple_download_temp(target):
 async def existing_download_matches(target, item, state, *, identity_for, hash_file, metadata_paths, read_metadata):
     """Only skip an existing file when its identity and content hash verify."""
     meta_dir, meta_path = metadata_paths(target)
-    if taskport.is_reparse_point(meta_dir):
+    if await run_blocking(taskport.is_reparse_point, meta_dir):
         return False
-    if not meta_path.is_file() or taskport.is_reparse_point(meta_path):
+    if not await run_blocking(meta_path.is_file):
         return False
-    metadata = read_metadata(meta_path)
+    if await run_blocking(taskport.is_reparse_point, meta_path):
+        return False
+    metadata = await run_blocking(read_metadata, meta_path)
     if metadata is None:
         return False
     identity = identity_for(item, state, target)
@@ -148,9 +151,10 @@ async def existing_download_matches(target, item, state, *, identity_for, hash_f
         return False
     expected_size = identity["size"]
     try:
-        if expected_size and pathlib.Path(target).stat().st_size != expected_size:
+        stat_result = await run_blocking(pathlib.Path(target).stat)
+        if expected_size and stat_result.st_size != expected_size:
             return False
-        actual_hash = await asyncio.to_thread(hash_file, target)
+        actual_hash = await run_blocking(hash_file, target)
     except OSError:
         return False
     return actual_hash == metadata["sha256"]

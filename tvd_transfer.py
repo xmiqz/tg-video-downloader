@@ -8,6 +8,7 @@ from typing import Callable
 import taskport
 from tvd_download_errors import DeterministicDownloadError
 from tvd_retry import ShardResetExhausted
+from tvd_io import flush_and_fsync, remove_file, run_blocking, write_all
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,35 @@ class TransferHooks:
     new_temp: Callable
 
 
+def _load_completed_parts(work, ranges, manifest, hooks):
+    """Inspect and clean resume markers as one off-loop filesystem operation."""
+    completed = set()
+    marker_prefix = work + ".part"
+    for mark in glob.glob(glob.escape(work) + ".part*.done"):
+        if taskport.is_reparse_point(mark):
+            raise DeterministicDownloadError(
+                "分片标记不能是符号链接或重解析点")
+        token = mark[len(marker_prefix):-len(".done")]
+        if (not token.isdigit() or str(int(token)) != token
+                or int(token) >= len(ranges)):
+            hooks.remove_resume_file(mark)
+            continue
+        index = int(token)
+        offset, length = ranges[index]
+        expected = hooks.marker_payload(manifest, index, offset, length)
+        if hooks.read_resume_json(mark) == expected:
+            completed.add(index)
+        else:
+            hooks.remove_resume_file(mark)
+    return completed
+
+
+def _remove_resume_artifacts(work, part_count, hooks):
+    for index in range(part_count):
+        hooks.remove_resume_file(f"{work}.part{index}.done")
+    hooks.remove_resume_file(work + ".meta")
+
+
 async def parallel_download(client, item, target, ctl, state=None, *,
                             policy: TransferPolicy, hooks: TransferHooks):
     """断点续传：完成的分片写带代次与身份的 .partN.done 标记；重试时只下
@@ -52,7 +82,7 @@ async def parallel_download(client, item, target, ctl, state=None, *,
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
     进度按 manifest generation 和各分片当前有效字节数计算，不跨重置累加。
     """
-    target = hooks.validate_target(target, item, state)
+    target = await run_blocking(hooks.validate_target, target, item, state)
     msg, size = item["msg"], item["size"]
     key = (item.get("src", policy.default_source), msg.id)
     mon = state["monitor"] if state else None
@@ -66,31 +96,14 @@ async def parallel_download(client, item, target, ctl, state=None, *,
     task = getattr((state or {}).get("session"), "task", None)
     identity = hooks.resume_identity(
         task, msg.id, item.get("src", policy.default_source), target)
-    manifest = hooks.prepare_resume(work, ranges, identity, size)
-
-    # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
-    completed_parts = set()
+    manifest = await run_blocking(
+        hooks.prepare_resume, work, ranges, identity, size)
+    # Manifest creation/allocation and marker inspection/cleanup may block on
+    # slow disks or NAS, so keep the entire filesystem phase off the loop.
+    completed_parts = await run_blocking(
+        _load_completed_parts, work, ranges, manifest, hooks)
     part_sizes = [length for _, length in ranges]
-    # Manifest generation identifies durable markers; this unique token
-    # identifies only this in-memory progress run.
     progress_generation = object()
-    marker_prefix = work + ".part"
-    for mark in glob.glob(glob.escape(work) + ".part*.done"):
-        if taskport.is_reparse_point(mark):
-            raise DeterministicDownloadError(
-                "分片标记不能是符号链接或重解析点")
-        token = mark[len(marker_prefix):-len(".done")]
-        if (not token.isdigit() or str(int(token)) != token
-                or int(token) >= len(ranges)):
-            hooks.remove_resume_file(mark)
-            continue
-        i = int(token)
-        off, ln = ranges[i]
-        expected = hooks.marker_payload(manifest, i, off, ln)
-        if hooks.read_resume_json(mark) == expected:
-            completed_parts.add(i)
-        else:
-            hooks.remove_resume_file(mark)
     if mon:
         await mon.begin_parts(
             key, progress_generation, part_sizes, completed_parts)
@@ -137,9 +150,14 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                     # offset, so discard progress from the previous attempt.
                     await mon.set_part_progress(
                         key, progress_generation, idx, 0)
-                # 独立文件句柄，直写到本分片的字节区间
-                with open(work, "r+b") as f:
-                    f.seek(off)
+                # Each shard owns a separate handle; writes and durability
+                # barriers run in worker threads. Cancellation drains the
+                # current write before the handle is closed.
+                stream = await run_blocking(
+                    open, work, "r+b",
+                    cancel_cleanup=lambda opened: opened.close())
+                try:
+                    await run_blocking(stream.seek, off)
                     got = 0
                     while True:
                         tripped = hooks.control(ctl, state)
@@ -155,11 +173,7 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                             complete = True
                             break
                         except asyncio.TimeoutError:
-                            # T24 超时分流：先探测连通性；FloodWait 路径
-                            # 不在此（T22 原链，互不交叉）
                             if not hooks.is_connected(client):
-                                # 断网：进入有界轮询等待（事件去重，
-                                # 不消耗重置次数）
                                 if not net_down:
                                     net_down = True
                                     net_rounds = 0
@@ -170,7 +184,6 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                                             "downloading",
                                             "网络断开，等待自动恢复")
                                 break
-                            # 连通正常：分片停滞重置（取消/丢弃旧迭代器）
                             stall_resets += 1
                             if stall_resets > policy.shard_reset_max:
                                 hooks.shard_log(
@@ -178,8 +191,6 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                                     f"reset={policy.shard_reset_max} reason=stall")
                                 raise ShardResetExhausted(msg.id, idx)
                             wait = hooks.stall_delay(stall_resets)
-                            # 退避前后各查一次控制/中止：暂停、跳过、
-                            # 取消与任务级 abort 都不得被等待吞掉。
                             tripped = hooks.control(ctl, state)
                             if tripped:
                                 raise tripped
@@ -194,10 +205,8 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                             break
                         take = min(len(chunk), ln - got)
                         if take > 0:
-                            f.write(chunk[:take])
+                            await run_blocking(write_all, stream, chunk[:take])
                             got += take
-                            # 新字节只更新当前迭代器进度，不补充本分片的
-                            # 累计停滞重置预算；重建迭代器仍从分片起点重下。
                             if mon:
                                 await mon.set_part_progress(
                                     key, progress_generation, idx, got)
@@ -205,9 +214,10 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                             complete = True
                             break
                     if complete:
-                        # A completion marker must never outrun the shard data.
-                        f.flush()
-                        os.fsync(f.fileno())
+                        # A completion marker must never outrun durable data.
+                        await run_blocking(flush_and_fsync, stream)
+                finally:
+                    await run_blocking(stream.close)
                 if net_down:
                     continue            # 外层 while 头：断网轮询等待
                 if complete:
@@ -216,8 +226,9 @@ async def parallel_download(client, item, target, ctl, state=None, *,
         if got < ln:
             raise IOError(f"分片 {idx} 不完整")
         # 只有分片数据 flush+fsync 成功后才持久化带代次的完成记录。
-        hooks.write_resume_json(
-            mark, hooks.marker_payload(manifest, idx, off, ln))
+        await run_blocking(
+            hooks.write_resume_json, mark,
+            hooks.marker_payload(manifest, idx, off, ln))
         completed_parts.add(idx)
 
     # Keep explicit ownership of every shard task. asyncio.gather() propagates
@@ -255,7 +266,7 @@ async def parallel_download(client, item, target, ctl, state=None, *,
             if cleanup_cancel is not None:
                 raise cleanup_cancel
         raise
-    if os.path.getsize(work) != size:
+    if await run_blocking(os.path.getsize, work) != size:
         raise IOError("最终文件大小不符")
     # Post-process the private staging file before the no-replace publish.
     # Never rewrite the final target after it becomes visible to other actors.
@@ -263,47 +274,66 @@ async def parallel_download(client, item, target, ctl, state=None, *,
         await hooks.faststart(work)
     except Exception:
         pass
-    if not hooks.publish(work, target):
+    if not await run_blocking(hooks.publish, work, target):
         raise DeterministicDownloadError(
             "下载期间目标文件被其他操作创建，未覆盖原文件")
-    for i in range(len(ranges)):
-        hooks.remove_resume_file(f"{work}.part{i}.done")
-    hooks.remove_resume_file(work + ".meta")
+    await run_blocking(_remove_resume_artifacts, work, len(ranges), hooks)
+
+
+def _remove_temp_file(path):
+    remove_file(path)
+
+
+def _validate_temp_file(path, expected_size):
+    if taskport.is_reparse_point(path) or not os.path.isfile(path):
+        raise IOError("下载临时文件缺失或类型异常")
+    if expected_size and os.path.getsize(path) != expected_size:
+        raise IOError("最终文件大小不符")
 
 
 async def simple_download(client, item, target, ctl, state=None, *,
-                            policy: TransferPolicy, hooks: TransferHooks):
-    """Small/unknown-size download to a unique temp file, then no-clobber publish."""
-    target = hooks.validate_target(target, item, state)
+                          policy: TransferPolicy, hooks: TransferHooks):
+    """Small/unknown-size download via streamed chunks and off-loop file writes."""
+    target = await run_blocking(hooks.validate_target, target, item, state)
     msg = item["msg"]
     key = (item.get("src", policy.default_source), msg.id)
     mon = state["monitor"] if state else None
     loop = asyncio.get_running_loop()
-    prev = [0]
+    expected_size = int(item.get("size") or 0)
 
     if mon:
         await mon.start(key)
-    # Allocate only after the monitor's first await, so cancellation there
-    # cannot strand an empty staging file outside the cleanup scope.
-    temp_target = hooks.new_temp(target)
+    temp_target = await run_blocking(
+        hooks.new_temp, target, cancel_cleanup=_remove_temp_file)
 
-    def prog(cur, total):
-        delta = cur - prev[0]
-        prev[0] = cur
-        if mon and delta > 0:
-            asyncio.run_coroutine_threadsafe(mon.add(key, delta), loop)
+    async def stream_to_temp():
+        stream = await run_blocking(
+            open, temp_target, "wb",
+            cancel_cleanup=lambda opened: opened.close())
+        try:
+            iterator = client.iter_download(
+                msg.media, request_size=512 * 1024,
+                file_size=expected_size or None)
+            async for chunk in iterator:
+                tripped = hooks.control(ctl, state)
+                if tripped:
+                    raise tripped
+                data = bytes(chunk)
+                if not data:
+                    continue
+                await run_blocking(write_all, stream, data)
+                if mon:
+                    await mon.add(key, len(data))
+            await run_blocking(flush_and_fsync, stream)
+        finally:
+            await run_blocking(stream.close)
 
     async def pump():
-        # Validate the final name immediately before handing the unique temp
-        # path to Telethon. Never let the client open the user's final target.
-        hooks.validate_target(target, item, state)
-        if taskport.is_reparse_point(temp_target):
+        await run_blocking(hooks.validate_target, target, item, state)
+        if await run_blocking(taskport.is_reparse_point, temp_target):
             raise DeterministicDownloadError(
                 "下载临时文件被替换为符号链接，已拒绝写入")
-        task = asyncio.create_task(
-            client.download_media(msg, file=temp_target,
-                                  progress_callback=prog)
-        )
+        task = asyncio.create_task(stream_to_temp())
         deadline = loop.time() + policy.simple_timeout_seconds
         net_down = False
         net_rounds = 0
@@ -336,10 +366,6 @@ async def simple_download(client, item, target, ctl, state=None, *,
                 await asyncio.sleep(0.2)
             task.result()
         except BaseException:
-            # The download coroutine is a child task. A caller cancellation
-            # while pump() is sleeping does not cancel it automatically.
-            # Cancel and drain it before simple_download's finally removes
-            # the staging path, including when the child has async cleanup.
             if not task.done():
                 task.cancel()
             cleanup = asyncio.gather(task, return_exceptions=True)
@@ -347,31 +373,20 @@ async def simple_download(client, item, target, ctl, state=None, *,
                 try:
                     await asyncio.shield(cleanup)
                 except asyncio.CancelledError:
-                    # Repeated cancellation must not detach the writer.
                     continue
             cleanup.result()
             raise
 
     try:
         await pump()
-        if taskport.is_reparse_point(temp_target) or not os.path.isfile(temp_target):
-            raise IOError("下载临时文件缺失或类型异常")
-        expected_size = int(item.get("size") or 0)
-        if expected_size and os.path.getsize(temp_target) != expected_size:
-            raise IOError("最终文件大小不符")
-        # Post-process the private staging file before the no-replace publish.
+        await run_blocking(_validate_temp_file, temp_target, expected_size)
         try:
             await hooks.faststart(temp_target)
         except Exception:
             pass
-        hooks.validate_target(target, item, state)
-        if not hooks.publish(temp_target, target):
+        await run_blocking(hooks.validate_target, target, item, state)
+        if not await run_blocking(hooks.publish, temp_target, target):
             raise DeterministicDownloadError(
                 "下载期间目标文件被其他操作创建，未覆盖原文件")
     finally:
-        try:
-            os.remove(temp_target)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
+        await run_blocking(_remove_temp_file, temp_target)

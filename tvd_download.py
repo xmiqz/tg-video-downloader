@@ -8,6 +8,7 @@ from typing import Callable
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
 import taskport
 from tvd_download_errors import DeterministicDownloadError
+from tvd_io import run_blocking
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,14 @@ class DownloadHooks:
     reference_error: type[Exception] = FileReferenceExpiredError
 
 
+def _remove_download_artifacts(target):
+    for path in glob.glob(glob.escape(target) + ".dl*"):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
     """返回 ok / skipped / skip-exists / paused / removed / ('fail', reason)
 
@@ -62,7 +71,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
     size = item["size"]
     mon = state["monitor"] if state else None
     try:
-        target = hooks.validate_target(target, item, state)
+        target = await run_blocking(hooks.validate_target, target, item, state)
     except DeterministicDownloadError as exc:
         return "fail", str(exc)
     key = (item.get("src", policy.default_source), item["msg"].id)
@@ -71,7 +80,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
     cfg = (state or {}).get("cfg") if state else None
 
     meta_dir, meta_path = hooks.metadata_paths(target)
-    if os.path.lexists(target):
+    if await run_blocking(os.path.lexists, target):
         if await hooks.existing_matches(target, item, state):
             return "skip-exists"
         return (
@@ -79,10 +88,14 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
             "目标文件已存在，但无法验证它属于当前 Telegram 媒体；"
             "为保护原文件，本次未覆盖或删除。请先重命名/移走原文件后重试。",
         )
-    if (taskport.is_reparse_point(meta_dir)
-            or taskport.is_reparse_point(meta_path)
-            or meta_path.exists()
-            or (meta_dir.exists() and not meta_dir.is_dir())):
+    meta_dir_reparse, meta_path_reparse, meta_exists, meta_dir_exists, meta_dir_is_dir = await asyncio.gather(
+        run_blocking(taskport.is_reparse_point, meta_dir),
+        run_blocking(taskport.is_reparse_point, meta_path),
+        run_blocking(meta_path.exists),
+        run_blocking(meta_dir.exists),
+        run_blocking(meta_dir.is_dir))
+    if (meta_dir_reparse or meta_path_reparse or meta_exists
+            or (meta_dir_exists and not meta_dir_is_dir)):
         return (
             "fail",
             "下载身份元数据路径异常或存在孤立记录；为避免覆盖，"
@@ -127,7 +140,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
         try:
             # Each retry revalidates the final target, not just the import-time
             # name, so a changed symlink/reparse point cannot be followed.
-            target = hooks.validate_target(target, item, state)
+            target = await run_blocking(hooks.validate_target, target, item, state)
             if size > 4 * 1024 * 1024:
                 await hooks.parallel_download(client, item, target, ctl, state)
             else:
@@ -135,11 +148,12 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
             # Both download paths post-process private staging files before
             # publication. Revalidate the final path before reading its hash
             # or creating the identity record.
-            target = hooks.validate_target(target, item, state)
+            target = await run_blocking(hooks.validate_target, target, item, state)
             try:
                 identity = hooks.identity(item, state, target)
-                digest = await asyncio.to_thread(hooks.hash_file, target)
-                if not hooks.write_metadata(target, identity, digest):
+                digest = await run_blocking(hooks.hash_file, target)
+                if not await run_blocking(
+                        hooks.write_metadata, target, identity, digest):
                     raise OSError("已有身份记录与本次下载不匹配")
             except (OSError, ValueError, TypeError) as exc:
                 return (
@@ -154,19 +168,11 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
             return "paused"
         except hooks.remove_error:
             # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
-            for p in glob.glob(glob.escape(target) + ".dl*"):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+            await run_blocking(_remove_download_artifacts, target)
             return "removed"
         except hooks.skip_error:
             # 用户主动跳过：清理 .dl 临时文件与完成标记，不保留
-            for p in glob.glob(glob.escape(target) + ".dl*"):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+            await run_blocking(_remove_download_artifacts, target)
             return "skipped"
         except hooks.reference_error:
             # 文件引用过期（T49 刷新 + T22 独立预算）：成功刷新→重下
@@ -257,11 +263,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                     # FloodWait. Pausing must never delete a file we did not publish.
                     return "paused"
                 except (hooks.remove_error, hooks.skip_error) as ce:
-                    for p in glob.glob(glob.escape(target) + ".dl*"):
-                        try:
-                            os.remove(p)
-                        except OSError:
-                            pass
+                    await run_blocking(_remove_download_artifacts, target)
                     return "removed" if isinstance(ce, hooks.remove_error) \
                         else "skipped"
             else:

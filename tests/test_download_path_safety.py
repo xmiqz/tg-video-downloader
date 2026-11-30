@@ -114,8 +114,9 @@ def test_simple_download_rejects_target_symlink_before_client_io(tmp_path):
     class FakeClient:
         called = False
 
-        async def download_media(self, *args, **kwargs):
+        async def iter_download(self, *args, **kwargs):
             self.called = True
+            yield b""
 
     client = FakeClient()
 
