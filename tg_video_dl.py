@@ -3522,10 +3522,12 @@ async def simple_download(client, item, target, ctl, state=None):
     mon = state["monitor"] if state else None
     loop = asyncio.get_running_loop()
     prev = [0]
-    temp_target = _new_simple_download_temp(target)
 
     if mon:
         await mon.start(key)
+    # Allocate only after the monitor's first await, so cancellation there
+    # cannot strand an empty staging file outside the cleanup scope.
+    temp_target = _new_simple_download_temp(target)
 
     def prog(cur, total):
         delta = cur - prev[0]
@@ -3547,42 +3549,50 @@ async def simple_download(client, item, target, ctl, state=None):
         deadline = loop.time() + SIMPLE_TIMEOUT_SECS
         net_down = False
         net_rounds = 0
-        while not task.done():
-            tripped = _ctl_or_abort(ctl, state)
-            if tripped:
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-                raise tripped
-            if not _net_is_connected(client):
-                if not net_down:
-                    net_down = True
-                    net_rounds = 0
-                    _net_log(f"id={msg.id} part=- down=1")
+        try:
+            while not task.done():
+                tripped = _ctl_or_abort(ctl, state)
+                if tripped:
+                    raise tripped
+                if not _net_is_connected(client):
+                    if not net_down:
+                        net_down = True
+                        net_rounds = 0
+                        _net_log(f"id={msg.id} part=- down=1")
+                        if mon:
+                            await mon.set_phase(
+                                "downloading", "网络断开，等待自动恢复")
+                    deadline += NET_POLL_SECS
+                    await _NET_SLEEP(NET_POLL_SECS)
+                    net_rounds += 1
+                    continue
+                if net_down:
+                    net_down = False
+                    _net_log(f"id={msg.id} part=- recover=1 "
+                             f"wait={net_rounds * NET_POLL_SECS:g}")
                     if mon:
-                        await mon.set_phase(
-                            "downloading", "网络断开，等待自动恢复")
-                deadline += NET_POLL_SECS
-                await _NET_SLEEP(NET_POLL_SECS)
-                net_rounds += 1
-                continue
-            if net_down:
-                net_down = False
-                _net_log(f"id={msg.id} part=- recover=1 "
-                         f"wait={net_rounds * NET_POLL_SECS:g}")
-                if mon:
-                    await mon.set_phase("downloading", "")
-            if loop.time() >= deadline:
+                        await mon.set_phase("downloading", "")
+                if loop.time() >= deadline:
+                    raise TimeoutError(
+                        f"simple 下载超时（{SIMPLE_TIMEOUT_SECS}s）")
+                await asyncio.sleep(0.2)
+            task.result()
+        except BaseException:
+            # The download coroutine is a child task. A caller cancellation
+            # while pump() is sleeping does not cancel it automatically.
+            # Cancel and drain it before simple_download's finally removes
+            # the staging path, including when the child has async cleanup.
+            if not task.done():
                 task.cancel()
+            cleanup = asyncio.gather(task, return_exceptions=True)
+            while not cleanup.done():
                 try:
-                    await task
+                    await asyncio.shield(cleanup)
                 except asyncio.CancelledError:
-                    pass
-                raise TimeoutError(f"simple 下载超时（{SIMPLE_TIMEOUT_SECS}s）")
-            await asyncio.sleep(0.2)
-        task.result()
+                    # Repeated cancellation must not detach the writer.
+                    continue
+            cleanup.result()
+            raise
 
     try:
         await pump()
