@@ -3075,9 +3075,36 @@ async def parallel_download(client, item, target, ctl, state=None):
         # 零字节完成标记
         open(mark, "wb").close()
 
-    await asyncio.gather(
-        *(grab(off, ln, i) for i, (off, ln) in enumerate(ranges))
-    )
+    # Keep explicit ownership of every shard task. asyncio.gather() propagates
+    # the first child exception but does not cancel its siblings; without this
+    # cleanup, another shard can keep writing to the temporary file while the
+    # caller retries, removes, or otherwise cleans up the download.
+    workers = []
+    try:
+        for idx, (off, ln) in enumerate(ranges):
+            workers.append(asyncio.create_task(grab(off, ln, idx)))
+        await asyncio.gather(*workers)
+    except BaseException:
+        # Control exceptions (pause/skip/remove/abort), child cancellation,
+        # and parent cancellation must all stop every worker before returning.
+        for worker in workers:
+            if not worker.done():
+                worker.cancel()
+
+        if workers:
+            cleanup = asyncio.gather(*workers, return_exceptions=True)
+            cleanup_cancel = None
+            while not cleanup.done():
+                try:
+                    # Shield the drain operation so a repeated cancellation
+                    # cannot leave a worker running against the same .dl file.
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError as exc:
+                    cleanup_cancel = exc
+            cleanup.result()
+            if cleanup_cancel is not None:
+                raise cleanup_cancel
+        raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
     for i in range(len(ranges)):
