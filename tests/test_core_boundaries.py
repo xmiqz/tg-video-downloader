@@ -13,6 +13,8 @@ import tvd_download as download
 import tvd_session as session
 import tvd_scheduler as scheduler
 import tvd_accounts as accounts
+import tvd_search as search
+import tvd_messages as messages
 from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
@@ -381,3 +383,67 @@ def test_account_service_selection_and_client_view_independent(tmp_path):
             await main_view.get_messages("private")
 
     asyncio.run(run())
+
+
+def test_search_service_collects_stream_independently():
+    from dataclasses import fields
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected search dependency")
+
+    record = {"msg": SimpleNamespace(id=1), "src": "频道"}
+    meta = {"n_small": 0}
+
+    async def stream(client, entity, params, cancel=None):
+        yield {"kind": "progress", "scanned": 1}
+        yield {"kind": "items", "items": [record]}
+        yield {"kind": "done", "records": [record], "meta": meta}
+
+    deps = {field.name: unused for field in fields(search.SearchHooks)}
+    deps["search_videos_stream"] = stream
+    policy = search.SearchPolicy(5000, 100000, 100, 60, 10, 120,
+                                 40, 0.8, "频道", "评论")
+    hooks = search.SearchHooks(**deps)
+    assert asyncio.run(search.search_videos(
+        None, None, {}, policy=policy, hooks=hooks)) == ([record], meta)
+    assert search._clip_ref_text("a  b c", max_chars=3) == "a b…"
+
+
+def test_message_service_refresh_and_persistence_independent():
+    class ChannelInvalidError(Exception):
+        pass
+
+    class FakeFlood(Exception):
+        pass
+
+    old = SimpleNamespace(id=9, document=SimpleNamespace(size=1))
+    new = SimpleNamespace(id=9, document=SimpleNamespace(size=7))
+    item = {"msg": old, "doc": old.document, "size": 1, "src": "频道"}
+    record = dict(item)
+    task = {"channel": "example", "items": [{"msg": 9, "size": 1}]}
+    persisted = []
+
+    class Client:
+        async def get_entity(self, channel):
+            return "new-entity"
+
+        async def get_messages(self, entity, ids=None):
+            if entity == "stale-entity":
+                raise ChannelInvalidError()
+            return new
+
+    client = Client()
+    sess = SimpleNamespace(task=task, records={("频道", 9): record},
+                           entities={(id(client), "频道"): "stale-entity"})
+    hooks = messages.MessageHooks(
+        get_discuss_entity=None, find_item=lambda task, key: task["items"][0],
+        save_task=lambda task, **kw: persisted.append(task["items"][0]["size"]),
+        doc_duration=None, pull_records=None)
+    result = asyncio.run(messages.refresh_record(
+        client, sess, item, hooks=hooks, src_channel="频道",
+        src_comment="评论", flood_error=FakeFlood))
+    assert result is new
+    assert item["msg"] is new and record["msg"] is new
+    assert item["size"] == record["size"] == 7
+    assert sess.entities[(id(client), "频道")] == "new-entity"
+    assert persisted == [7]
