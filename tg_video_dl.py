@@ -3412,8 +3412,9 @@ async def parallel_download(client, item, target, ctl, state=None):
                             if reset > SHARD_RESET_MAX:
                                 _shard_log(
                                     f"id={msg.id} part={idx} giveup=1 "
-                                    f"reset={SHARD_RESET_MAX} reason=stall")
-                                raise ShardResetExhausted(msg.id, idx)
+                                    f"reset={reset}/{SHARD_RESET_MAX} reason=stall")
+                                raise ShardResetExhausted(
+                                    msg.id, idx, reset)
                             wait = shard_stall_delay(reset)
                             # 退避前后各查一次控制/中止：暂停、跳过、
                             # 取消与任务级 abort 都不得被等待吞掉。
