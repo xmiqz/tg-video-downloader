@@ -3036,8 +3036,8 @@ def _prepare_resume_state(work, ranges, identity, size):
             manifest, identity, size, PART, part_count):
         # Old zero-byte markers, markers from another media item, and markers
         # from a previous .dl incarnation are never trusted in a new generation.
-        for idx in range(part_count):
-            _remove_resume_file(f"{work}.part{idx}.done")
+        for old_mark in glob.glob(work + ".part*.done"):
+            _remove_resume_file(old_mark)
         if not work_ok:
             _remove_resume_file(meta_path)
             with open(work, "wb") as stream:
@@ -3075,10 +3075,14 @@ async def parallel_download(client, item, target, ctl, state=None):
     # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
     completed_parts = set()
     already = 0
-    for i, (off, ln) in enumerate(ranges):
-        mark = f"{work}.part{i}.done"
-        if not os.path.exists(mark):
+    marker_prefix = work + ".part"
+    for mark in glob.glob(work + ".part*.done"):
+        token = mark[len(marker_prefix):-len(".done")]
+        if not token.isdigit() or int(token) >= len(ranges):
+            _remove_resume_file(mark)
             continue
+        i = int(token)
+        off, ln = ranges[i]
         expected = _resume_marker_payload(manifest, i, off, ln)
         if _read_resume_json(mark) == expected:
             completed_parts.add(i)
@@ -4289,9 +4293,9 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
 
 def reconcile_task(task):
     """启动对账（T23 重写，FR-10/AC-7）：按磁盘事实全量重建——成品/
-    .dl/.partN.done/大小四要素核对；崩溃活动态（downloading 残留）回
-    pending；反向补登（成品在且大小匹配的未终态 →exists）；残留分片
-    工件修复（孤儿 purge / 越界畸形 trim / 成品匹配的 stale 清理）。
+    .dl/.meta/.partN.done 的代次、身份、范围和大小核对；崩溃活动态
+    （downloading 残留）回 pending；反向补登（成品在且大小匹配的未终态
+    →exists）；残留分片工件修复（孤儿 purge / 越界畸形 trim / stale 清理）。
     纯磁盘、零网络、幂等（第二遍 changed=0 零机读行）；skipped 是用户
     意图终态永不自动改。机读日志前缀 [reconcile]（仅任务 id/msg id/
     状态名/字节数，禁文件名与敏感信息）。返回计数 dict：
