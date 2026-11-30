@@ -151,7 +151,7 @@ def test_parallel_download_drains_old_worker_before_retry_reuses_temp_file(
             stream.write(b"NEW!")
             stream.truncate(8)
         await asyncio.sleep(0)
-        assert work.read_bytes() == b"NEW!\\x00\\x00\\x00\\x00"
+        assert work.read_bytes() == b"NEW!\x00\x00\x00\x00"
         assert [
             task for task in asyncio.all_tasks()
             if task is not asyncio.current_task()
