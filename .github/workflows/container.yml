@@ -27,6 +27,8 @@ on:
       - "server_*.py"
       - "gui.py"
       - "tg_video_dl.py"
+      - "tvd_*.py"
+      - "taskport.py"
       - "web/**"
       - "tools/release_preflight.py"
       - ".github/workflows/container.yml"

@@ -3,6 +3,9 @@ import json
 import os
 import pathlib
 
+import taskport
+from tvd_storage import _read_task_payload
+
 
 def load_config(*, config_path):
     if config_path.exists():
@@ -35,7 +38,8 @@ def get_download_root(cfg, *, default_root):
     return root
 
 
-def relocate_imported_tasks(*, task_root, load_config, get_download_root, save_task):
+def relocate_imported_tasks(*, task_root, load_config, get_download_root,
+                            save_task, schema_version=1):
     """Repair task folders after a data directory is copied to another machine.
 
     Task JSON stores absolute paths, so a copied ``tasks`` directory can point
@@ -56,10 +60,13 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root, save_t
         return changed
     for path in task_root.glob("*.json"):
         try:
-            task = json.loads(path.read_text(encoding="utf-8"))
+            if taskport.is_reparse_point(path):
+                continue
+            task, _, _, _ = _read_task_payload(
+                path, path.stem, schema_version=schema_version)
         except (OSError, ValueError):
             continue
-        if not isinstance(task, dict) or not task.get("id"):
+        if task is None:
             continue
         raw = str(task.get("folder") or "").strip()
         if not raw:
@@ -138,7 +145,10 @@ def ensure_dirs_and_migrate(*, app_dir, data_dir, data_dir_name, config_path,
 
     # T21：tasks 目录原子写残留 .*.json.tmp 清理（只清 tmp，绝不碰 bak）
     try:
-        for tmp_task in task_root.glob("*.json.tmp"):
+        candidates = list(task_root.glob("*.json.tmp"))
+        candidates.extend(task_root.glob(".*.json.*.tmp"))
+        candidates.extend(task_root.glob(".*.json.*.restore.tmp"))
+        for tmp_task in candidates:
             try:
                 tmp_task.unlink()
             except OSError:
