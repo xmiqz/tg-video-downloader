@@ -41,86 +41,120 @@ def task_file_path(task, *, root):
     return root / f"{task['id']}.json"
 
 
-def _bak_rotate(path, tid):
-    """best-effort 3 份 .bak 轮转：replace 成功后把上一版正式内容滚入
-    bak1（copy 而非 move，绝不删/截断当前正式文件），bak1→bak2→bak3，
-    删 bak4。轮转失败只记机读日志、不影响正式写成功。"""
-    p = str(path)
-    b1, b2, b3, b4 = p + ".bak1", p + ".bak2", p + ".bak3", p + ".bak4"
-    if os.path.exists(b3):
-        os.replace(b3, b4)
-    if os.path.exists(b2):
-        os.replace(b2, b3)
-    if os.path.exists(b1):
-        os.replace(b1, b2)
-    if os.path.exists(b4):
-        os.remove(b4)
-    if os.path.exists(path):
-        shutil.copyfile(path, b1)
+def _sync_directory(path):
+    """Best-effort directory fsync; Windows lacks this portable primitive."""
+    if os.name != "nt":
+        try:
+            fd = os.open(str(path), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
 
 
-def write_task(task, force, *, root, path_for, log, rotate):
-    """单任务原子落盘；无效模型不得触碰正式文件或备份。"""
+def _write_new_file(path, data):
+    with open(path, "xb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _bak_rotate(path, tid, previous):
+    """Publish a staged previous generation only after main replacement.
+
+    Each rename is atomic, not the entire three-file rotation. If interrupted,
+    the staged previous generation remains available for manual recovery.
+    """
+    path = pathlib.Path(path)
+    backups = [pathlib.Path(str(path) + f".bak{n}") for n in (1, 2, 3)]
+    for backup in backups:
+        if taskport.is_reparse_point(backup):
+            raise ValueError("backup is a reparse point")
+        if backup.exists():
+            _, reason, _, _ = _read_task_payload(backup, tid, schema_version=1)
+            if reason == "future_version":
+                raise ValueError("backup uses a future schema")
+    for source, target in ((backups[1], backups[2]), (backups[0], backups[1])):
+        if source.exists():
+            os.replace(source, target)
+    os.replace(previous, backups[0])
+    _sync_directory(path.parent)
+
+
+def write_task(task, force, *, root, path_for, log, rotate, schema_version=1):
+    """Publish one validated task; failed publication never rotates backups."""
     issue = validate_task(task)
-    if issue is not None:
+    if issue is not None or task.get("schema_version", 1) != schema_version:
         tid = task.get("id", "?") if isinstance(task, dict) else "?"
-        log(f"validation_error id={tid} force={1 if force else 0} detail={issue}")
+        log(f"validation_error id={tid} force={1 if force else 0} "
+            f"detail={issue or 'unsupported schema version'}")
         return False
-    path = path_for(task)
+    path = pathlib.Path(path_for(task))
     tid = task["id"]
     try:
-        data = json.dumps(task, ensure_ascii=False, indent=2)
-    except (TypeError, ValueError, RecursionError) as e:
-        # 不可序列化：丢弃该次脏值，正式与 bak 一律不动，不阻塞后续好写
-        log(f"serialize_error id={tid} "
-                     f"force={1 if force else 0} "
-                     f"exc={type(e).__name__} msg={e}")
+        data = json.dumps(task, ensure_ascii=False, indent=2).encode("utf-8")
+    except (TypeError, ValueError, RecursionError, UnicodeError) as exc:
+        log(f"serialize_error id={tid} force={1 if force else 0} "
+            f"exc={type(exc).__name__}")
         return False
+
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    previous = None
+    published = False
     try:
         root.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        log(f"write_error id={tid} force={1 if force else 0} "
-                     f"attempt=0 exc={type(e).__name__} msg={e}")
-        return False
-    tmp = str(path) + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-    except OSError as e:
-        log(f"write_error id={tid} force={1 if force else 0} "
-                     f"attempt=0 exc={type(e).__name__} msg={e}")
-        return False
-    ok = False
-    # 先轮转（把 replace 前正式内容滚入 bak1，bak1→bak2→bak3，绝不碰正式）
-    try:
-        rotate(path, tid)
-    except OSError as e:
-        log(f"rotate_error id={tid} exc={type(e).__name__} "
-                     f"msg={e}")
-    for attempt in range(12):
-        try:
-            os.replace(tmp, path)
-            ok = True
-            break
-        except PermissionError:
-            if attempt == 11:
-                log(
-                    f"write_error id={tid} force={1 if force else 0} "
-                    f"attempt={attempt + 1} exc=PermissionError "
-                    f"msg=replace 12 次仍被占用")
-                return False
-            time.sleep(0.025)
-        except OSError as e:
-            log(f"write_error id={tid} force={1 if force else 0} "
-                         f"attempt={attempt + 1} exc={type(e).__name__} "
-                         f"msg={e}")
+        if taskport.is_reparse_point(path):
+            log(f"write_reject id={tid} reason=reparse_point")
             return False
-    return ok
+        if path.exists():
+            old, reason, _, raw = _read_task_payload(
+                path, tid, schema_version=schema_version)
+            if old is None:
+                # Never destroy damaged or future-version files using a stale
+                # in-memory snapshot. The ordinary read/recovery path is
+                # responsible for preserving and repairing damaged originals.
+                log(f"write_reject id={tid} reason={reason}")
+                return False
+            previous = path.with_name(
+                f"{path.name}.previous-{uuid.uuid4().hex}")
+            _write_new_file(previous, raw)
+            _sync_directory(path.parent)
+        _write_new_file(temp, data)
+        for attempt in range(12):
+            try:
+                os.replace(temp, path)
+                published = True
+                break
+            except PermissionError:
+                if attempt == 11:
+                    raise
+                time.sleep(0.025)
+        _sync_directory(path.parent)
+        if previous is not None:
+            try:
+                rotate(path, tid, previous)
+            except (OSError, ValueError) as exc:
+                # Main publication succeeded. Keep the staged generation,
+                # rather than deleting the only copy of the prior main.
+                log(f"rotate_error id={tid} exc={type(exc).__name__} "
+                    f"preserved={previous.name}")
+        return True
+    except (OSError, ValueError) as exc:
+        log(f"write_error id={tid} force={1 if force else 0} "
+            f"exc={type(exc).__name__}")
+        return False
+    finally:
+        for residual in (temp, previous if not published else None):
+            if residual is not None:
+                try:
+                    residual.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
-def create_task(task, *, root, exists, log):
+def create_task(task, *, root, exists, log, schema_version=1):
     """Create a task file exactly once; never replace an existing task ID.
 
     The complete JSON is fsynced to a unique same-directory temporary file.
@@ -130,9 +164,9 @@ def create_task(task, *, root, exists, log):
     """
     tmp = None
     issue = validate_task(task)
-    if issue is not None:
+    if issue is not None or task.get("schema_version", 1) != schema_version:
         tid = task.get("id", "?") if isinstance(task, dict) else "?"
-        log(f"validation_error id={tid} detail={issue}")
+        log(f"validation_error id={tid} detail={issue or 'unsupported schema version'}")
         return False
     tid = task["id"]
     if exists(tid):
@@ -158,15 +192,7 @@ def create_task(task, *, root, exists, log):
             if os.name != "nt":
                 raise
             os.rename(tmp, path)
-        if os.name != "nt":
-            try:
-                fd = os.open(str(root), os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-            except OSError:
-                pass
+        _sync_directory(root)
         return True
     except FileExistsError:
         return False
@@ -262,6 +288,7 @@ def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None,
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp, path)
+            _sync_directory(path.parent)
         except OSError as exc:
             try:
                 os.remove(temp)

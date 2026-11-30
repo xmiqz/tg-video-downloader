@@ -140,3 +140,30 @@ def test_relocation_does_not_clobber_existing_leaf(tmp_path, monkeypatch):
     assert core.relocate_imported_tasks() == []
     saved = json.loads((tasks / "t4.json").read_text(encoding="utf-8"))
     assert saved["folder"] == str(tmp_path / "missing-source" / "频道")
+
+
+
+def test_startup_relocation_skips_future_schema_and_mismatched_ids(tmp_path):
+    import tvd_config
+
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    root = tmp_path / "downloads"
+    root.mkdir()
+    for filename, task in (
+        ("future", {"id": "future", "schema_version": core.TASK_SCHEMA_VERSION + 1,
+                    "items": [], "folder": str(tmp_path / "missing" / "future")}),
+        ("wrong", {"id": "other", "items": [],
+                   "folder": str(tmp_path / "missing" / "wrong")}),
+    ):
+        (tasks / f"{filename}.json").write_text(json.dumps(task), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in tasks.iterdir()}
+    calls = []
+    assert tvd_config.relocate_imported_tasks(
+        task_root=tasks, load_config=lambda: {},
+        get_download_root=lambda cfg: root,
+        save_task=lambda *a, **kw: calls.append(a) or True,
+        schema_version=core.TASK_SCHEMA_VERSION) == []
+    assert calls == []
+    assert not list(root.iterdir())
+    assert {p.name: p.read_bytes() for p in tasks.iterdir()} == before
