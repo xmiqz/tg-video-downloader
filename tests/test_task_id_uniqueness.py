@@ -99,3 +99,36 @@ def test_legacy_timestamp_task_can_be_loaded_updated_and_deleted(
 
     core.delete_task(loaded)
     assert not path.exists()
+
+
+
+def test_concurrent_task_imports_get_distinct_persisted_ids(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(core, "TASK_ROOT", tmp_path / "tasks")
+    payload = {
+        "format": "tgvd-task-bundle", "version": 1,
+        "tasks": [{
+            "channel": "@example", "channel_title": "Example",
+            "folder_rel": "example",
+            "items": [{"msg": 1, "name": "video.mp4", "size": 1}],
+        }],
+    }
+    parsed = taskport.parse_bundle(payload)
+
+    def import_one(index):
+        tasks = taskport.materialize(
+            parsed, "/safe/root", new_task_id=core.new_task_id,
+            id_exists=core.task_id_exists,
+        )
+        task = tasks[0]
+        task["channel_title"] = f"import-{index}"
+        return task["id"], core.create_task(task)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(import_one, range(64)))
+
+    ids = [task_id for task_id, created in results]
+    assert all(created for task_id, created in results)
+    assert len(ids) == len(set(ids)) == 64
+    assert len(list((tmp_path / "tasks").glob("*.json"))) == 64
