@@ -117,7 +117,14 @@ def test_websocket_first_frame_ascii_token_still_authenticates(tmp_path):
         with client.websocket_connect(
                 "/events", headers={"origin": "http://testserver"}) as ws:
             ws.send_json({"token": "desk-token-ascii"})
-            assert ws.receive_json() == {"type": "auth_ok"}
+            _assert_auth_ok(ws)
+
+
+def _assert_auth_ok(ws):
+    message = ws.receive_json()
+    assert message["type"] == "auth_ok"
+    assert isinstance(message.get("seq"), int)
+    return message
 
 
 def _setup_web_session(client, auth):
@@ -156,7 +163,7 @@ def test_websocket_logout_revokes_idle_cookie_session(
         assert response.status_code == 200
         with client.websocket_connect(
                 "/events", headers={"origin": "http://testserver"}) as ws:
-            assert ws.receive_json() == {"type": "auth_ok"}
+            _assert_auth_ok(ws)
             assert client.post("/auth/logout", json={}).status_code == 200
             hub = app.state.hub
             _assert_revoked_socket_closes(ws, hub)
@@ -173,7 +180,7 @@ def test_websocket_expired_cookie_rejects_queued_event(
         _setup_web_session(client, auth)
         with client.websocket_connect(
                 "/events", headers={"origin": "http://testserver"}) as ws:
-            assert ws.receive_json() == {"type": "auth_ok"}
+            _assert_auth_ok(ws)
             now = auth._clock()
             auth._clock = lambda: now + auth.session_seconds + 1
             hub = app.state.hub
@@ -192,22 +199,132 @@ def test_websocket_revoking_one_cookie_does_not_disconnect_another(
         assert first
         with client.websocket_connect(
                 "/events", headers={"origin": "http://testserver"}) as ws1:
-            assert ws1.receive_json() == {"type": "auth_ok"}
+            _assert_auth_ok(ws1)
             response = client.post("/auth/login", json={
                 "password": "a-strong-password", "remember": False,
             })
             assert response.status_code == 200
             with client.websocket_connect(
                     "/events", headers={"origin": "http://testserver"}) as ws2:
-                assert ws2.receive_json() == {"type": "auth_ok"}
+                _assert_auth_ok(ws2)
                 auth.logout(first)
                 hub = app.state.hub
                 _assert_revoked_socket_closes(ws1, hub)
                 assert len(hub._queues) == 1
                 hub.push("still_authorized", [42])
                 assert ws2.receive_json() == {
-                    "event": "still_authorized", "params": [42],
+                    "seq": 1, "event": "still_authorized", "params": [42],
                 }
+
+
+def test_websocket_resync_returns_sequenced_snapshot_then_newer_events(
+        tmp_path):
+    app = _desktop_app(tmp_path, token="desk-token")
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+                "/events", headers={"origin": "http://testserver"}) as ws:
+            ws.send_json({"token": "desk-token"})
+            auth = _assert_auth_ok(ws)
+            assert auth["seq"] == 0
+
+            ws.send_json({"type": "resync"})
+            snapshot = ws.receive_json()
+            assert snapshot == {
+                "type": "state_snapshot",
+                "seq": 0,
+                "snapshot": {
+                    "jobs": [{"job_id": "j-snapshot", "state": "running"}],
+                    "active": [{"task_id": "task-snapshot"}],
+                    "search": None,
+                },
+                "overflow": False,
+            }
+
+            app.state.hub.push("job_update", [{
+                "job_id": "j-snapshot", "state": "done",
+            }])
+            event = ws.receive_json()
+            assert event == {
+                "seq": 1,
+                "event": "job_update",
+                "params": [{"job_id": "j-snapshot", "state": "done"}],
+            }
+
+
+def test_event_hub_coalesces_state_but_keeps_append_only_search_frames():
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        queue = asyncio.Queue(maxsize=2)
+        hub = server_app._EventHub(loop)
+        assert hub.bind(queue) == 0
+
+        server_app._EventHub._fanout([queue], {
+            "seq": 1, "event": "job_update",
+            "params": [{"job_id": "j1", "state": "running"}],
+        })
+        server_app._EventHub._fanout([queue], {
+            "seq": 2, "event": "search_items",
+            "params": [{"job_id": "s1", "data": {"items": [{"mid": 1}]}}],
+        })
+        server_app._EventHub._fanout([queue], {
+            "seq": 3, "event": "job_update",
+            "params": [{"job_id": "j1", "state": "done"}],
+        })
+
+        first = queue.get_nowait()
+        second = queue.get_nowait()
+        assert first["event"] == "search_items"
+        assert first["seq"] == 2
+        assert second["event"] == "job_update"
+        assert second["seq"] == 3
+    finally:
+        loop.close()
+
+
+def test_event_hub_resync_places_snapshot_before_newer_queued_events():
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        queue = asyncio.Queue(maxsize=3)
+        hub = server_app._EventHub(loop)
+        hub.bind(queue)
+        queue.put_nowait({"seq": 1, "event": "old"})
+        queue.put_nowait({"seq": 2, "event": "new-1"})
+        queue.put_nowait({"seq": 3, "event": "new-2"})
+
+        assert hub.enqueue_snapshot(queue, 1, {"jobs": []}) is True
+        messages = [queue.get_nowait() for _ in range(3)]
+        assert messages[0]["type"] == "state_snapshot"
+        assert messages[0]["seq"] == 1
+        assert [item["seq"] for item in messages[1:]] == [2, 3]
+        assert messages[0]["overflow"] is False
+    finally:
+        loop.close()
+
+
+def test_event_hub_resync_flags_newer_events_it_cannot_buffer():
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        queue = asyncio.Queue(maxsize=2)
+        hub = server_app._EventHub(loop)
+        hub.bind(queue)
+        queue.put_nowait({"seq": 2, "event": "new-1"})
+        queue.put_nowait({"seq": 3, "event": "new-2"})
+
+        assert hub.enqueue_snapshot(queue, 1, {"jobs": []}) is True
+        snapshot = queue.get_nowait()
+        assert snapshot["type"] == "state_snapshot"
+        assert snapshot["seq"] == 1
+        assert snapshot["overflow"] is True
+        assert queue.get_nowait()["seq"] == 2
+    finally:
+        loop.close()
 
 
 def test_event_hub_shutdown_wakes_full_queue():
@@ -302,6 +419,13 @@ class FakeApi:
     def set_api_credentials(self, api_id, api_hash):
         return {"ok": True}
 
+    def events_snapshot(self):
+        return {
+            "jobs": [{"job_id": "j-snapshot", "state": "running"}],
+            "active": [{"task_id": "task-snapshot"}],
+            "search": None,
+        }
+
 
 def test_remote_setup_cookie_and_protected_rpc(tmp_path):
     config = RuntimeConfig(
@@ -369,7 +493,7 @@ def test_remote_setup_cookie_and_protected_rpc(tmp_path):
 
         with client.websocket_connect(
                 "/events", headers={"origin": "http://testserver"}) as ws:
-            assert ws.receive_json() == {"type": "auth_ok"}
+            _assert_auth_ok(ws)
 
 
 def test_desktop_bearer_is_still_required(tmp_path):
