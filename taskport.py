@@ -23,7 +23,32 @@ from tvd_models import (
 )
 
 BUNDLE_VERSION = 1
-EXPORT_LIMIT_ITEMS = 5000
+# The shared RPC envelope limit is a transport constraint, not a task limit.
+RPC_BODY_LIMIT_BYTES = 1024 * 1024
+DEFAULT_SOURCE = "频道"
+VALID_SOURCES = frozenset((DEFAULT_SOURCE, "评论"))
+
+
+def normalize_source(value):
+    if value is None or value == "":
+        return DEFAULT_SOURCE
+    if not isinstance(value, str) or value not in VALID_SOURCES:
+        raise ValueError("任务条目来源必须为频道或评论")
+    return value
+
+
+def validate_import_rpc_size(bundle):
+    """Reject an oversized whole bundle instead of silently truncating it."""
+    try:
+        encoded = json.dumps(
+            {"method": "import_tasks", "params": [bundle]},
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+        raise ValueError("任务包包含不可传输的 JSON 数据") from exc
+    if len(encoded) > RPC_BODY_LIMIT_BYTES:
+        raise ValueError("任务包超过 1 MiB 导入请求上限；请分批选择任务，"
+                         "单任务超限时请停机复制完整数据目录")
 
 _WINDOWS_DEVICE_NAMES = {
     "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
@@ -136,9 +161,12 @@ def resolve_folder(rel, root):
         if win_rel.drive or win_rel.root or posix_rel.is_absolute():
             raise ValueError("导入目录必须是相对路径，不能包含盘符")
         rel = raw_rel.replace(chr(92), "/")
-        parts = [p for p in rel.split("/") if p and p not in (".", "..")]
+        if ".." in rel.split("/"):
+            raise ValueError("导入目录不能包含 ..")
+        parts = [p for p in rel.split("/") if p and p != "."]
         candidate = root_p
         for part in parts:
+            validate_media_name(part)
             candidate = candidate / part
             if is_reparse_point(candidate):
                 raise ValueError("导入目录不能经过符号链接或重解析点")
@@ -164,15 +192,15 @@ def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask
     for ti in task["items"]:
         items.append({
             "msg": ti["msg"],
-            "src": ti.get("src", ""),
+            "src": normalize_source(ti.get("src")),
             "name": ti["name"],
             "size": ti["size"],
             "date": str(ti.get("date") or ""),
             "duration": ti.get("duration", 0),
-            "text": str(ti.get("text") or "")[:400],
+            "text": str(ti.get("text") or ""),
             # 引用文本属文本元数据（reply/album/fwd 外部命中），不含媒体与
             # 路径；带上它导入后才能继续拟名（T61c）
-            "ref_text": str(ti.get("ref_text") or "")[:120],
+            "ref_text": str(ti.get("ref_text") or ""),
             # "done" means "the file was on the old machine" and is
             # meaningless after import, so it is reset to pending.
             "status": ("pending" if ti["status"] == "done" else ti["status"])
@@ -181,11 +209,12 @@ def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask
     return {
         "id": task.get("id", ""),
         "created": task.get("created", ""),
-        "channel": str(task.get("channel") or ""),
+        "channel": task.get("channel", ""),
         "channel_title": task.get("channel_title", ""),
         "params": dict(task.get("params") or {}),
         "folder_rel": relative_folder(task.get("folder"), root),
-        "items": items[:EXPORT_LIMIT_ITEMS],
+        "item_count": len(items),
+        "items": items,
     }
 
 def build_bundle(tasks: list[Task], root, *,
@@ -237,10 +266,13 @@ def parse_bundle(payload: object) -> list[TaskBundleTask]:
         if not isinstance(raw, dict):
             raise ValueError(f"任务包 tasks[{task_index}] 必须是对象")
         raw_items = raw.get("items")
-        if raw_items is None:
-            raw_items = []
         if not isinstance(raw_items, list):
             raise ValueError(f"任务包 tasks[{task_index}].items 必须是列表")
+        if "item_count" in raw:
+            count = raw["item_count"]
+            if (type(count) is not int or count < 0
+                    or count != len(raw_items)):
+                raise ValueError(f"任务包 tasks[{task_index}].item_count 与 items 数量不一致")
         items = []
         for item_index, ti in enumerate(raw_items):
             if not isinstance(ti, dict):
@@ -268,13 +300,11 @@ def parse_bundle(payload: object) -> list[TaskBundleTask]:
                 "name": name,
                 "date": text_field(ti.get("date"), "date"),
                 "status": "pending",  # 导入后一律重新下载
-                "src": text_field(ti.get("src"), "src"),
+                "src": normalize_source(ti.get("src")),
                 "text": text_field(ti.get("text"), "text"),
-                "ref_text": text_field(ti.get("ref_text"), "ref_text")[:120],
+                "ref_text": text_field(ti.get("ref_text"), "ref_text"),
                 "duration": duration,
             })
-        if not items:
-            continue
         params = raw.get("params")
         if params is None:
             params = {}
@@ -286,7 +316,7 @@ def parse_bundle(payload: object) -> list[TaskBundleTask]:
         if isinstance(channel, bool) or not isinstance(channel, (str, int)):
             raise ValueError(f"任务包 tasks[{task_index}].channel 无效")
         out.append({
-            "channel": str(channel),
+            "channel": channel,
             "channel_title": text_field(raw.get("channel_title"), "channel_title"),
             "params": dict(params),
             "folder_rel": text_field(raw.get("folder_rel"), "folder_rel"),
@@ -313,8 +343,8 @@ def materialize(parsed: list[TaskBundleTask], root, *,
     for index, task in enumerate(parsed):
         if not isinstance(task, dict):
             raise ValueError(f"导入任务[{index}] 必须是对象")
-        if not isinstance(task.get("items"), list) or not task["items"]:
-            raise ValueError(f"导入任务[{index}] 缺少有效条目")
+        if not isinstance(task.get("items"), list):
+            raise ValueError(f"导入任务[{index}] 缺少 items 列表")
         if not isinstance(task.get("params", {}), dict):
             raise ValueError(f"导入任务[{index}].params 必须是对象")
         if not isinstance(task.get("folder_rel", ""), str):
@@ -362,7 +392,9 @@ def materialize(parsed: list[TaskBundleTask], root, *,
             item["msg"] = msg
             item["size"] = size
             item["name"] = validate_media_name(item.get("name"))
-            for field in ("src", "date", "text", "ref_text"):
+            item["src"] = normalize_source(item.get("src"))
+            resolve_item_path(folder, item["name"])
+            for field in ("date", "text", "ref_text"):
                 value = item.get(field, "")
                 if value is None:
                     value = ""
@@ -380,8 +412,8 @@ def materialize(parsed: list[TaskBundleTask], root, *,
             item["status"] = "pending"
             items.append(item)
         channel = task.get("channel", "")
-        if not isinstance(channel, str):
-            raise ValueError("导入任务 channel 必须是文本")
+        if isinstance(channel, bool) or not isinstance(channel, (str, int)):
+            raise ValueError("导入任务 channel 必须是文本或整数")
         channel_title = task.get("channel_title", "")
         if not isinstance(channel_title, str):
             raise ValueError("导入任务 channel_title 必须是文本")
@@ -407,6 +439,6 @@ def safe_bundle_filename(stamp: str | None = None) -> str:
 
 def write_bundle(path: str | pathlib.Path, bundle: TaskBundle) -> str | pathlib.Path:
     pathlib.Path(path).write_text(
-        json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8"
+        json.dumps(bundle, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
     )
     return path

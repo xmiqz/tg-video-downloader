@@ -24,7 +24,7 @@
 
 ## 备份 /data
 
-建议先停容器再备份，保证任务清单与下载文件在磁盘上的状态一致
+先正常停止下载并停容器再备份，保证任务清单与下载文件在磁盘上的状态一致
 （容器运行时下载线程会持续写文件）。
 
 **命名卷（compose 默认形态）**：在部署目录（存放 `compose.yaml` 的目录）执行：
@@ -56,36 +56,25 @@ tar czf tgvd-backup-$(date +%Y%m%d).tar.gz \
 docker compose start tg-video-downloader
 ```
 
-### 恢复 /data
+### 恢复 /data（先恢复到新目录，不清空原卷）
 
-**命名卷**：把备份包放回部署目录后执行（注意把 `YYYYMMDD` 换成实际文件名）。
-`tar` 解包出来的属主是 root，最后一步 `chown 10001:10001` 是必须的，
-否则容器以 uid 10001 + `cap_drop: ALL` 起不来：
+先正常停止下载及容器，另备份当前数据与部署配置。只使用自己创建并已校验的可信备份。优先恢复到新的空宿主机目录，再用 TGVD_DATA_DIR 切换挂载；原命名卷或绑定目录保持原样。示例路径请改成实际 NAS 目录，不能与源目录相同。
 
 ```bash
-docker compose down
-docker run --rm \
-  -v tg-video-downloader-data:/data \
-  -v "$(pwd)":/backup \
-  alpine:3.20 sh -c \
-  "find /data -mindepth 1 -delete && tar xzf /backup/tgvd-backup-YYYYMMDD.tar.gz -C /data && chown -R 10001:10001 /data"
+docker compose stop tg-video-downloader
+RESTORE_DIR=/vol1/1000/docker/tgvd-restored
+mkdir "$RESTORE_DIR" || exit 1
+tar tzf tgvd-backup-YYYYMMDD.tar.gz >/dev/null || exit 1
+tar xzf tgvd-backup-YYYYMMDD.tar.gz -C "$RESTORE_DIR" || exit 1
+chown -R 10001:10001 "$RESTORE_DIR" || exit 1
+# 在部署目录的 .env 中设置 TGVD_DATA_DIR=/vol1/1000/docker/tgvd-restored
+# 确认 compose config 显示 /data 已绑定到新的恢复目录
+docker compose config
 docker compose up -d
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
-**绑定挂载**：
-
-```bash
-docker compose down
-mkdir -p /vol1/1000/docker/tg-video-downloader-data
-tar xzf tgvd-backup-YYYYMMDD.tar.gz \
-  -C /vol1/1000/docker/tg-video-downloader-data
-chown -R 10001:10001 /vol1/1000/docker/tg-video-downloader-data
-docker compose up -d
-```
-
-> 绑定挂载目录必须属主 `10001:10001`；新建的目录默认是 `root:root 0755`，
-> 容器内 uid 10001 无法写入，会在启动时报 `Permission denied`。
+核对任务库、文件、登录状态及自定义下载目录，必要时重新设置任务路径。确认成功之前不要删除原卷。若恢复失败，停止容器并将 TGVD_DATA_DIR 恢复为原设置（原命名卷则移除覆盖项），重新启动。完整 JSON 校验、分片续传条件及凭据保护见 [JSON 持久化与故障恢复](json-persistence.md)。
 
 ## 升级步骤
 

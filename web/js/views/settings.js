@@ -966,7 +966,8 @@ async function exportSelectedTasks() {
     return;
   }
   let r = null;
-  try { r = await tpApi("export_tasks", [ids]); } catch (e) {}
+  try { r = await tpApi("export_tasks", [ids]); }
+  catch (e) { r = {ok: false, error: e && e.message}; }
   if (!r || !r.ok) {
     toast("error", "导出失败", (r && r.error) || "未知错误");
     return;
@@ -991,7 +992,12 @@ async function importTaskBundle(file) {
     return;
   }
   let r = null;
-  try { r = await tpApi("import_tasks", [bundle]); } catch (e) {}
+  try { r = await tpApi("import_tasks", [bundle]); }
+  catch (e) {
+    r = {ok: false, error: e && e.status === 413
+      ? "任务包超过 1 MiB 请求上限；请分批导出或使用停机数据目录迁移。"
+      : (e && e.message)};
+  }
   if (!r || !r.ok) {
     const message = (r && r.error) || "未知错误";
     if (r && r.partial) {

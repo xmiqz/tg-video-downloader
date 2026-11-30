@@ -79,10 +79,11 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root,
         # Windows task copied into a Linux/NAS data volume (and vice versa)
         # does not turn the whole foreign path into one directory name.
         leaf = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        if leaf and leaf not in (".", ".."):
-            target = root / leaf
-        else:
-            target = root
+        try:
+            target = taskport.resolve_folder(leaf or ".", root)
+        except ValueError:
+            print(f"[task] relocation_reject id={task['id']} reason=unsafe_folder")
+            continue
         # If the copied task still has an old folder on this machine, the
         # leaf may already be a valid but unrelated sibling. Do not overwrite
         # it: leave that task untouched so the user can choose the correct
