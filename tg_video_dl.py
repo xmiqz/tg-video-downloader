@@ -293,7 +293,8 @@ def relocate_imported_tasks():
     _TASK_RELOCATION_DONE = True
     return config_service.relocate_imported_tasks(
         task_root=TASK_ROOT, load_config=load_config,
-        get_download_root=get_download_root, save_task=save_task)
+        get_download_root=get_download_root, save_task=save_task,
+        schema_version=TASK_SCHEMA_VERSION)
 
 
 def setup_console_utf8():
@@ -2387,7 +2388,8 @@ _bak_rotate = task_storage._bak_rotate
 def _persist_write_one_locked(task, force):
     ok = task_storage.write_task(
         task, force, root=TASK_ROOT, path_for=task_file_path,
-        log=_persist_log, rotate=_bak_rotate)
+        log=_persist_log, rotate=_bak_rotate,
+        schema_version=TASK_SCHEMA_VERSION)
     if ok:
         _persistence_writer.replace_count += 1
     return ok
@@ -2400,7 +2402,8 @@ def _persist_write_one(task, force):
 
 def create_task(task):
     return task_storage.create_task(
-        task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log)
+        task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log,
+        schema_version=TASK_SCHEMA_VERSION)
 
 
 reset_persistence = _persistence_writer.reset
