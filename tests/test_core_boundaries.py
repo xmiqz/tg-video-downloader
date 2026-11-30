@@ -647,3 +647,78 @@ def test_terminal_key_adapter_wakes_abort():
             t.cancel()
             await asyncio.gather(t, return_exceptions=True)
     asyncio.run(run())
+
+
+import tvd_task_application as task_app
+
+
+def test_task_application_live_and_offline_controls():
+    from dataclasses import fields
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected task dependency")
+
+    task = {"id": "t", "items": [{"msg": 1, "status": "pending"}]}
+    active, calls = {}, []
+    kwargs = {field.name: unused for field in fields(task_app.TaskDependencies)}
+    kwargs.update(default_source="频道", active_session=active.get,
+                  load_one=lambda tid: task if tid == "t" else None,
+                  set_item_status=lambda t, k, status:
+                      calls.append((k, status)) or True,
+                  task_counts=lambda t: {"total": 1, "done": 0})
+    deps = task_app.TaskDependencies(**kwargs)
+    keys = [{"mid": 1}]
+    assert task_app.item_action("t", "skip", keys, deps=deps) == {
+        "ok": True, "changed": 1}
+    assert calls == [(("频道", 1), "skipped")]
+    assert task_app.abort_task("t", deps=deps) == {
+        "ok": True, "already_stopped": True}
+    active["t"] = SimpleNamespace(
+        request=lambda action, keys: calls.append((action, keys)),
+        request_abort=lambda: calls.append("abort"))
+    assert task_app.item_action("t", "pause", keys, deps=deps) == {"ok": True}
+    assert task_app.abort_task("t", deps=deps) == {"ok": True}
+    assert calls[-2:] == [("pause", [("频道", 1)]), "abort"]
+
+
+def test_task_application_edit_fields_syncs_retry_and_preference():
+    from dataclasses import fields
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected task dependency")
+
+    task = {"id": "t", "params": {}}
+    live = SimpleNamespace(task={"id": "t", "params": {}})
+    saves = []
+    kwargs = {field.name: unused for field in fields(task_app.TaskDependencies)}
+    kwargs.update(active_session=lambda tid: live,
+                  save_task=lambda t, **kw: saves.append(dict(t["params"])))
+    deps = task_app.TaskDependencies(**kwargs)
+    assert task_app.edit_task_fields(
+        "t", {"acct_pref": "alt1", "retries": 2}, task, deps=deps) is None
+    assert task["params"] == live.task["params"] == {
+        "acct_pref": "alt1", "retries": 2}
+    assert not task_app.edit_task_fields(
+        "t", {"retries": True}, task, deps=deps)["ok"]
+    assert task_app.edit_task_fields(
+        "t", {"acct_pref": "auto", "retries": None}, task, deps=deps) is None
+    assert task["params"] == live.task["params"] == {}
+    assert saves[-1] == {}
+
+
+def test_remove_task_media_only_selected_artifacts(tmp_path):
+    selected = ["a.mp4", "a.mp4.dl", "a.mp4.dl.meta",
+                "a.mp4.dl.part0.done"]
+    other = ["b.mp4", "b.mp4.dl", "a.mp4.other"]
+    for name in selected + other:
+        (tmp_path / name).write_bytes(b"x")
+    task = {"folder": str(tmp_path),
+            "items": [{"msg": 1, "name": "a.mp4"},
+                      {"msg": 2, "name": "b.mp4"}]}
+    calls = []
+    assert files.remove_task_media(
+        task, {1}, item_key=lambda ti: ti["msg"],
+        remove_items=lambda t, keys: calls.append(keys) or 1) == 1
+    assert calls == [{1}]
+    assert all(not (tmp_path / name).exists() for name in selected)
+    assert all((tmp_path / name).exists() for name in other)
