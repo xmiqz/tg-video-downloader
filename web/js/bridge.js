@@ -91,7 +91,6 @@ function boot() {
     choose_folder: 600000,
   });
   const activeRpcRequests = new Set();
-  let rpcPageHidden = false;
 
   function makeRpcError(name, code, message, details, cause) {
     const error = new Error(message);
@@ -125,11 +124,6 @@ function boot() {
     const signal = opts.signal || null;
     if (signal && typeof signal.addEventListener !== "function") {
       throw new TypeError("signal 必须是 AbortSignal");
-    }
-    if (rpcPageHidden) {
-      throw makeRpcError(
-        "RpcAbortError", "page_unload", "页面已离开，请求已取消",
-        { method: name });
     }
     if (signal && signal.aborted) {
       throw makeRpcError(
@@ -485,7 +479,6 @@ function boot() {
   }
 
   window.addEventListener("pagehide", () => {
-    rpcPageHidden = true;
     abortActiveRpcRequests("page_unload");
     stopped = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
