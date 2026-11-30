@@ -411,3 +411,84 @@ def test_simple_download_faststart_runs_off_loop_and_drains_before_cleanup(
         assert not target.exists()
 
     asyncio.run(run())
+
+
+def test_simple_download_partial_transfer_crash_never_publishes_target(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+
+    class SimulatedCrash(BaseException):
+        pass
+
+    class FakeClient:
+        def is_connected(self):
+            return True
+
+        async def download_media(self, msg, *, file, progress_callback):
+            Path(file).write_bytes(b"PART")
+            assert not target.exists()
+            raise SimulatedCrash("injected interruption before publish")
+
+    with pytest.raises(SimulatedCrash):
+        asyncio.run(core.simple_download(
+            FakeClient(), _item(), str(target), _ctl(), _state(root)))
+
+    assert not target.exists()
+    assert not list(root.glob(".tgvd-download-*.part"))
+
+
+def test_simple_download_cancel_drains_child_before_temp_cleanup(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    cleanup_finished = asyncio.Event()
+    temp_paths = []
+
+    class FakeClient:
+        def is_connected(self):
+            return True
+
+        async def download_media(self, msg, *, file, progress_callback):
+            path = Path(file)
+            path.write_bytes(b"PART")
+            temp_paths.append(path)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleanup_started.set()
+                await release_cleanup.wait()
+                cleanup_finished.set()
+
+    async def run():
+        download = asyncio.create_task(core.simple_download(
+            FakeClient(), _item(), str(target), _ctl(), _state(root)))
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        temp = temp_paths[0]
+        assert temp.exists()
+        assert not target.exists()
+
+        download.cancel()
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+
+        # The parent must remain alive until the child has completed its
+        # asynchronous cancellation cleanup; only then may finally unlink temp.
+        assert not download.done()
+        assert temp.exists()
+        assert not target.exists()
+
+        release_cleanup.set()
+        with pytest.raises(asyncio.CancelledError):
+            await download
+
+        assert cleanup_finished.is_set()
+        assert not temp.exists()
+        assert not target.exists()
+        assert not list(root.glob(".tgvd-download-*.part"))
+
+    asyncio.run(run())
