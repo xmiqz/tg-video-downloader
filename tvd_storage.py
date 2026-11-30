@@ -12,7 +12,7 @@ import time
 import uuid
 
 import taskport
-from tvd_models import validate_task_items
+from tvd_models import validate_task, validate_task_header, validate_task_items
 
 
 def task_id_exists(task_id, *, root):
@@ -35,6 +35,9 @@ def new_task_id(*, exists):
 
 
 def task_file_path(task, *, root):
+    issue = validate_task_header(task)
+    if issue is not None:
+        raise ValueError(f"invalid task header: {issue}")
     return root / f"{task['id']}.json"
 
 
@@ -57,8 +60,12 @@ def _bak_rotate(path, tid):
 
 
 def write_task(task, force, *, root, path_for, log, rotate):
-    """单任务原子落盘：json.dumps 预检 → 写 .tmp(flush+fsync) →
-    os.replace 12×25ms → replace 成功后再轮转备份。返回是否成功。"""
+    """单任务原子落盘；无效模型不得触碰正式文件或备份。"""
+    issue = validate_task(task)
+    if issue is not None:
+        tid = task.get("id", "?") if isinstance(task, dict) else "?"
+        log(f"validation_error id={tid} force={1 if force else 0} detail={issue}")
+        return False
     path = path_for(task)
     tid = task["id"]
     try:
@@ -122,7 +129,12 @@ def create_task(task, *, root, exists, log):
     deliberately separate from save_task(), which remains the update path.
     """
     tmp = None
-    tid = str((task or {}).get("id") or "")
+    issue = validate_task(task)
+    if issue is not None:
+        tid = task.get("id", "?") if isinstance(task, dict) else "?"
+        log(f"validation_error id={tid} detail={issue}")
+        return False
+    tid = task["id"]
     if exists(tid):
         return False
     path = root / f"{tid}.json"
@@ -189,6 +201,9 @@ def _read_task_payload(path, expected_id, *, schema_version):
         return None, "future_version", version, raw
     if version != schema_version:
         return None, "incompatible_version", version, raw
+    issue = validate_task_header(task)
+    if issue is not None:
+        return None, "invalid_header", issue, raw
     issue = validate_task_items(task)
     if issue is not None:
         return None, "invalid_item", issue, raw

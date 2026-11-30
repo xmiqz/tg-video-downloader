@@ -937,3 +937,113 @@ def test_typed_phase_table_rejects_terminal_and_unknown_edges():
     assert not phase_transition_ok("done", "downloading")
     assert not phase_transition_ok("preparing", "done")
     assert not phase_transition_ok("invalid", "downloading")
+
+
+def test_typed_transition_policy_checks_source_and_cause():
+    from tvd_models import transition_item
+
+    item = {"msg": 1, "name": "one.mp4", "size": 1, "status": "pending"}
+    transition_item(item, "done", cause="download")
+    assert item["status"] == "done"
+    with pytest.raises(ValueError):
+        transition_item(item, "exists", cause="download")
+    assert item["status"] == "done"
+
+    transition_item(item, "skipped", cause="manual")
+    with pytest.raises(ValueError):
+        transition_item(item, "done", cause="download")
+    assert item["status"] == "skipped"
+    with pytest.raises(ValueError):
+        transition_item(item, "pending", cause="reconcile")
+    transition_item(item, "pending", cause="fetch")
+    assert item["status"] == "pending"
+
+
+def test_task_validator_preserves_legacy_optional_and_unknown_fields():
+    from tvd_models import validate_task
+
+    legacy = {
+        "id": "20261026_090449",
+        "items": [],
+        "future_metadata": {"preserve": True},
+    }
+    assert validate_task(legacy) is None
+    assert "id" in validate_task({"id": "../escape", "items": []})
+    assert "params" in validate_task({
+        "id": "safe", "items": [], "params": [],
+    })
+    assert "last_msg_id" in validate_task({
+        "id": "safe", "items": [], "last_msg_id": True,
+    })
+
+
+def test_storage_write_validation_precedes_path_and_backup_mutation(tmp_path):
+    import tvd_storage as storage
+
+    root = tmp_path / "tasks"
+    logs = []
+    valid = {"id": "one", "items": []}
+    exists = lambda tid: storage.task_id_exists(tid, root=root)
+    path_for = lambda task: storage.task_file_path(task, root=root)
+    assert storage.create_task(valid, root=root, exists=exists, log=logs.append)
+    original = (root / "one.json").read_bytes()
+
+    invalid = {
+        "id": "one",
+        "items": [{"msg": 1, "name": "one.mp4", "size": 1,
+                   "status": "unknown"}],
+    }
+    path_calls = []
+    assert not storage.write_task(
+        invalid, True, root=root,
+        path_for=lambda task: path_calls.append(task) or path_for(task),
+        log=logs.append, rotate=storage._bak_rotate,
+    )
+    assert path_calls == []
+    assert (root / "one.json").read_bytes() == original
+    assert not (root / "one.json.bak1").exists()
+    assert any("validation_error" in line for line in logs)
+
+
+def test_storage_create_rejects_unsafe_id_and_malformed_header(tmp_path):
+    import tvd_storage as storage
+
+    root = tmp_path / "tasks"
+    logs = []
+    exists = lambda tid: storage.task_id_exists(tid, root=root)
+    assert not storage.create_task(
+        {"id": "../escape", "items": []},
+        root=root, exists=exists, log=logs.append,
+    )
+    assert not storage.create_task(
+        {"id": "safe", "items": [], "params": []},
+        root=root, exists=exists, log=logs.append,
+    )
+    assert not root.exists()
+
+
+
+def test_download_persist_ignores_stale_completion_after_manual_skip():
+    from types import SimpleNamespace
+    from tvd_application import persist_download_item
+
+    item = {
+        "msg": 1, "name": "one.mp4", "size": 1, "status": "skipped",
+    }
+    task = {"id": "one", "items": [item]}
+    saved = []
+    renamed = []
+    logs = []
+    deps = SimpleNamespace(
+        find_item=lambda _task, _key: item,
+        retry_log=logs.append,
+        apply_pending_rename=lambda *_args: renamed.append(True),
+        save_task=lambda *_args, **_kwargs: saved.append(True),
+        force_statuses=frozenset({"done", "exists", "failed", "skipped"}),
+    )
+
+    assert not persist_download_item(
+        task, ("channel", 1), "done", deps=deps)
+    assert item["status"] == "skipped"
+    assert saved == [] and renamed == []
+    assert logs and "status_transition_rejected" in logs[0]
