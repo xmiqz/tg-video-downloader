@@ -71,3 +71,25 @@ def test_relocation_rejects_unsafe_foreign_leaf(tmp_path):
         save_task=lambda *a, **kw: calls.append(a) or True) == []
     assert not calls and not list(root.iterdir())
     assert path.read_bytes() == raw
+
+
+
+def test_offline_inventory_reports_hashes_and_invalid_main_without_repair(tmp_path):
+    from tools.inspect_task_json import inspect, main
+
+    root = tmp_path / "tasks"
+    root.mkdir()
+    good = {"id": "good", "items": [], "extension": "秘密"}
+    (root / "good.json").write_text(json.dumps(good), encoding="utf-8")
+    (root / "bad.json").write_bytes(b"{broken")
+    (root / "bad.json.bak1").write_text(
+        json.dumps({"id": "bad", "items": []}), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in root.iterdir()}
+    result = inspect(tmp_path)
+    assert result["main_count"] == 2
+    assert result["main_invalid_or_unknown_source"] == 1
+    assert len(result["records"]) == 3
+    assert all(len(row["sha256"]) == 64 for row in result["records"])
+    assert "秘密" not in json.dumps(result, ensure_ascii=False)
+    assert main(["--data-dir", str(tmp_path)]) == 1
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == before
