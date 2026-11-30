@@ -301,15 +301,20 @@ function boot() {
         requestResync();
         return;
       }
-      if (msg && typeof msg.event === "string") {
-        if (!sequenced) {
-          // 兼容仍在运行的旧服务端：旧包络没有序列号。
-          dispatchEvent(msg);
-        } else if (resyncing) {
+      if (!sequenced) {
+        // 兼容仍在运行的旧服务端：旧包络没有序列号。
+        dispatchEvent(msg);
+      } else if (msg && Object.prototype.hasOwnProperty.call(msg, "seq")) {
+        // Even a malformed/unknown event consumes its sequence slot. The
+        // whitelist dispatcher will ignore its payload without creating a
+        // false gap for every subsequent valid frame.
+        if (resyncing) {
           bufferEvent(msg);
         } else {
           applyEvent(msg);
         }
+      } else if (msg && typeof msg.event === "string") {
+        requestResync();
       }
     });
 
