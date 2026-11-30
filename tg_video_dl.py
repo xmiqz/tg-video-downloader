@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import unicodedata
+import uuid
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -3858,8 +3859,25 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
                "failed": "✗", "skipped": "→"}
 
 
+def task_id_exists(task_id):
+    """Return whether a task ID is already occupied on disk."""
+    value = str(task_id or "")
+    if (not value or value in (".", "..")
+            or pathlib.Path(value).name != value
+            or "/" in value or "\\\\" in value):
+        return True
+    path = TASK_ROOT / f"{value}.json"
+    return path.exists() or path.is_symlink()
+
+
 def new_task_id():
-    return time.strftime("%Y%m%d_%H%M%S")
+    """Sortable, high-entropy ID; old timestamp-only IDs remain readable."""
+    for _attempt in range(100):
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        candidate = f"{stamp}_{uuid.uuid4().hex}"
+        if not task_id_exists(candidate):
+            return candidate
+    raise RuntimeError("无法生成唯一任务 ID")
 
 
 def task_file_path(task):
@@ -4572,9 +4590,18 @@ def chunk_task_items(items):
 def build_task_dicts(channel, title, params, folder, items, stamp=None):
     """生成一个或按规则拆分后的多个任务字典；调用方负责 save_task。
     items 为已构造好的任务条目（make_task_item 的产物）。"""
-    stamp = stamp or new_task_id()
     chunks = chunk_task_items(items) if task_should_split(items) else [items]
     total = len(chunks)
+    if stamp is None:
+        stamp = new_task_id()
+    # A split task reserves the whole ID family, not just its unsuffixed base.
+    # If a caller supplied a stale stamp, fall back to a fresh generated one.
+    candidate_ids = [
+        stamp if total == 1 else f"{stamp}_{n}"
+        for n in range(1, total + 1)
+    ]
+    if any(task_id_exists(tid) for tid in candidate_ids):
+        stamp = new_task_id()
     out = []
     for n, chunk in enumerate(chunks, 1):
         out.append({
