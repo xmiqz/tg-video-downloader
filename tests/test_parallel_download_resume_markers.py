@@ -632,3 +632,72 @@ def test_parallel_progress_discards_unfinished_range_on_cancel(
         assert not Path(str(work) + ".part1.done").exists()
 
     asyncio.run(run())
+
+
+
+def test_shard_stall_reset_budget_is_cumulative_across_partial_progress(
+    monkeypatch, tmp_path
+):
+    """A byte between timeouts must not replenish the shard's reset budget."""
+    _configure(monkeypatch)
+    monkeypatch.setattr(core, "PART", 4)
+    monkeypatch.setattr(core, "CONCURRENT", 1)
+    monkeypatch.setattr(
+        core, "_net_is_connected", lambda _client: True
+    )
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(core, "_SHARD_SLEEP", no_sleep)
+
+    class _OneByteThenTimeout:
+        def __init__(self):
+            self.sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self.sent:
+                self.sent = True
+                return b"x"
+            raise asyncio.TimeoutError
+
+    class _IntermittentClient:
+        def __init__(self):
+            self.calls = []
+
+        def iter_download(self, media, offset, request_size, file_size):
+            self.calls.append(offset)
+            # Keep the regression deterministic even against the old bug:
+            # fail fast instead of allowing an unbounded retry loop.
+            if len(self.calls) > core.SHARD_RESET_MAX + 1:
+                raise AssertionError("shard reset budget was replenished")
+            return _OneByteThenTimeout()
+
+    async def run():
+        item = _item()
+        item["size"] = 4
+        client = _IntermittentClient()
+        target = tmp_path / "video.mp4"
+
+        with pytest.raises(
+            core.ShardResetExhausted,
+            match="累计停滞重置超限",
+        ):
+            await core.parallel_download(
+                client,
+                item,
+                str(target),
+                SimpleNamespace(tripped=lambda: None),
+                state=_state(),
+            )
+
+        # Initial iterator + at most three restarts. Each generation made
+        # one byte of progress before stalling, but the budget stayed spent.
+        assert client.calls == [0] * (core.SHARD_RESET_MAX + 1)
+        assert not target.exists()
+        assert Path(str(target) + ".dl").exists()
+
+    asyncio.run(run())
