@@ -587,7 +587,7 @@ class Api:
         task = core.load_task(task_id)
         if task is None or task.get("id") != task_id:
             return {"ok": False, "error": "任务不存在"}
-        if task_id in core.ACTIVE_SESSIONS:
+        if core.is_task_active(task_id):
             return {"ok": False, "busy": True,
                     "error": "任务正在下载中，请先停止或走新流程"}
         info = core.scan_group_info(task)
@@ -754,7 +754,7 @@ class Api:
         +warning（本地授权有效，下次启动自动恢复，绝不回滚文件）。
         busy 闸：下载 ACTIVE_SESSIONS / 目录搬运 MOVING_TASKS / 小号
         添加中 / 小号下载忙，任一非空拒绝（文案单一真源 LOGOUT_BUSY_TEXT）。"""
-        if (core.any_active() or core.MOVING_TASKS
+        if (core.any_active() or core.any_task_moving()
                 or self._pool.alt_adding()
                 or self._pool.busy_snapshot().get(core.ACCT_ALT, 0) > 0):
             return {"ok": False, "busy": True,
@@ -2127,7 +2127,7 @@ class Api:
         # 终态细节优先取墓碑快照的 phase_detail（内核拼装的同源文本），
         # 过期/缺失时退化为 phase_text
         detail = ""
-        ent = core.SESSION_TOMBSTONES.get(task_id)
+        ent = core.get_session_tombstone(task_id)
         if isinstance(ent, tuple) and isinstance(ent[0], dict):
             detail = ent[0].get("phase_detail", "")
         if not detail:
@@ -2149,7 +2149,7 @@ class Api:
                 if job_id not in self._dl_jobs:
                     return
                 if cancel_event.is_set():
-                    sess = core.ACTIVE_SESSIONS.get(task_id)
+                    sess = core.get_active_session(task_id)
                     if sess is not None:
                         sess.request_abort()
 
@@ -2304,7 +2304,7 @@ class Api:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         # T50 反向防线：目录搬运中禁开下载（拆分任务通常新 id 不会命中，
         # 属防御性检查；与 resume_task/open_download_session 同源）
-        if first["id"] in core.MOVING_TASKS:
+        if core.is_task_moving(first["id"]):
             return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
         job_id, cancel_event = self.jobs.create("download")
         self.jobs.update(job_id, force=True, state="running",
@@ -2530,11 +2530,11 @@ class Api:
         if folder_error:
             return {"ok": False, "error": folder_error}
         t["folder"] = str(task_folder)
-        if task_id in core.ACTIVE_SESSIONS:
+        if core.is_task_active(task_id):
             return {"ok": False, "error": "该任务已在下载中，请勿重复开始"}
         # T50 反向防线：目录搬运中禁开下载（补 worker 已建作业、会话
         # 未注册的窗口；open_download_session 内另有同源兜底）
-        if task_id in core.MOVING_TASKS:
+        if core.is_task_moving(task_id):
             return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
         # T23：会话启动前对账（FR-10）——与 run_download_session d 段
         # 同的对账内核。此处先行的原因是：本方法后续的 n 计数与
@@ -2666,7 +2666,7 @@ class Api:
         # while Telegram is offline (notably after copying a data directory
         # from another machine), so do not gate them behind login.
         # 状态闸：下载中禁搬 / 同任务防重复提交
-        if task_id in core.ACTIVE_SESSIONS:
+        if core.is_task_active(task_id):
             return {"ok": False, "error": "该任务正在下载中，无法移动目录"}
         with self._move_lock:
             if task_id in self._move_tasks:
@@ -2805,7 +2805,7 @@ class Api:
             return {"ok": False, "error": "任务不存在"}
         # 下载中的 live 会话持有旧 items 快照并会周期性 force 保存；
         # 此时追加条目/写 last_msg_id 会被旧快照覆盖。先要求停止下载。
-        if task_id in core.ACTIVE_SESSIONS:
+        if core.is_task_active(task_id):
             return {"ok": False, "busy": True,
                     "error": "任务正在下载中，请先停止后再追加扫描"}
         scan_params = dict(params or {})
