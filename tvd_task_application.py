@@ -1,0 +1,480 @@
+"""Task application operations shared by desktop and Web RPC adapters."""
+import pathlib
+from dataclasses import dataclass
+from typing import Callable
+
+import taskport
+
+
+@dataclass(frozen=True)
+class TaskDependencies:
+    active_session: Callable
+    apply_item_rename: Callable
+    create_task: Callable
+    default_source: str
+    delete_task: Callable
+    download_root: Callable
+    find_item: Callable
+    load_one: Callable
+    load_task: Callable
+    load_tasks: Callable
+    new_task_id: Callable
+    remove_items: Callable
+    rename_task: Callable
+    restore_item_names: Callable
+    save_task: Callable
+    set_item_status: Callable
+    set_items_status: Callable
+    set_parallel: Callable
+    sync_live_items: Callable
+    task_counts: Callable
+    task_id_exists: Callable
+
+
+def get_item_text(task_id, src, mid, *, deps):
+    """按需取单条消息原文（轮询快照为省流量不再携带 text）。"""
+    mid = int(mid)
+    # 活动会话：直接从监控条目取，含最新文本
+    sess = deps.active_session(task_id)
+    if sess is not None:
+        e = sess.mon.order.get((src, mid))
+        if e is not None:
+            return {"ok": True, "text": e.get("text", "")}
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False, "error": "任务不存在"}
+    for ti in t["items"]:
+        if ti["msg"] == mid and ti.get("src", deps.default_source) == src:
+            return {"ok": True, "text": ti.get("text", "")}
+    return {"ok": False, "error": "未找到该条目"}
+
+
+def abort_task(task_id, *, deps):
+    """中止任务（N-06 幂等）：会话已收尾/未开始不再报错，重复点击或
+    连接重置后的重试都按“已停止”成功返回，避免前端把 ECONNRESET
+    的补发调用当成失败。"""
+    sess = deps.active_session(task_id)
+    if sess is None:
+        return {"ok": True, "already_stopped": True}
+    sess.request_abort()
+    return {"ok": True}
+
+
+def item_action(task_id, action, keys, *, deps):
+    """单项/批量操作。action: pause/resume/skip/remove。
+    任务下载中：走会话控制（暂停释放槽位、恢复优先调度）；
+    非下载中：remove 直接删条目，skip/resume 直接改持久状态。"""
+    ks = [(k.get("src", deps.default_source), int(k["mid"]))
+          for k in keys]
+    sess = deps.active_session(task_id)
+    if sess is not None:
+        sess.request(action, ks)
+        return {"ok": True}
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False, "error": "任务不存在"}
+    # N-05：小文件常常在用户点“暂停”前就已完成——给明确提示，而不是
+    # 静默改状态（既不误导也不误报失败）。
+    if action == "pause":
+        counts = deps.task_counts(t)
+        finished = (counts.get("done", 0) + counts.get("exists", 0)
+                    + counts.get("skipped", 0))
+        if finished >= counts.get("total", 0):
+            return {"ok": False, "completed": True,
+                    "error": "任务已完成，无需暂停"}
+    if action == "remove":
+        return {"ok": True, "removed": deps.remove_items(t, ks)}
+    changed = 0
+    target = "skipped" if action == "skip" else "pending"
+    for k in ks:
+        if deps.set_item_status(t, k, target):
+            changed += 1
+    return {"ok": True, "changed": changed}
+
+
+def list_tasks(*, deps):
+    out = []
+    for t in deps.load_tasks():
+        c = deps.task_counts(t)
+        out.append({
+            "id": t["id"], "channel_title": t.get("channel_title", ""),
+            "channel": t.get("channel", ""), "created": t.get("created", ""),
+            "finished": c["finished"], "total": c["total"],
+            "pending": c["pending"], "failed": c["failed"],
+            "skipped": c["skipped"],
+            "total_bytes": c["total_bytes"],
+            "done_bytes": c["done_bytes"],
+            # T53b（T52 回显）：账号偏好——落盘 params.acct_pref
+            # 为 main/altN；auto = 键不存在（edit_task 写入语义）。
+            # 只读装配，任务 JSON 零写盘；前端 noteTaskAcct 消费
+            # 的键名是 acct（app.js t.acct），非 acct_pref。
+            "acct": ((t.get("params") or {}).get("acct_pref")) or "auto",
+        })
+    return out
+
+
+def get_task(task_id, *, deps):
+    # T53b：按 id 直读单个任务（deps.load_task 单文件读），不再
+    # 全目录解析——滑层 2s 轮询的每次拍打都是这条热路径（与
+    # resume_task 的 T49 单读语义一致；坏文件/不存在/穿越 id
+    # 均返"任务不存在"，与旧全扫过滤语义等价）。
+    t = deps.load_task(task_id)
+    if t is None or t.get("id") != task_id:
+        return {"ok": False, "error": "任务不存在"}
+    return {"ok": True, "task": t,
+            "counts": deps.task_counts(t)}
+
+
+def delete_task(task_id, *, deps):
+    for t in deps.load_tasks():
+        if t["id"] == task_id:
+            deps.delete_task(t)
+            return {"ok": True}
+    return {"ok": False, "error": "任务不存在"}
+
+
+def _sync_live_items(task_id, task, keys, *, title=None, deps):
+    """live 会话同步：只覆盖本次涉及的条目，避免下载中旧快照
+    force 保存回退改名；新对象已移除的键同时清掉残留。
+
+    下载线程的 force 保存都在会话事件循环线程里执行。这里把
+    同步也投递到同一循环并立即回写一次，保证任何保存顺序的最后
+    一次落盘都携带新名称（而不是在 RPC 线程与保存并发交错）。
+    """
+    sess = deps.active_session(task_id)
+    if sess is None:
+        return
+
+    def _apply():
+        for key in keys:
+            live_ti = deps.find_item(sess.task, key)
+            if live_ti is None:
+                continue
+            new_ti = deps.find_item(task, key)
+            if new_ti is None:
+                for field in ("name", "rename", "orig_name"):
+                    live_ti.pop(field, None)
+                continue
+            for field in ("name", "rename", "orig_name"):
+                if field in new_ti:
+                    live_ti[field] = new_ti[field]
+                else:
+                    live_ti.pop(field, None)
+        if title is not None:
+            sess.task["channel_title"] = title
+        try:
+            deps.save_task(sess.task, force=True)
+        except Exception:
+            pass
+
+    loop = getattr(sess, "loop", None)
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.call_soon_threadsafe(_apply)
+            return
+        except Exception:
+            pass
+    _apply()
+
+
+def set_item(task_id, src, mid, status, *, deps):
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False, "error": "任务不存在"}
+    ok = deps.set_item_status(t, (src, int(mid)), status)
+    return {"ok": ok}
+
+
+def remove_items(task_id, keys, *, deps):
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False, "error": "任务不存在"}
+    ks = [(k.get("src", deps.default_source), int(k["mid"])) for k in keys]
+    sess = deps.active_session(task_id)
+    if sess is not None:
+        # 下载中：取消正在下的条目并从清单删除，槽位随之释放
+        sess.request("remove", ks)
+        return {"ok": True, "removed": len(ks)}
+    n = deps.remove_items(t, ks)
+    return {"ok": True, "removed": n}
+
+
+def editor_set_status(task_id, keys, status, *, deps):
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False, "error": "任务不存在"}
+    ks = [(k.get("src", deps.default_source), int(k["mid"])) for k in keys]
+    n = deps.set_items_status(t, ks, status)
+    return {"ok": True, "n": n}
+
+
+def item_file_info(task_id, src, mid, *, deps):
+    """条目对应本地文件信息：是否存在/路径/大小"""
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False}
+    ti = deps.find_item(t, (src, int(mid)))
+    if ti is None:
+        return {"ok": False}
+    try:
+        p = taskport.resolve_item_path(t["folder"], ti["name"])
+        partial = pathlib.Path(str(p) + ".dl")
+        if taskport.is_reparse_point(partial):
+            raise ValueError("临时下载文件是符号链接或重解析点")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "exists": p.exists(),
+            "path": str(p), "st_size": (p.stat().st_size if p.exists() else 0),
+            "partial": partial.exists()}
+
+
+def items_file_info(task_id, *, deps):
+    """批量返回任务下所有条目的文件存在状态：{"src|mid": {exists,partial}}"""
+    t = deps.load_one(task_id)
+    if t is None:
+        return {"ok": False}
+    folder = pathlib.Path(t["folder"])
+    out = {}
+    for ti in t["items"]:
+        key = f"{ti.get('src', deps.default_source)}|{ti['msg']}"
+        try:
+            p = taskport.resolve_item_path(folder, ti["name"])
+            partial = pathlib.Path(str(p) + ".dl")
+            partial_ok = (not taskport.is_reparse_point(partial)
+                          and partial.exists())
+            out[key] = {"exists": p.exists(), "partial": partial_ok}
+        except ValueError:
+            out[key] = {"exists": False, "partial": False}
+    return {"ok": True, "items": out}
+
+
+def tasks_exportable(*, deps):
+    """List tasks the user can pick for export."""
+    out = []
+    for t in deps.load_tasks():
+        items = t.get("items") or []
+        out.append({
+            "id": str(t.get("id") or ""),
+            "title": str(t.get("channel_title") or ""),
+            "channel": str(t.get("channel") or ""),
+            "created": str(t.get("created") or ""),
+            "count": len(items),
+            "done": sum(1 for i in items
+                        if str(i.get("status")) == "done"),
+        })
+    return {"ok": True, "tasks": out}
+
+
+def export_tasks(ids, keep_status=True, *, deps):
+    """Build a portable bundle for the selected task ids."""
+    wanted = [str(x) for x in (ids or [])]
+    if not wanted:
+        return {"ok": False, "error": "没有选择任务"}
+    root = deps.download_root()
+    picked = [t for t in deps.load_tasks()
+              if str(t.get("id")) in wanted]
+    if not picked:
+        return {"ok": False, "error": "所选任务不存在"}
+    bundle = taskport.build_bundle(picked, root,
+                                   keep_status=bool(keep_status))
+    return {"ok": True, "bundle": bundle,
+            "filename": taskport.safe_bundle_filename(),
+            "count": len(bundle["tasks"])}
+
+
+def import_tasks(bundle, *, deps):
+    """Import tasks with explicit all-or-nothing persistence reporting."""
+    try:
+        parsed = taskport.parse_bundle(bundle)
+        root = deps.download_root()
+        tasks = taskport.materialize(
+            parsed, root, new_task_id=deps.new_task_id,
+            id_exists=deps.task_id_exists)
+        # Re-check imported folder components immediately before mkdir;
+        # a symlink/reparse point must not redirect creation outside root.
+        for raw_task, task in zip(parsed, tasks):
+            safe_folder = taskport.resolve_folder(
+                raw_task.get("folder_rel"), root)
+            if pathlib.Path(task["folder"]) != safe_folder:
+                raise ValueError("导入目录最终路径与校验结果不一致")
+            task["folder"] = str(safe_folder)
+    except ValueError as exc:
+        return {
+            "ok": False, "partial": False, "count": 0, "tasks": [],
+            "failed": {"stage": "validate"},
+            "error": f"任务包校验失败：{exc}",
+        }
+
+    saved = []
+    created_tasks = []
+
+    def _rollback():
+        remaining = []
+        for created_task in reversed(created_tasks):
+            if not deps.delete_task(created_task):
+                remaining.append({
+                    "id": created_task["id"],
+                    "title": created_task["channel_title"],
+                })
+        return list(reversed(remaining))
+
+    def _failure(task, stage, message):
+        remaining = _rollback()
+        return {
+            "ok": False,
+            "partial": bool(remaining),
+            "count": len(remaining),
+            "tasks": remaining,
+            "failed": {
+                "id": task.get("id") if task else None,
+                "stage": stage,
+            },
+            "error": message,
+        }
+
+    for t in tasks:
+        try:
+            pathlib.Path(t["folder"]).mkdir(
+                parents=True, exist_ok=True)
+        except OSError as exc:
+            return _failure(
+                t, "folder",
+                "导入目录创建失败（"
+                f"{type(exc).__name__}）。请检查目录权限和磁盘空间。")
+
+        if not deps.create_task(t):
+            if deps.task_id_exists(t["id"]):
+                message = "任务 ID 已存在，未覆盖原任务；请重新导入。"
+            else:
+                message = (
+                    "任务清单写入失败。请检查任务数据目录权限、"
+                    "磁盘可用空间及文件系统状态后重试。")
+            return _failure(t, "persist", message)
+
+        created_tasks.append(t)
+        saved.append({"id": t["id"], "title": t["channel_title"]})
+
+    return {
+        "ok": True, "partial": False,
+        "count": len(saved), "tasks": saved, "failed": None,
+    }
+
+
+def edit_task_fields(task_id, fields, t, *, deps):
+    """批量修改任务属性：title/parallel/folder（+move_files）。
+    T50：目录有变化且勾选搬文件 → 建 move_folder 作业异步搬运，
+    立即返回 {"ok": True, "job_id": ...}（请求线程只做 makedirs 与
+    stat 级规划，不做任何文件搬运 IO）；纯路径修改仍瞬时同步。"""
+    if fields.get("title"):
+        deps.rename_task(t, fields["title"])
+        # live 会话同步：下载中的 force 保存用 sess.task 旧快照，
+        # 不同步标题会把改名写回旧值。
+        deps.sync_live_items(
+            task_id, t, (), title=t.get("channel_title", ""))
+    if fields.get("parallel"):
+        deps.set_parallel(t, int(fields["parallel"]))
+    # T51：账号偏好（不加新 RPC；T52 经 edit_task 切换任务偏好）。
+    # 仅接受 main/alt1/auto；非法值不落盘。auto 时 pop 键；live
+    # 会话存在时同步就地更新 sess.task（排队条目立即生效，不动
+    # 正在下载的条目）。
+    pref = fields.get("acct_pref")
+    if pref is not None:
+        if pref not in ("main", "alt1", "auto"):
+            return {"ok": False,
+                    "error": "acct_pref 仅支持 main/alt1/auto"}
+        params = t.setdefault("params", {})
+        if pref == "auto":
+            params.pop("acct_pref", None)
+        else:
+            params["acct_pref"] = pref
+        deps.save_task(t)
+        sess = deps.active_session(task_id)
+        if sess is not None:
+            sp = sess.task.setdefault("params", {})
+            if pref == "auto":
+                sp.pop("acct_pref", None)
+            else:
+                sp["acct_pref"] = pref
+    # T22：任务级重试次数（不加新 RPC；可选字段 params.retries，
+    # 位于 acct_pref 块之后、folder 块之前）。字段存在才处理：
+    # 仅接受 0..8 整数（bool/float/字符串均拒绝且不落盘）；
+    # null/空串=恢复默认（pop 键）。合法值写 params、force 落盘、
+    # live sess.task 同步——正在下载的条目下次重试生效
+    # （download_one 每个 attempt 头经 sess.task 重取）。
+    if "retries" in fields:
+        raw = fields["retries"]
+        if raw is None or raw == "":
+            params = t.setdefault("params", {})
+            params.pop("retries", None)
+            deps.save_task(t, force=True)
+            sess = deps.active_session(task_id)
+            if sess is not None:
+                sess.task.setdefault("params", {}).pop("retries", None)
+        elif (isinstance(raw, int) and not isinstance(raw, bool)
+                and 0 <= raw <= 8):
+            params = t.setdefault("params", {})
+            params["retries"] = raw
+            deps.save_task(t, force=True)
+            sess = deps.active_session(task_id)
+            if sess is not None:
+                sess.task.setdefault("params", {})["retries"] = raw
+        else:
+            return {"ok": False,
+                    "error": "retries 仅支持 0..8 的整数"}
+    # 2.3 智能重命名（不加新 RPC；与 T52 同走 edit_task，单发语义）：
+    # renames=[{src,mid,name}]——已下载条目立即落盘改名（重名
+    # ' (N)' 后缀、orig_name 记原名），未下载条目登记 ti["rename"]
+    # 待下载完成即按此命名；restore=[{src,mid}]——多选还原命名
+    # （回到 orig_name）。任一存在即返回本块结果（不与 folder 混用）。
+    if "renames" in fields:
+        rows = fields["renames"]
+        if not isinstance(rows, list):
+            return {"ok": False, "error": "renames 必须为列表"}
+        renamed = recorded = 0
+        warnings = []
+        touched_keys = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                return {"ok": False, "error": "renames 条目必须为对象"}
+            try:
+                key = (row.get("src", deps.default_source),
+                       int(row.get("mid")))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "renames 条目 mid 无效"}
+            ti = deps.find_item(t, key)
+            if ti is None:
+                warnings.append(f"条目不存在：{key[1]}")
+                continue
+            name = str(row.get("name") or "").strip()
+            if not name:
+                continue
+            touched_keys.add(key)
+            r = deps.apply_item_rename(t, ti, name)
+            if not r["ok"]:
+                warnings.append(f"#{key[1]} {r['error']}")
+            elif r["renamed"]:
+                renamed += 1
+            else:
+                recorded += 1
+        deps.save_task(t, force=True)
+        deps.sync_live_items(task_id, t, touched_keys)
+        return {"ok": True, "renamed": renamed, "recorded": recorded,
+                "warnings": warnings}
+    if "restore" in fields:
+        rows = fields["restore"]
+        if not isinstance(rows, list):
+            return {"ok": False, "error": "restore 必须为列表"}
+        rkeys = []
+        for row in rows:
+            if not isinstance(row, dict):
+                return {"ok": False, "error": "restore 条目必须为对象"}
+            try:
+                rkeys.append((row.get("src", deps.default_source),
+                              int(row.get("mid"))))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "restore 条目 mid 无效"}
+        out = deps.restore_item_names(t, rkeys)
+        deps.save_task(t, force=True)
+        deps.sync_live_items(task_id, t, rkeys)
+        return out
+    return None
