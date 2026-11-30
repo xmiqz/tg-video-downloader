@@ -29,6 +29,7 @@ import uuid
 import host
 
 import tvd_task_application as task_application
+import tvd_job_application as job_application
 import taskport
 import tg_video_dl as core
 import telegram_login
@@ -1797,231 +1798,17 @@ class Api:
         if push is not None:
             push("search_items", [{"job_id": job_id, "data": data}])
 
-    def _search_worker(self, job_id, cancel_event, channel_name, ref_mid,
-                       params):
-        """搜索作业 daemon 线程（仿 t45_demo 范式）：协程提交到
-        engine.loop 消费 stream；任何异常兜底为作业 error，绝不带崩进程
-        （cancelled 终态已由 request_cancel 原子置位并直发，registry 对
-        终态 update 静默拒绝，兜底只对未终态生效）。
-
-        N-03：preview_cancel 会 task.cancel() 打断在途请求，fut.result()
-        因此抛 concurrent.futures.CancelledError——按 cancelled 收口，
-        不再误记为 error。FloodWaitError（Telethon 主动抛出的限流）在
-        本线程切片等待并透出剩余秒数，等待期间取消同样 1 秒内生效。"""
-        try:
-            fut = asyncio.run_coroutine_threadsafe(
-                self._search_coro(job_id, cancel_event, channel_name,
-                                  ref_mid, params),
-                self.engine.loop)
-            fut.result()
-        except concurrent.futures.CancelledError:
-            self.jobs.update(job_id, state="cancelled")
-        except FloodWaitError as e:
-            secs = max(0, int(getattr(e, "seconds", 0) or 0))
-            if not self._search_flood_wait(job_id, cancel_event, secs):
-                return
-            # 等待结束不重跑整个扫描（partial 结果会错位），
-            # 明确失败并给出可重试文案。
-            self.jobs.update(
-                job_id, state="error", phase="flood",
-                phase_detail=f"已等待 {secs} 秒",
-                error=f"Telegram 限流：已等待 {secs} 秒，请稍后重试")
-        except Exception as e:  # noqa: BLE001 - worker 线程兜底
-            _job_log.warning("search worker 异常 job=%s", job_id,
-                              exc_info=True)
-            info = _friendly_error(e, scope="search")
-            self.jobs.update(job_id, state="error",
-                             phase="error",
-                             phase_detail=info["message"],
-                             error=info["message"])
-        finally:
-            self._search_tasks.pop(job_id, None)
+    def _search_worker(self, job_id, cancel_event, channel_name, ref_mid, params):
+        return job_application.search_worker(
+            job_id, cancel_event, channel_name, ref_mid, params, deps=self._job_dependencies())
 
     def _search_flood_wait(self, job_id, cancel_event, seconds):
-        """N-03：FloodWait 的可中断等待（worker 线程，1 秒切片）。
+        return job_application.search_flood_wait(
+            job_id, cancel_event, seconds, deps=self._job_dependencies())
 
-        phase 置 flood、phase_detail 透出剩余秒数（JobRegistry 12 字段
-        契约不变，不新增键）；cancel_event 置位可在 1 秒内收敛 cancelled。
-        返回 False 表示等待期间被取消。"""
-        deadline = time.monotonic() + max(0, int(seconds or 0))
-        while True:
-            if cancel_event.is_set():
-                self.jobs.update(job_id, state="cancelled")
-                return False
-            remain = deadline - time.monotonic()
-            self.jobs.update(job_id, phase="flood",
-                             phase_detail=f"剩余 {max(0, int(remain))} 秒")
-            if remain <= 0:
-                return True
-            time.sleep(min(1.0, remain))
-
-    async def _search_coro(self, job_id, cancel_event, channel_name,
-                           ref_mid, params):
-        """搜索作业协程（跑在 engine.loop）：消费 stream、按节流推
-        search_items、终帧收敛，然后置 done。作业存储每帧并入
-        _search_previews（cancelled 后已到达部分仍可建任务）。"""
-        p = dict(params)
-        p.pop("channel", None)
-        scan_info = p.pop("scan_group_info", None)
-        scan_item_keys = set(scan_info["item_keys"]) if scan_info else set()
-        scan_content_keys = set(scan_info["content_keys"]) if scan_info else set()
-
-        def _in_task(record):
-            if not scan_info:
-                return None
-            key = (record.get("src", core.SRC_CHANNEL), record["msg"].id)
-            return (key in scan_item_keys
-                    or (record["name"], record["size"]) in scan_content_keys)
-        # N-03：登记在途 Task，preview_cancel 可立即 cancel 打断网络等待。
-        task = asyncio.current_task()
-        if task is not None:
-            self._search_tasks[job_id] = task
-        if cancel_event.is_set():
-            self.jobs.update(job_id, state="cancelled")
-            return
-        # 2.3「更宽上下文命名」开关（与 deep_scan 同款布尔词表解析）
-        name_wide = str(p.get("name_wide", "")).strip().lower() in (
-            "1", "true", "yes", "y", "on")
-        job0 = self.jobs.snapshot(job_id) or {}
-        t0 = float(job0.get("created_ts", time.time()))
-        items_seq = []       # 已到达序列化 item（按到达序，键唯一）
-        with self._preview_lock:
-            state = self._search_event_state.get(job_id)
-            if state is not None:
-                state["items"] = items_seq
-        pushed_n = 0         # 已 WS 下发条数（items_seq 前缀长度）
-        last_push = 0.0
-        first_sent = False
-
-        def _absorb(recs):
-            """items 帧落地：并入作业存储与遗留全局映射（增量刷新，
-            锁只包临界区，内存操作极短）。"""
-            fresh = []
-            with self._preview_lock:
-                store = self._search_previews.setdefault(job_id, {})
-                for r in recs:
-                    key = (r.get("src", core.SRC_CHANNEL), r["msg"].id)
-                    if key in store:
-                        continue
-                    store[key] = r
-                    self._preview[key] = r
-                    fresh.append(r)
-            fresh_items = [
-                self._search_item_of(
-                    r, p.get("query", ""), name_wide, _in_task(r))
-                for r in fresh
-            ]
-            with self._preview_lock:
-                items_seq.extend(fresh_items)
-            return len(fresh)
-
-        def _maybe_push():
-            """WS 节流：首帧（≥40 条或启动 ≥2.0s 且 ≥1 条）先到即发；
-            其后追加帧满足距上一帧 ≥0.5s 或新增 ≥40 条。"""
-            nonlocal pushed_n, last_push, first_sent
-            n = len(items_seq)
-            if n <= pushed_n:
-                return
-            now = time.time()
-            if not first_sent:
-                if ((n - pushed_n) >= SEARCH_WS_FIRST_ITEMS
-                        or (now - t0 >= SEARCH_WS_FIRST_SECS)):
-                    self._search_push(
-                        job_id, {"items": items_seq[:n]})
-                    pushed_n, last_push, first_sent = n, now, True
-                return
-            if ((now - last_push) >= SEARCH_WS_INTERVAL
-                    or (n - pushed_n) >= SEARCH_WS_DELTA_ITEMS):
-                self._search_push(job_id, {"items": items_seq[pushed_n:n]})
-                pushed_n, last_push = n, now
-
-        self.jobs.update(job_id, state="running", phase="server_search",
-                         phase_detail="搜索作业启动", total=0)
-        entity = None
-        stream = self._scan_search_stream(job_id, p, cancel_event)
-        if stream is None:
-            entity = await self.client.get_entity(channel_name)
-            stream = core.search_videos_stream(self.client, entity, p,
-                                               cancel=cancel_event)
-        async for ev in stream:
-            kind = ev["kind"]
-            if kind == "progress":
-                detail = (f"已扫描 {ev['scanned']} 条"
-                          f" · 已匹配 {ev['matched']} 条")
-                if ev.get("earliest"):
-                    detail += f" · 最早 {ev['earliest']}"
-                self.jobs.update(job_id, phase=ev["phase"],
-                                 phase_detail=detail,
-                                 done=len(items_seq), total=0)
-                # T19f-E：内核 items 帧稀疏（仅 _flush 非空才 yield），
-                # progress 帧每消息一条；若早到少量匹配后只剩 progress，
-                # 「≥2.0s 且 ≥1 条」首帧规则在 items 节拍上永不触发，
-                # 匹配项滞留到 done 终帧才下发（前端流式行空转）。progress
-                # 节拍同评估 _maybe_push 使首帧/追加帧即时下发（幂等：
-                # 无新增条目时 n<=pushed_n 直接返回）。
-                _maybe_push()
-            elif kind == "items":
-                _absorb(ev["items"])
-                _maybe_push()
-            elif kind == "done":
-                if cancel_event.is_set():
-                    # T57：取消竞态收口 cancelling→cancelled（真终态由
-                    # 本收尾驱动，不再依赖 request_cancel 提前钉死）
-                    self.jobs.update(job_id, state="cancelled")
-                    return
-                records, meta = ev["records"], ev["meta"]
-                title = (getattr(entity, "title", None) if entity is not None
-                         else None) or channel_name
-                # gui 层附加键（与 permalink 同性质，内核 meta 不产）：
-                # 旧 preview 响应承载的 title 改经终帧 meta 下发
-                meta["title"] = title
-                # permalink（T47 原样保留）：链接里带具体消息 id 时精准
-                # 补抓并插入首行，不受扫描上限与体积/日期筛选限制
-                if ref_mid is not None and entity is not None:
-                    have = {(r.get("src", core.SRC_CHANNEL), r["msg"].id)
-                            for r in records}
-                    if (core.SRC_CHANNEL, ref_mid) not in have:
-                        try:
-                            pm = await self.client.get_messages(
-                                entity, ids=ref_mid)
-                        except Exception:
-                            pm = None
-                        if pm is not None and core.is_video_message(pm):
-                            records.insert(
-                                0, core.make_record(pm, core.SRC_CHANNEL))
-                            meta["permalink"] = True
-                # 终态存储：final 全量（含 permalink 首行）替换两个映射
-                final_store = {
-                    (r.get("src", core.SRC_CHANNEL), r["msg"].id): r
-                    for r in records}
-                final_items = [self._search_item_of(r, p.get("query", ""),
-                                                    name_wide, _in_task(r))
-                               for r in records]
-                if scan_info:
-                    meta["in_task_count"] = sum(
-                        1 for item in final_items if item.get("in_task"))
-                with self._preview_lock:
-                    self._search_previews[job_id] = final_store
-                    self._preview = dict(final_store)
-                    state = self._search_event_state.get(job_id)
-                    if state is not None:
-                        state["items"] = final_items
-                        state["meta"] = dict(meta)
-                        state["title"] = str(title)
-                        state["final"] = True
-                # 终帧必须先于 done 突变的 job_update（同一协程内顺序调用）
-                self._search_push(
-                    job_id, {"items": final_items, "meta": meta,
-                             "final": True})
-                self.jobs.update(job_id, state="done", phase="filter",
-                                 phase_detail=f"共 {len(records)} 条",
-                                 done=len(records), total=len(records))
-                return
-        # T57：搜索流被取消时内核生成器直接 return（不发 done），
-        # async for 提前结束——作业此时停在 cancelling，必须由本侧
-        # 收口真终态 cancelled，否则卡片永挂取消中
-        if cancel_event.is_set():
-            self.jobs.update(job_id, state="cancelled")
+    async def _search_coro(self, job_id, cancel_event, channel_name, ref_mid, params):
+        return await job_application.search_coro(
+            job_id, cancel_event, channel_name, ref_mid, params, deps=self._job_dependencies())
 
     def _scan_search_stream(self, job_id, params, cancel_event):
         """测试挂点：返回异步事件流则替代真实网络搜索；生产恒 None。"""
@@ -2095,66 +1882,13 @@ class Api:
 
         return cb
 
-    def _dl_worker(self, job_id, cancel_event, task_id, task, sess,
-                   lazy_statuses):
-        """download 作业 daemon 线程（仿 _search_worker 范式）：run_
-        download_session 提交到 engine.loop，按返回 status 收口
-        done/cancelled/error（错误文案透传）；线程兜底 except 同样
-        error（type+msg 透传，禁裸 print 吞错）；finally 清双向映射
-        （取消 watcher 据此退出）。registry 对已 cancelled 终态的
-        update 静默拒绝——取消竞态由 request_cancel 原子置位兜底。"""
-        try:
-            fut = asyncio.run_coroutine_threadsafe(
-                core.run_download_session(
-                    self.client, task, sess, gui={},
-                    lazy_statuses=lazy_statuses),
-                self.engine.loop)
-            result = fut.result()
-        except Exception as e:  # noqa: BLE001 - worker 线程兜底
-            _job_log.warning("download worker 异常 job=%s", job_id,
-                             exc_info=True)
-            info = _friendly_error(e, scope="download")
-            result = {"status": "error",
-                      "error": info["message"]}
-        result = result or {}
-        status = result.get("status", "error")
-        if status == "done":
-            state, phase = "done", "done"
-        elif status == "aborted":
-            state, phase = "cancelled", "aborted"
-        else:
-            state, phase = "error", "error"
-        # 终态细节优先取墓碑快照的 phase_detail（内核拼装的同源文本），
-        # 过期/缺失时退化为 phase_text
-        detail = ""
-        ent = core.get_session_tombstone(task_id)
-        if isinstance(ent, tuple) and isinstance(ent[0], dict):
-            detail = ent[0].get("phase_detail", "")
-        if not detail:
-            detail = core.phase_text(phase)
-        err = result.get("error", "") if status == "error" else ""
-        self.jobs.update(job_id, state=state, phase=phase,
-                         phase_detail=detail, error=err)
-        with self._dl_lock:
-            self._dl_jobs.pop(job_id, None)
-            self._dl_tasks.pop(task_id, None)
+    def _dl_worker(self, job_id, cancel_event, task_id, task, sess, lazy_statuses):
+        return job_application.dl_worker(
+            job_id, cancel_event, task_id, task, sess, lazy_statuses, deps=self._job_dependencies())
 
     def _start_dl_cancel_watcher(self, job_id, cancel_event, task_id):
-        """download 作业取消 watcher：cancel_event 置位 → 对 live 会话
-        request_abort()（job_cancel 与 abort_task 等效）；映射消失（worker
-        收口）后退出。search/t45_demo 不挂 watcher（T45/T48 零回归）。"""
-        def _watch():
-            while True:
-                cancel_event.wait(0.5)
-                if job_id not in self._dl_jobs:
-                    return
-                if cancel_event.is_set():
-                    sess = core.get_active_session(task_id)
-                    if sess is not None:
-                        sess.request_abort()
-
-        threading.Thread(target=_watch, daemon=True,
-                         name="dl-cancel-" + job_id).start()
+        return job_application.start_dl_cancel_watcher(
+            job_id, cancel_event, task_id, deps=self._job_dependencies())
 
     # ---------- 建任务并下载 ----------
     def start_download(self, channel, title, keys, parallel, folder="",
@@ -2604,6 +2338,52 @@ class Api:
         return {"ok": True, "job_id": job_id}
 
     # ---------- 任务编辑 ----------
+    def _job_dependencies(self):
+        return job_application.JobDependencies(
+            search_coro=self._search_coro,
+            engine=self.engine,
+            jobs=self.jobs,
+            search_flood_wait=self._search_flood_wait,
+            search_tasks=self._search_tasks,
+            preview_lock=self._preview_lock,
+            search_event_state=self._search_event_state,
+            search_previews=self._search_previews,
+            preview=lambda: self._preview,
+            search_item_of=self._search_item_of,
+            search_push=self._search_push,
+            scan_search_stream=self._scan_search_stream,
+            client=lambda: self.client,
+            dl_lock=self._dl_lock,
+            dl_jobs=self._dl_jobs,
+            dl_tasks=self._dl_tasks,
+            move_lock=self._move_lock,
+            move_tasks=self._move_tasks,
+            scan_coro=self._scan_coro,
+            scan_lock=self._scan_lock,
+            scan_tasks=self._scan_tasks,
+            replace_preview=lambda records: setattr(self, "_preview", records),
+            default_source=core.SRC_CHANNEL,
+            search_videos_stream=core.search_videos_stream,
+            is_video_message=core.is_video_message,
+            make_record=core.make_record,
+            run_download_session=core.run_download_session,
+            get_session_tombstone=core.get_session_tombstone,
+            phase_text=core.phase_text,
+            get_active_session=core.get_active_session,
+            change_folder=core.change_folder,
+            load_task=core.load_task,
+            item_key=core.item_key,
+            append_records=core.append_records,
+            save_task=core.save_task,
+            first_items=SEARCH_WS_FIRST_ITEMS,
+            first_secs=SEARCH_WS_FIRST_SECS,
+            interval=SEARCH_WS_INTERVAL,
+            delta_items=SEARCH_WS_DELTA_ITEMS,
+            flood_error=FloodWaitError,
+            friendly_error=_friendly_error,
+            logger=_job_log,
+        )
+
     def _task_dependencies(self):
         return task_application.TaskDependencies(
             active_session=core.get_active_session,
@@ -2704,82 +2484,8 @@ class Api:
         return {"ok": False, "error": r.get("error") or "修改失败"}
 
     def _move_worker(self, job_id, task_id, new_path):
-        """move_folder 作业 daemon 线程（T50）：重新加载最新任务对象
-        （不用请求线程的旧副本），progress 闭包转 jobs.update；调
-        core.change_folder（唯一搬运实现）——ok → done 终帧并记日志，
-        fail → error 终帧 + 完整清单入日志；兜底 except 同样 error 终帧，
-        线程绝不裸崩；finally 清 _move_tasks 映射并核对终帧已发。"""
-        try:
-            t = core.load_task(task_id)
-            if t is None:
-                self.jobs.update(job_id, force=True, state="error",
-                                 phase="error", phase_detail="移动失败",
-                                 error="任务不存在")
-                return
-            cell = {"total": 0, "bytes_total": 0}
-            last = {"done": -1}
-
-            def _cb(done, total, bytes_done, bytes_total, name):
-                try:
-                    cell["total"] = total
-                    cell["bytes_total"] = bytes_total
-                    # 钉死格式：文件进行中 "[i/n] 文件名"（i 从 1 起，
-                    # 文件开始/分块帧 done==上一完成数 → i=done+1）；
-                    # 完成帧 done 前进 → i=done。开工帧 name 为空。
-                    if name:
-                        i = done + 1 if done == last["done"] else done
-                        detail = f"[{i}/{total}] {name[:80]}"
-                    else:
-                        detail = "准备移动…"
-                    last["done"] = done
-                    self.jobs.update(job_id, done=done, total=total,
-                                     bytes_done=bytes_done,
-                                     bytes_total=bytes_total,
-                                     phase_detail=detail)
-                except Exception:
-                    pass
-
-            r = core.change_folder(t, new_path, move_files=True,
-                                  progress=_cb)
-            if r.get("ok"):
-                n = int(cell["total"] or 0)
-                self.jobs.update(job_id, force=True, state="done",
-                                 phase="done",
-                                 phase_detail=f"已完成（共 {n} 个文件）",
-                                 done=n, total=n,
-                                 bytes_done=cell["bytes_total"],
-                                 bytes_total=cell["bytes_total"])
-                _job_log.info(
-                    "move_folder 完成 job=%s task=%s moved=%d skipped=%d"
-                    " moved清单=%s skipped清单=%s",
-                    job_id, task_id, len(r.get("moved") or []),
-                    len(r.get("skipped") or []),
-                    r.get("moved"), r.get("skipped"))
-            else:
-                self.jobs.update(job_id, force=True, state="error",
-                                 phase="error", phase_detail="移动失败",
-                                 error=r.get("error", ""))
-                _job_log.warning(
-                    "move_folder 失败 job=%s task=%s error=%s moved=%s"
-                    " pending=%s", job_id, task_id, r.get("error", ""),
-                    r.get("moved"), r.get("pending"))
-        except Exception as e:  # noqa: BLE001 - worker 线程兜底
-            _job_log.warning("move_folder worker 异常 job=%s", job_id,
-                             exc_info=True)
-            self.jobs.update(job_id, force=True, state="error",
-                             phase="error", phase_detail="移动失败",
-                             error=f"{type(e).__name__}: {e}")
-        finally:
-            with self._move_lock:
-                self._move_tasks.pop(task_id, None)
-            snap = self.jobs.snapshot(job_id)
-            if (snap is not None
-                    and snap.get("state") not in ("done", "error",
-                                                  "cancelled")):
-                # 终帧未达兜底（正常路径不可达）：补发 error 终帧
-                self.jobs.update(job_id, force=True, state="error",
-                                 phase="error", phase_detail="移动失败",
-                                 error="移动作业未正常收口")
+        return job_application.move_worker(
+            job_id, task_id, new_path, deps=self._job_dependencies())
 
     def set_item(self, task_id, src, mid, status):
         return task_application.set_item(task_id, src, mid, status, deps=self._task_dependencies())
@@ -2855,155 +2561,12 @@ class Api:
         return {"ok": True, "job_id": job_id}
 
     def _scan_worker(self, job_id, cancel_event, task_id, params):
-        """scan_append 作业 daemon 线程（仿 _search_worker/_move_worker）：
-        协程提交到 engine.loop 消费 stream；异常兜底为 job error（文案含
-        已追加数）；finally 仿 _move_worker 清 _scan_tasks 占位并做终态
-        未达兜底。绝不裸崩进程。"""
-        try:
-            fut = asyncio.run_coroutine_threadsafe(
-                self._scan_coro(job_id, cancel_event, task_id, params),
-                self.engine.loop)
-            fut.result()
-        except Exception as e:  # noqa: BLE001 - worker 线程兜底
-            _job_log.warning("scan worker 异常 job=%s", job_id, exc_info=True)
-            snap = self.jobs.snapshot(job_id) or {}
-            added = snap.get("done", 0)
-            info = _friendly_error(e, scope="scan")
-            err_msg = f"已追加 {added} 条后暂停：{info['message']}"
-            self.jobs.update(job_id, force=True, state="error",
-                             phase="error", phase_detail="追加扫描失败",
-                             error=err_msg)
-        finally:
-            with self._scan_lock:
-                self._scan_tasks.pop(task_id, None)
-            snap = self.jobs.snapshot(job_id)
-            if (snap is not None
-                    and snap.get("state") not in ("done", "error",
-                                                  "cancelled")):
-                added = snap.get("done", 0)
-                info = _friendly_error(
-                    RuntimeError("扫描未正常收口"), scope="scan")
-                self.jobs.update(job_id, force=True, state="error",
-                                 phase="error", phase_detail="追加扫描失败",
-                                 error=f"已追加 {added} 条后暂停：{info['message']}")
+        return job_application.scan_worker(
+            job_id, cancel_event, task_id, params, deps=self._job_dependencies())
 
     async def _scan_coro(self, job_id, cancel_event, task_id, params):
-        """scan_append 作业协程（跑在 engine.loop）：消费 stream、
-        每批重读任务→过滤真新增→append_records 落盘→节流推增量帧
-        （task-item 8 键 msg 形）；终帧先于 done job_update；取消竞态
-        按 preview 同构处理。"""
-        p = dict(params)
-        t0 = time.time()
-        added_total = 0
-        skipped_dup = 0
-        items_seq = []       # 已追加条目的序列化（按到达序，键唯一）
-        pushed_n = 0         # 已 WS 下发条数
-        last_push = 0.0
-        first_sent = False
-
-        def _maybe_push():
-            """WS 节流（沿用 SEARCH_WS_* 常量）。"""
-            nonlocal pushed_n, last_push, first_sent
-            n = len(items_seq)
-            if n <= pushed_n:
-                return
-            now = time.time()
-            if not first_sent:
-                if ((n - pushed_n) >= SEARCH_WS_FIRST_ITEMS
-                        or (now - t0 >= SEARCH_WS_FIRST_SECS)):
-                    self._search_push(
-                        job_id, {"items": list(items_seq[:n])})
-                    pushed_n, last_push, first_sent = n, now, True
-                return
-            if ((now - last_push) >= SEARCH_WS_INTERVAL
-                    or (n - pushed_n) >= SEARCH_WS_DELTA_ITEMS):
-                self._search_push(
-                    job_id, {"items": list(items_seq[pushed_n:n])})
-                pushed_n, last_push = n, now
-
-        self.jobs.update(job_id, state="running", phase="server_search",
-                         phase_detail="追加扫描启动", total=0)
-        # 任务对象每批重读（缩小并发丢更新窗口）
-        t = core.load_task(task_id)
-        if t is None or t.get("id") != task_id:
-            self.jobs.update(job_id, force=True, state="error",
-                             phase="error", phase_detail="追加扫描失败",
-                             error="任务不存在")
-            return
-        channel = t["channel"]
-        entity = await self.client.get_entity(channel)
-        async for ev in core.search_videos_stream(self.client, entity, p,
-                                                  cancel=cancel_event):
-            kind = ev["kind"]
-            if kind == "progress":
-                detail = (f"已扫描 {ev['scanned']} 条"
-                          f" · 已匹配 {ev['matched']} 条"
-                          f" · 已追加 {added_total} 条")
-                self.jobs.update(job_id, phase=ev["phase"],
-                                 phase_detail=detail,
-                                 done=added_total, total=0)
-                # T19f-E：与 _search_coro 同款——progress 节拍同评估
-                # _maybe_push，防 items 帧稀疏时已追加条目滞留到终帧
-                _maybe_push()
-            elif kind == "items":
-                # 每批重读任务对象（获取最新已落盘条目）
-                t = core.load_task(task_id)
-                if t is None or t.get("id") != task_id:
-                    self.jobs.update(
-                        job_id, force=True, state="error",
-                        phase="error", phase_detail="追加扫描失败",
-                        error=f"已追加 {added_total} 条后任务丢失")
-                    return
-                # 用 item_key + (name,size) 集合过滤本批真新增候选
-                exist_keys = {core.item_key(ti) for ti in t["items"]}
-                exist_content = {(ti["name"], ti["size"])
-                                 for ti in t["items"]}
-                fresh_recs = []
-                for r in ev["items"]:
-                    k = (r.get("src", core.SRC_CHANNEL), r["msg"].id)
-                    if k in exist_keys or (r["name"], r["size"]) in exist_content:
-                        skipped_dup += 1
-                        continue
-                    fresh_recs.append(r)
-                    exist_keys.add(k)
-                    exist_content.add((r["name"], r["size"]))
-                if fresh_recs:
-                    before_n = len(t["items"])
-                    added = core.append_records(t, fresh_recs)
-                    added_total += added
-                    for ti in t["items"][before_n:]:
-                        items_seq.append(ti)
-                    _maybe_push()
-            elif kind == "done":
-                if cancel_event.is_set():
-                    # T57：取消竞态收口 cancelling→cancelled
-                    self.jobs.update(job_id, state="cancelled")
-                    return
-                records, meta = ev["records"], ev["meta"]
-                max_mid = max(
-                    [int(r["msg"].id) for r in records
-                     if r.get("src", core.SRC_CHANNEL) == core.SRC_CHANNEL],
-                    default=0,
-                )
-                if max_mid > 0:
-                    t_cur = core.load_task(task_id)
-                    if t_cur is not None and max_mid > int(t_cur.get("last_msg_id") or 0):
-                        t_cur["last_msg_id"] = max_mid
-                        core.save_task(t_cur)
-                meta["added"] = added_total
-                meta["skipped_dup"] = skipped_dup
-                meta["n_matched"] = len(records)
-                # 终帧必须先于 done 的 job_update（同一协程内顺序调用）
-                self._search_push(
-                    job_id, {"items": [], "meta": meta, "final": True})
-                self.jobs.update(job_id, state="done", phase="filter",
-                                 phase_detail=f"已追加 {added_total} 条",
-                                 done=added_total, total=0)
-                return
-        # T57：扫描流被取消时生成器直接 return（不一致 done），
-        # async for 提前结束——收口 cancelling→cancelled，防卡片永挂取消中
-        if cancel_event.is_set():
-            self.jobs.update(job_id, state="cancelled")
+        return await job_application.scan_coro(
+            job_id, cancel_event, task_id, params, deps=self._job_dependencies())
 
     def editor_data(self, task_id, enrich=True, name_wide=None):
         """任务与全部条目（含 TG 消息原文、时长、日期）。
