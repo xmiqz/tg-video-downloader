@@ -202,10 +202,11 @@ def parse_bundle(payload):
             msg = ti.get("msg")
             if not isinstance(msg, int):
                 continue
+            name = validate_media_name(ti.get("name"))
             items.append({
                 "msg": msg,
                 "size": ti.get("size", 0),
-                "name": str(ti.get("name") or ""),
+                "name": name,
                 "date": str(ti.get("date") or ""),
                 "status": "pending",     # 导入后一律重新下载
                 "src": str(ti.get("src") or ""),
@@ -252,6 +253,11 @@ def materialize(parsed, root, *, new_task_id, now=None):
         tid = _unique_id(tid, taken)
         taken.add(tid)
         folder = resolve_folder(task.get("folder_rel"), root)
+        items = []
+        for raw_item in task["items"]:
+            item = dict(raw_item)
+            item["name"] = validate_media_name(item.get("name"))
+            items.append(item)
         out.append({
             "id": tid,
             "created": created,
@@ -259,7 +265,7 @@ def materialize(parsed, root, *, new_task_id, now=None):
             "channel_title": task.get("channel_title", ""),
             "params": dict(task.get("params") or {}),
             "folder": str(folder),
-            "items": task["items"],
+            "items": items,
         })
     return out
 
