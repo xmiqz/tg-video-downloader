@@ -4722,6 +4722,12 @@ def smart_name_for(text, query, orig_name="", ref_text=None, wide=False):
 def _rename_on_disk(folder, cur, want):
     """folder 内把 cur 改名为 want（重名自动 ' (N)' 后缀）。
     返回 (最终名, 错误串)；错误时最终名为 None。want 需已含扩展名。"""
+    try:
+        cur = taskport.validate_media_name(cur)
+        want = taskport.validate_media_name(want)
+        src_path = taskport.resolve_item_path(folder, cur)
+    except ValueError as exc:
+        return None, f"文件路径不安全：{exc}"
     stem, ext = _split_name_stem(want)
     if not stem:
         return None, "新名为空"
@@ -4732,11 +4738,16 @@ def _rename_on_disk(folder, cur, want):
         suffix = f" ({n})" if n > 1 else ""
         cut = NAME_MAX_TOTAL - len(ext) - len(suffix)
         cand = stem[:cut] + suffix + ext
+        try:
+            cand = taskport.validate_media_name(cand)
+            dst_path = taskport.resolve_item_path(folder, cand)
+        except ValueError as exc:
+            return None, f"新文件路径不安全：{exc}"
         if cand == cur:
             return cur, ""
-        if not (folder / cand).exists():
+        if not dst_path.exists():
             try:
-                os.rename(folder / cur, folder / cand)
+                os.rename(src_path, dst_path)
             except OSError as e:
                 return None, f"{type(e).__name__}: {e}"
             return cand, ""
@@ -4756,13 +4767,20 @@ def apply_item_rename(task, ti, new_name=None):
     if not want:
         return {"ok": False, "renamed": False, "name": ti["name"],
                 "error": "新名为空"}
-    _ws, wext = _split_name_stem(want)
-    if not wext:
-        _os, oext = _split_name_stem(ti["name"])
-        want = want + oext
     cur = ti["name"]
+    try:
+        cur = taskport.validate_media_name(cur)
+        _ws, wext = _split_name_stem(want)
+        if not wext:
+            _os, oext = _split_name_stem(cur)
+            want = want + oext
+        want = taskport.validate_media_name(want)
+        cur_path = taskport.resolve_item_path(task["folder"], cur)
+    except ValueError as exc:
+        return {"ok": False, "renamed": False, "name": cur,
+                "error": f"文件路径不安全：{exc}"}
     folder = pathlib.Path(task["folder"])
-    if not (folder / cur).exists():
+    if not cur_path.exists():
         if ti.get("status") in DONE_STATUSES:
             return {"ok": False, "renamed": False, "name": cur,
                     "error": "原文件不存在，无法改名"}
@@ -4799,7 +4817,14 @@ def restore_item_names(task, keys):
             out["skipped"] += 1
             continue
         cur, orig = ti["name"], ti["orig_name"]
-        if (folder / cur).exists():
+        try:
+            cur = taskport.validate_media_name(cur)
+            orig = taskport.validate_media_name(orig)
+            cur_path = taskport.resolve_item_path(folder, cur)
+        except ValueError as exc:
+            out["errors"].append(f"#{ti['msg']} 文件路径不安全：{exc}")
+            continue
+        if cur_path.exists():
             final, err = _rename_on_disk(folder, cur, orig)
             if err:
                 out["errors"].append(f"#{ti['msg']} {err}")
