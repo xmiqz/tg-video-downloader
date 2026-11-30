@@ -1060,17 +1060,7 @@ class Api:
         self._cancel_qr_login()
 
         async def _do():
-            # 连接 + 鉴权探测整体限时：网络不通 / 同一 session 被另一实例
-            # 占用导致服务端反复重置时，快速失败而不是在启动时长时间挂起。
-            # T58 A1：未授权一律 need_phone——connect 全路径零发码（只有
-            # 用户主动点“发送”才走 send_code）。
-            async def _connect_and_check():
-                await client.connect()
-                if await client.is_user_authorized():
-                    return "ok"
-                return "need_phone"
-
-            return await asyncio.wait_for(_connect_and_check(), timeout=20.0)
+            return await telegram_login.probe_authorization(client, timeout=20.0)
 
         try:
             status = self.engine.submit(_do())
@@ -1107,64 +1097,15 @@ class Api:
 
     @staticmethod
     def _is_net_exc(e):
-        """网络族异常判定（Timeout/Connection/OSError 族）。按异常类名匹配
-        （不新增 telethon import 依赖），_map_send_code_exc/_map_verify_exc
-        与 _submit_net_retry 共用同一口径。"""
-        ename = type(e).__name__
-        return (ename in ("TimeoutError", "ConnectionError", "OSError")
-                or "Timeout" in ename or "Connection" in ename
-                or isinstance(e, (asyncio.TimeoutError, TimeoutError,
-                                  ConnectionError, OSError)))
+        return telegram_login.is_net_exc(e)
 
     def _submit_net_retry(self, coro_fn, *, retry=True):
-        """engine.submit 网络族异常恰重试一次（环境网络瞬时劫持自愈）；
-        非网络族异常或重试仍失败原样上抛，由调用方映射。
-        retry=False 用于可能产生外部投递副作用的发码请求。"""
-        try:
-            return self.engine.submit(coro_fn())
-        except Exception as e:
-            if not retry or not self._is_net_exc(e):
-                raise
-            return self.engine.submit(coro_fn())
+        return telegram_login.submit_net_retry(
+            coro_fn, retry=retry, submit=self.engine.submit,
+            is_net_exc=self._is_net_exc)
 
     def _map_send_code_exc(self, e):
-        """T58 2.4：send_code/account_add_start 共用的异常→返回形状映射。
-
-        纯映射，不做任何状态清理；AuthKeyDuplicated 由调用方单独处理，
-        不进本辅助。按异常类名匹配（不新增 telethon import 依赖）。"""
-        ename = type(e).__name__
-        if ename == "SendCodeUnavailableError":
-            # 首次 SendCodeRequest 已成功，失败的只是升级重发；
-            # 不能据此推断首次使用的投递渠道。
-            return {"__soft__": True}
-        if ename == "FloodWaitError":
-            secs = getattr(e, "seconds", None)
-            if secs is None:
-                err = "发送验证码过于频繁，请稍后再试"
-            else:
-                err = f"发送验证码过于频繁，请等待 {int(secs)}s 后再试"
-            return {"ok": False, "code": "flood_wait",
-                    "retry_after": (int(secs) if secs is not None else None),
-                    "error": err}
-        if ename == "PhoneNumberInvalidError":
-            return {"ok": False, "code": "bad_phone",
-                    "error": "手机号格式不正确，请检查国家区号与号码"}
-        if ename == "PhoneNumberBannedError":
-            return {"ok": False, "code": "banned",
-                    "error": "该手机号已被 Telegram 封禁，无法登录"}
-        if ename in ("ApiIdInvalidError", "ApiIdPublishedFloodError"):
-            return {"ok": False, "code": "api_invalid",
-                    "error": "内置 API 凭证失效，请更换凭证后重试"}
-        if self._is_net_exc(e):
-            return {"ok": False, "recoverable": True,
-                    "error": "网络异常，验证码可能已发送到你的 Telegram；"
-                             "如已收到可直接点下方入口输入"}
-        # 其余未知异常：同样可恢复（附带原始 type:message；phone_code_hash
-        # 不在时 verify 只会返回 invalid code，无害）
-        return {"ok": False, "recoverable": True,
-                "error": "网络异常，验证码可能已发送到你的 Telegram；"
-                         "如已收到可直接点下方入口输入"
-                         f"（{ename}: {e}）"}
+        return telegram_login.map_send_code_exc(e, is_net_exc=self._is_net_exc)
 
     def send_code(self, phone):
         # connect() 失败后 self.client 可能为 None，先补建连接。
@@ -1218,18 +1159,7 @@ class Api:
                 "notice": notice}
 
     def _map_verify_exc(self, e):
-        """verify_code/verify_password 共用的异常→返回形状映射（D1 加固）。
-        网络族→可恢复；PhoneCodeHash 缺失（从其他渠道直验无 hash）→引导
-        重新发码且不可恢复；未知→可恢复附原始 type:message。"""
-        ename = type(e).__name__
-        if self._is_net_exc(e):
-            return {"ok": False, "recoverable": True,
-                    "error": "网络异常，请稍后重试"}
-        if "PhoneCodeHash" in ename:
-            return {"ok": False,
-                    "error": "验证码会话已失效，请重新点击「发送验证码」获取新验证码后输入"}
-        return {"ok": False, "recoverable": True,
-                "error": f"登录异常，请稍后重试（{ename}: {e}）"}
+        return telegram_login.map_verify_exc(e, is_net_exc=self._is_net_exc)
 
     def _finalize_qr_login(self, client, message):
         """二维码登录成功后复用现有会话/账号池收口，并丢弃临时 client。"""
