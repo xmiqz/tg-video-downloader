@@ -1740,6 +1740,10 @@ class Api:
                     "final": False,
                 }
             }
+        # The initial jobs.create() event precedes the search snapshot
+        # registration above. Emit a second full job frame after registration
+        # so a resync racing that tiny window can always rebuild the search UI.
+        self.jobs.update(job_id, force=True)
         threading.Thread(
             target=self._search_worker,
             args=(job_id, cancel_event, channel_name, ref_mid, p),
