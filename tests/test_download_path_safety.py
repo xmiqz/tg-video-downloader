@@ -242,7 +242,7 @@ def test_download_one_revalidates_before_postprocessing(
     postprocess_called = False
 
     async def replace_target_with_symlink(client, item, path, ctl, state):
-        Path(path).symlink_to(outside)
+        _make_symlink(Path(path), outside)
         return None
 
     def faststart(path):
