@@ -109,7 +109,7 @@ def test_import_rejects_path_traversal_in_folder():
     assert folder.startswith(root)
 
 
-def test_import_skips_items_without_integer_msg():
+def test_import_rejects_items_without_integer_msg():
     payload = {
         "format": "tgvd-task-bundle", "version": 1,
         "tasks": [{"channel": "c", "channel_title": "t",
@@ -117,8 +117,8 @@ def test_import_skips_items_without_integer_msg():
                        {"msg": "not-int", "name": "a.mp4"},
                        {"msg": 7, "name": "b.mp4", "size": 5}]}],
     }
-    parsed = taskport.parse_bundle(payload)
-    assert [i["msg"] for i in parsed[0]["items"]] == [7]
+    with pytest.raises(ValueError, match="msg 必须是正整数"):
+        taskport.parse_bundle(payload)
 
 
 # ---------------------------------------------------------------- validate
@@ -265,3 +265,58 @@ def test_reparse_point_attribute_is_detected_without_following(
 
     monkeypatch.setattr(pathlib.Path, "lstat", fake_lstat)
     assert taskport.is_reparse_point(path)
+
+
+@pytest.mark.parametrize("payload", [
+    {"format": "tgvd-task-bundle", "version": True, "tasks": []},
+    {"format": "tgvd-task-bundle", "version": 1, "count": True,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1, "count": 2,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"params": [], "items": [{"msg": 1, "name": "a.mp4"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"folder_rel": [], "items": [{"msg": 1, "name": "a.mp4"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"items": [{"msg": True, "name": "a.mp4"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4", "size": True}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4", "status": "mystery"}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4", "duration": -1}]}]},
+])
+def test_parse_bundle_rejects_malformed_task_and_item_fields(payload):
+    with pytest.raises(ValueError):
+        taskport.parse_bundle(payload)
+
+
+def test_parse_bundle_explicitly_migrates_omitted_v1_defaults():
+    payload = {
+        "format": "tgvd-task-bundle",
+        "version": 1,
+        "tasks": [{
+            "channel": "c",
+            "folder_rel": "safe",
+            "params": None,
+            "items": [{"msg": 7, "name": "legacy.mp4"}],
+        }],
+    }
+    parsed = taskport.parse_bundle(payload)
+    assert parsed[0]["params"] == {}
+    assert parsed[0]["items"] == [{
+        "msg": 7, "size": 0, "name": "legacy.mp4", "date": "",
+        "status": "pending", "src": "", "text": "", "ref_text": "",
+        "duration": 0,
+    }]
+
+
+def test_materialize_rejects_malformed_draft_without_parser():
+    parsed = [{
+        "channel": "c",
+        "folder_rel": "safe",
+        "params": {},
+        "items": [{"msg": True, "name": "a.mp4", "size": 1}],
+    }]
+    with pytest.raises(ValueError, match="msg 必须是正整数"):
+        taskport.materialize(parsed, "/safe/root", new_task_id=lambda: "N")
