@@ -2690,12 +2690,79 @@ class Monitor:
         }
 
     async def seed(self, key, bytes_already):
-        """续传：把已存在分片的字节计入初始进度（不计速度）"""
+        """Legacy additive seed for non-range progress callers."""
         if bytes_already <= 0:
             return
         async with self.lock:
             e = self.order[key]
+            if "_progress_generation" in e:
+                raise RuntimeError(
+                    "range-based progress must use begin_parts()")
             e["done"] = min(e["total"], e["done"] + bytes_already)
+
+    async def begin_parts(self, key, generation, part_sizes,
+                          completed_parts=()):
+        """Start a range-based progress generation.
+
+        Completed resume markers seed full ranges; all other ranges start at
+        zero. Re-entering with a new generation replaces old attempt progress.
+        """
+        sizes = tuple(int(size) for size in part_sizes)
+        if any(size < 0 for size in sizes):
+            raise ValueError("part sizes must be non-negative")
+        completed = {int(index) for index in completed_parts}
+        if any(index < 0 or index >= len(sizes) for index in completed):
+            raise IndexError("completed part index is out of range")
+        now = time.monotonic()
+        async with self.lock:
+            e = self.order.get(key)
+            if e is None:
+                return False
+            if sum(sizes) != int(e["total"]):
+                raise ValueError(
+                    "part sizes do not match the monitored item total")
+            parts = {
+                index: (size if index in completed else 0)
+                for index, size in enumerate(sizes)
+            }
+            e["_progress_generation"] = generation
+            e["_progress_part_sizes"] = sizes
+            e["_progress_parts"] = parts
+            e["done"] = sum(parts.values())
+            # A generation reset is a new speed baseline, not a negative-rate
+            # sample carried over from the previous attempt.
+            e["samples"] = [(now, e["done"])]
+            e["speed"] = 0.0
+            return True
+
+    async def set_part_progress(self, key, generation, part_index, bytes_done):
+        """Set one range's current-generation byte count (not an increment)."""
+        now = time.monotonic()
+        async with self.lock:
+            e = self.order.get(key)
+            if e is None or e.get("_progress_generation") != generation:
+                return False
+            sizes = e.get("_progress_part_sizes", ())
+            parts = e.get("_progress_parts")
+            if parts is None or not isinstance(part_index, int):
+                return False
+            if part_index < 0 or part_index >= len(sizes):
+                raise IndexError("part index is out of range")
+            value = max(0, min(sizes[part_index], int(bytes_done)))
+            if parts.get(part_index, 0) == value:
+                return True
+            old_done = e["done"]
+            parts[part_index] = value
+            e["done"] = sum(parts.values())
+            if e["done"] < old_done:
+                e["samples"] = [(now, e["done"])]
+                e["speed"] = 0.0
+            else:
+                e["samples"].append((now, e["done"]))
+                while (len(e["samples"]) > 2
+                       and now - e["samples"][0][0] > SPEED_WIN_SEC):
+                    e["samples"].pop(0)
+            return True
 
     async def start(self, key):
         async with self.lock:
@@ -2712,6 +2779,9 @@ class Monitor:
         now = time.monotonic()
         async with self.lock:
             e = self.order[key]
+            if "_progress_generation" in e:
+                raise RuntimeError(
+                    "range-based progress must use set_part_progress()")
             e["done"] = min(e["total"], e["done"] + nb)
             e["samples"].append((now, e["done"]))
             # 只保留最近 SPEED_WIN_SEC 秒的样本用于测速
@@ -2767,6 +2837,9 @@ class Monitor:
             e["retry_max"] = 0
             if not keep_done:
                 e["done"] = 0
+                e.pop("_progress_generation", None)
+                e.pop("_progress_part_sizes", None)
+                e.pop("_progress_parts", None)
 
     async def remove(self, key):
         """条目被移除：从面板删除；进行中的先扣活动计数。"""
@@ -3189,7 +3262,8 @@ async def parallel_download(client, item, target, ctl, state=None):
 
     # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
     completed_parts = set()
-    already = 0
+    part_sizes = [length for _, length in ranges]
+    generation = manifest["generation"]
     marker_prefix = work + ".part"
     for mark in glob.glob(glob.escape(work) + ".part*.done"):
         if taskport.is_reparse_point(mark):
@@ -3205,11 +3279,11 @@ async def parallel_download(client, item, target, ctl, state=None):
         expected = _resume_marker_payload(manifest, i, off, ln)
         if _read_resume_json(mark) == expected:
             completed_parts.add(i)
-            already += ln
         else:
             _remove_resume_file(mark)
     if mon:
-        await mon.seed(key, already)
+        await mon.begin_parts(
+            key, generation, part_sizes, completed_parts)
         await mon.start(key)
 
     async def grab(off, ln, idx):
@@ -3248,6 +3322,11 @@ async def parallel_download(client, item, target, ctl, state=None):
                     request_size=512 * 1024, file_size=size
                 ).__aiter__()
                 complete = False
+                if mon:
+                    # Every new iterator starts from the shard's original
+                    # offset, so discard progress from the previous attempt.
+                    await mon.set_part_progress(
+                        key, generation, idx, 0)
                 # 独立文件句柄，直写到本分片的字节区间
                 with open(work, "r+b") as f:
                     f.seek(off)
@@ -3311,7 +3390,8 @@ async def parallel_download(client, item, target, ctl, state=None):
                             # 避免“下到一半又被累计成超限”。
                             reset = 0
                             if mon:
-                                await mon.add(key, take)
+                                await mon.set_part_progress(
+                                    key, generation, idx, got)
                         if got >= ln:
                             complete = True
                             break
@@ -3329,6 +3409,7 @@ async def parallel_download(client, item, target, ctl, state=None):
         # 只有分片数据 flush+fsync 成功后才持久化带代次的完成记录。
         _write_resume_json(
             mark, _resume_marker_payload(manifest, idx, off, ln))
+        completed_parts.add(idx)
 
     # Keep explicit ownership of every shard task. asyncio.gather() propagates
     # the first child exception but does not cancel its siblings; without this
@@ -3357,6 +3438,11 @@ async def parallel_download(client, item, target, ctl, state=None):
                 except asyncio.CancelledError as exc:
                     cleanup_cancel = exc
             cleanup.result()
+            if mon:
+                # Only durable completed markers survive a stopped attempt;
+                # incomplete ranges are restarted from their original offset.
+                await mon.begin_parts(
+                    key, generation, part_sizes, completed_parts)
             if cleanup_cancel is not None:
                 raise cleanup_cancel
         raise
