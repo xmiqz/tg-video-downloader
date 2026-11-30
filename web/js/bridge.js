@@ -88,7 +88,7 @@ function boot() {
     import_tasks: 120000,
     export_tasks: 120000,
     wallpaper_refresh: 90000,
-    choose_folder: 600000,
+    choose_folder: 660000,
   });
   const activeRpcRequests = new Set();
 
@@ -122,7 +122,10 @@ function boot() {
       throw new TypeError("timeoutMs 必须是正数");
     }
     const signal = opts.signal || null;
-    if (signal && typeof signal.addEventListener !== "function") {
+    if (signal && (
+      typeof signal.addEventListener !== "function" ||
+      typeof signal.removeEventListener !== "function"
+    )) {
       throw new TypeError("signal 必须是 AbortSignal");
     }
     if (signal && signal.aborted) {
