@@ -328,7 +328,10 @@ def test_parallel_download_faststarts_staging_file_before_no_replace_publish(
         def iter_download(self, media, offset, request_size, file_size):
             return ChunkIterator(b"ABCD" if offset == 0 else b"EFGH")
 
+    worker_thread_ids = []
+
     def create_target_during_postprocess(path):
+        worker_thread_ids.append(threading.get_ident())
         assert Path(path) == root / "video.mp4.dl"
         target.write_bytes(original)
 
@@ -339,6 +342,7 @@ def test_parallel_download_faststarts_staging_file_before_no_replace_publish(
             FakeClient(), item, str(target), _ctl(), _state(root)))
 
     assert target.read_bytes() == original
+    assert worker_thread_ids[0] != threading.get_ident()
 
 
 def test_simple_download_faststart_runs_off_loop_and_drains_before_cleanup(
