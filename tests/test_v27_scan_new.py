@@ -236,7 +236,7 @@ def test_start_download_scan_creates_new_task_and_reports_skips(monkeypatch,
     api = _make_api()
     prefill = api.scan_prefill("a1")
     saved = []
-    monkeypatch.setattr(core, "save_task", lambda task: saved.append(task))
+    monkeypatch.setattr(core, "create_task", lambda task: saved.append(task) or True)
     monkeypatch.setattr(
         api, "_resolve_runtime_folder", lambda raw, **kw: (tmp_path, ""))
     monkeypatch.setattr(core, "build_planned", lambda task, recs, st: {})
@@ -478,7 +478,7 @@ def test_start_download_rejects_all_existing_and_keeps_legacy_contract(
     monkeypatch.setattr(api, "_make_dl_phase_cb",
                         lambda task_id: lambda *a: None)
     monkeypatch.setattr(api, "_start_dl_cancel_watcher", lambda *a: None)
-    monkeypatch.setattr(core, "save_task", lambda task: None)
+    monkeypatch.setattr(core, "create_task", lambda task: True)
 
     class LegacyThread:
         def __init__(self, *args, **kwargs):
