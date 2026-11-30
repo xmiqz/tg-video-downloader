@@ -3523,7 +3523,7 @@ class Api:
                 "count": len(bundle["tasks"])}
 
     def import_tasks(self, bundle):
-        """Recreate tasks from a bundle, re-anchoring folders to this root."""
+        """Import tasks with explicit all-or-nothing persistence reporting."""
         try:
             parsed = taskport.parse_bundle(bundle)
             root = core.get_download_root(self.cfg)
@@ -3539,26 +3539,65 @@ class Api:
                     raise ValueError("导入目录最终路径与校验结果不一致")
                 task["folder"] = str(safe_folder)
         except ValueError as exc:
-            return {"ok": False, "error": str(exc)}
+            return {
+                "ok": False, "partial": False, "count": 0, "tasks": [],
+                "failed": {"stage": "validate"},
+                "error": f"任务包校验失败：{exc}",
+            }
+
         saved = []
         created_tasks = []
+
+        def _rollback():
+            remaining = []
+            for created_task in reversed(created_tasks):
+                if not core.delete_task(created_task):
+                    remaining.append({
+                        "id": created_task["id"],
+                        "title": created_task["channel_title"],
+                    })
+            return list(reversed(remaining))
+
+        def _failure(task, stage, message):
+            remaining = _rollback()
+            return {
+                "ok": False,
+                "partial": bool(remaining),
+                "count": len(remaining),
+                "tasks": remaining,
+                "failed": {
+                    "id": task.get("id") if task else None,
+                    "stage": stage,
+                },
+                "error": message,
+            }
+
         for t in tasks:
             try:
                 pathlib.Path(t["folder"]).mkdir(
                     parents=True, exist_ok=True)
             except OSError as exc:
-                for created_task in created_tasks:
-                    core.delete_task(created_task)
-                return {"ok": False,
-                        "error": f"导入目录不可用：{type(exc).__name__}"}
+                return _failure(
+                    t, "folder",
+                    "导入目录创建失败（"
+                    f"{type(exc).__name__}）。请检查目录权限和磁盘空间。")
+
             if not core.create_task(t):
-                for created_task in created_tasks:
-                    core.delete_task(created_task)
-                return {"ok": False,
-                        "error": "导入任务 ID 冲突或清单无法安全创建，请重试"}
+                if core.task_id_exists(t["id"]):
+                    message = "任务 ID 已存在，未覆盖原任务；请重新导入。"
+                else:
+                    message = (
+                        "任务清单写入失败。请检查任务数据目录权限、"
+                        "磁盘可用空间及文件系统状态后重试。")
+                return _failure(t, "persist", message)
+
             created_tasks.append(t)
             saved.append({"id": t["id"], "title": t["channel_title"]})
-        return {"ok": True, "count": len(saved), "tasks": saved}
+
+        return {
+            "ok": True, "partial": False,
+            "count": len(saved), "tasks": saved, "failed": None,
+        }
 
     # ---------- 每日壁纸（Bing 图片，缓存到 data_dir/cache）----------
     def _wallpaper(self):

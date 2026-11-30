@@ -116,6 +116,22 @@ test("task export actions wait for the bridge instead of racing it", async () =>
   }
 });
 
+test("task import reports partial persistence outcomes in the UI", async () => {
+  const src = await readFile(
+    new URL("../../web/js/views/settings.js", import.meta.url), "utf8");
+  const start = src.indexOf("async function importTaskBundle");
+  assert.ok(start > 0, "缺少 importTaskBundle");
+  const block = src.slice(start, src.indexOf("\n}", start) + 2);
+  assert.match(block, /r\s*&&\s*r\.partial/,
+    "部分成功必须有独立 UI 分支");
+  assert.match(block, /部分导入/,
+    "部分成功必须显示明确提示");
+  assert.match(block, /仍有 .* 个任务保留/,
+    "必须告知用户仍保留的任务数量");
+  assert.match(block, /panel\.listWrap\.hidden = true/,
+    "必须要求重新打开列表以刷新实际任务");
+});
+
 test("wallpaper panel wires .wp-hist-list into .wp-hist", async () => {
   installDom();
   const mod = await import("../../web/js/views/settings.js");

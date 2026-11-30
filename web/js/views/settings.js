@@ -993,10 +993,28 @@ async function importTaskBundle(file) {
   let r = null;
   try { r = await tpApi("import_tasks", [bundle]); } catch (e) {}
   if (!r || !r.ok) {
-    toast("error", "导入失败", (r && r.error) || "未知错误");
+    const message = (r && r.error) || "未知错误";
+    if (r && r.partial) {
+      if (panel) {
+        panel.listWrap.hidden = true;
+        panel.statusLine.textContent =
+          "部分导入：仍有 " + r.count + " 个任务保留；重新打开列表可查看。";
+      }
+      toast("error", "部分导入",
+        message + "；仍有 " + r.count + " 个任务保留，请重新打开任务列表核对。");
+    } else {
+      if (panel) {
+        panel.listWrap.hidden = true;
+        panel.statusLine.textContent = "导入失败：" + message;
+      }
+      toast("error", "导入失败", message);
+    }
     return;
   }
-  if (panel) panel.statusLine.textContent = "已导入 " + r.count + " 个任务。";
+  if (panel) {
+    panel.listWrap.hidden = true;
+    panel.statusLine.textContent = "已导入 " + r.count + " 个任务。";
+  }
   toast("success", "导入完成", r.count + " 个任务已加入任务库");
 }
 
