@@ -112,7 +112,7 @@ class _EventHub:
       matters and they may be coalesced.
     - search_items is append-only and must not be coalesced. If any event is
       dropped under pressure, the sequence gap forces a full state resync;
-      the search snapshot contains all accumulated items for the current job.
+      recent search snapshots contain all accumulated items for each retained job.
     """
 
     COALESCIBLE_EVENTS = frozenset({
@@ -252,10 +252,8 @@ class _EventHub:
                     removed = cls._drop_one(
                         queue, lambda old: cls._coalesce_key(old) == key)
                 if not removed:
-                    # State snapshots are expendable under pressure because
-                    # a newer one can replace them; ordinary state events are
-                    # the preferred eviction candidates before append-only
-                    # search frames.
+                    # Coalescible state frames are expendable under pressure;
+                    # preserve append-only search frames when possible.
                     removed = cls._drop_one(
                         queue, lambda old: cls._coalesce_key(old) is not None)
                 if (not removed and isinstance(message, dict)
