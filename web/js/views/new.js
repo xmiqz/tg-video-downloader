@@ -522,13 +522,15 @@ function restoreSearchSnapshot(snapshot) {
     };
     selected = new Set(defaultSelection(items));
     searchJob = { job_id: search.job_id, streaming: !search.final };
-    refs.vsearch.value = "";
+    refs.vsearch.value = String(
+      (search.params && search.params.query) || "");
     resetSearchProgress();
     gotoStep(2);
   } else {
     previewData.channel = search.channel || previewData.channel;
     previewData.title = search.title || previewData.title;
-    if (!previewData.params) previewData.params = search.params || {};
+    previewData.params = Object.assign(
+      {}, search.params || {}, previewData.params || {});
   }
 
   previewData.items = [];
