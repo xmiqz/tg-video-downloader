@@ -633,6 +633,7 @@ def create_app(config, *, engine, api, token="", auth=None):
         if cookie_authenticated:
             tasks.append(asyncio.create_task(session_loop()))
         close_code = 1000
+        cancelled = False
         try:
             done, _ = await asyncio.wait(
                 tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -644,17 +645,24 @@ def create_app(config, *, engine, api, token="", auth=None):
                     close_code = 4401
         except asyncio.CancelledError:
             # ASGI servers and Starlette's test client may cancel the endpoint
-            # as the peer disconnects. Treat that as a normal close here;
-            # the finally block still cancels and drains all child tasks.
-            close_code = 1000
+            # as the peer disconnects. Consume that cancellation only after
+            # the child tasks have been drained below.
+            cancelled = True
         finally:
             hub.unbind(queue)
             for child in tasks:
                 child.cancel()
-            # Drain all readers/writers/watchdogs before the socket closes.
-            await asyncio.gather(*tasks, return_exceptions=True)
-            with contextlib.suppress(Exception):
-                await ws.close(code=close_code)
+            # A second cancellation can arrive while draining children. Do not
+            # let it skip cleanup or turn a normal peer close into a test error.
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            except asyncio.CancelledError:
+                cancelled = True
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            if not cancelled:
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await ws.close(code=close_code)
 
     @app.get("/media/file")
     async def media_file(request: Request, task: str = "", src: str = "",
