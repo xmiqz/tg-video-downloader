@@ -470,3 +470,33 @@ def test_backdrop_driver_does_not_repush_after_leaving_liquid():
     source = gui._BackdropDriver.push_loop.__code__
     names = source.co_names
     assert "mode" in names
+
+
+def test_rpc_route_rejects_oversized_declared_body_before_reading(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(server_app, "MAX_RPC_BODY_BYTES", 8)
+    app = _desktop_app(tmp_path, token="desk-token")
+    with TestClient(app) as client:
+        response = client.post(
+            "/rpc",
+            content=b"x" * 9,
+            headers={"authorization": "Bearer desk-token"},
+        )
+    assert response.status_code == 413
+    assert response.json()["ok"] is False
+
+
+def test_wallpaper_upload_uses_its_own_streaming_body_limit(
+        tmp_path, monkeypatch):
+    import wallpaper
+
+    monkeypatch.setattr(wallpaper, "MAX_BYTES", 8)
+    app = _desktop_app(tmp_path, token="desk-token")
+    with TestClient(app) as client:
+        response = client.post(
+            "/wallpaper/upload?name=a.jpg",
+            content=b"x" * 9,
+            headers={"authorization": "Bearer desk-token"},
+        )
+    assert response.status_code == 413
+    assert response.json()["ok"] is False
