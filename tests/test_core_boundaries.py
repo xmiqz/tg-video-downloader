@@ -807,3 +807,85 @@ def test_job_resume_validates_flags_before_network():
     assert jobs.resume_task(
         "t", deps=SimpleNamespace(client=lambda: None)) == {
             "ok": False, "need_login": True}
+
+
+def test_config_service_legacy_layout_and_relocation(tmp_path):
+    import json
+    import tvd_config as config
+
+    app = tmp_path / "app"
+    app.mkdir()
+    data = app / "data"
+    tasks = data / "tasks"
+    root = data / "downloads"
+    path = data / "tg_config.json"
+    (app / "tg_config.json").write_text('{"title": "中文"}', encoding="utf-8")
+    (app / "tg_session.session").write_bytes(b"fixture")
+    calls = []
+    load = lambda: config.load_config(config_path=path)
+    config.ensure_dirs_and_migrate(
+        app_dir=app, data_dir=data, data_dir_name="data", config_path=path,
+        default_root=root, task_root=tasks,
+        reconcile_session_promotion=lambda: calls.append("session"),
+        reconcile_phones=lambda cfg: calls.append(cfg["title"]),
+        load_config=load, relocate_imported_tasks=lambda: calls.append("relocate"))
+    assert calls == ["session", "中文", "relocate"]
+    assert (data / "tg_session.session").read_bytes() == b"fixture"
+    assert (app / "tg_session.session").read_bytes() == b"fixture"
+    config.save_config({"title": "更新"}, data_dir=data, config_path=path)
+    assert load() == {"title": "更新"}
+    old = str(tmp_path / "missing" / "channel")
+    task = {"id": "one", "folder": old, "items": []}
+    manifest = tasks / "one.json"
+    manifest.write_text(json.dumps(task), encoding="utf-8")
+
+    def save(value, *, force):
+        assert force
+        manifest.write_text(json.dumps(value), encoding="utf-8")
+        return True
+
+    def relocate():
+        return config.relocate_imported_tasks(
+            task_root=tasks, load_config=load,
+            get_download_root=lambda cfg: root, save_task=save)
+
+    assert relocate() == [("one", old, str(root / "channel"))]
+    assert relocate() == []
+
+
+def test_login_authorization_probe_does_not_send_code():
+    import telegram_login
+
+    class Client:
+        async def connect(self):
+            pass
+
+        async def is_user_authorized(self):
+            return False
+
+    assert asyncio.run(telegram_login.probe_authorization(Client())) == "need_phone"
+    exc = type("FloodWaitError", (Exception,), {"seconds": 12})()
+    result = telegram_login.map_send_code_exc(exc, is_net_exc=telegram_login.is_net_exc)
+    assert result["code"] == "flood_wait" and result["retry_after"] == 12
+
+
+def test_terminal_task_application_prepares_first_batch(tmp_path):
+    import tvd_task_application as app
+
+    todo = [{"msg": SimpleNamespace(id=1)}, {"msg": SimpleNamespace(id=2)}]
+    saved = []
+
+    def build(channel, title, params, folder, items):
+        assert params["parallel"] == 2
+        return [{"id": str(it["msg"]), "folder": folder, "items": [it]}
+                for it in items]
+
+    tasks, first = app.prepare_terminal_tasks(
+        "channel", "title", {}, todo, 2, root=tmp_path,
+        safe_name=lambda title, channel: title,
+        make_task_item=lambda rec: {"msg": rec["msg"].id},
+        build_task_dicts=build,
+        save_task=lambda task, **kw: saved.append((task["id"], kw)))
+    assert len(tasks) == 2 and first == todo[:1]
+    assert saved == [("1", {"force": True}), ("2", {"force": True})]
+    assert (tmp_path / "title").is_dir()
