@@ -784,7 +784,13 @@ def create_app(config, *, engine, api, token="", auth=None):
                 snapshot_seq = hub.current_sequence()
                 snapshot_fn = getattr(api, "events_snapshot", None)
                 try:
-                    snapshot = snapshot_fn() if callable(snapshot_fn) else {}
+                    # Search snapshots can contain many accumulated results.
+                    # Keep serialization/copy work off the event loop so one
+                    # resync cannot stall every connected WebSocket client.
+                    snapshot = (
+                        await asyncio.to_thread(snapshot_fn)
+                        if callable(snapshot_fn) else {}
+                    )
                 except Exception as exc:
                     log.warning(
                         "WebSocket state snapshot failed: %s",
