@@ -1,5 +1,6 @@
 """Unit tests for newly extracted modules without importing the engine."""
 import asyncio
+from collections import deque
 import struct
 from types import SimpleNamespace
 
@@ -8,6 +9,9 @@ import pytest
 import tvd_integrity as integrity
 import tvd_retry as retry
 import tvd_transfer as transfer
+import tvd_download as download
+import tvd_session as session
+import tvd_scheduler as scheduler
 from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
@@ -169,4 +173,152 @@ def test_transfer_engine_independent(tmp_path):
                              policy=policy, hooks=hooks)
             assert path.read_bytes() == b"existing"
 
+    asyncio.run(run())
+
+
+def test_single_item_orchestration_independent(tmp_path):
+    class Pause(Exception):
+        pass
+
+    class Remove(Exception):
+        pass
+
+    class Skip(Exception):
+        pass
+
+    target = tmp_path / "video.bin"
+    item = {"name": target.name, "size": 4,
+            "msg": SimpleNamespace(id=1, document=SimpleNamespace(id=2))}
+    calls = []
+    waits = []
+
+    async def small(client, item, target, ctl, state):
+        calls.append(target)
+        if len(calls) == 1:
+            raise TimeoutError("transient")
+        with open(target, "wb") as stream:
+            stream.write(b"abcd")
+
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("unexpected path")
+
+    async def sleep(delay):
+        waits.append(delay)
+
+    def identity(item, state, target):
+        return integrity.download_identity(item, state, target,
+                                           default_source="频道")
+
+    async def matches(target, item, state):
+        return await integrity.existing_download_matches(
+            target, item, state, identity_for=identity,
+            hash_file=integrity._sha256_file,
+            metadata_paths=integrity._download_meta_paths,
+            read_metadata=integrity._read_download_metadata)
+
+    def write_meta(target, identity, digest):
+        return integrity.write_download_metadata(
+            target, identity, digest, publish=integrity._publish_no_replace,
+            metadata_paths=integrity._download_meta_paths,
+            read_metadata=integrity._read_download_metadata,
+            version=integrity.DOWNLOAD_META_VERSION)
+
+    def describe(exc, **kwargs):
+        return retry.describe_exception(exc, unstable_names=set(),
+                                        deterministic_names=set(), **kwargs)
+
+    def classify(exc):
+        return retry.classify_download_error(
+            exc, control_types=(Pause, Remove, Skip), control_names=set(),
+            deterministic_names=set())
+
+    policy = download.DownloadPolicy("频道", 3, 32, (3, 6, 12), 12)
+    hooks = download.DownloadHooks(
+        validate_target=integrity._validate_download_target,
+        metadata_paths=integrity._download_meta_paths,
+        existing_matches=matches, exec_cap=retry._exec_cap,
+        resolve_retries=lambda task, cfg: 2, parallel_download=unexpected,
+        simple_download=small, identity=identity,
+        hash_file=integrity._sha256_file, write_metadata=write_meta,
+        retry_log=lambda line: None, describe_exception=describe,
+        refresh_record=unexpected, classify_error=classify,
+        retry_sleep=sleep, control=lambda ctl, state: None,
+        pause_error=Pause, remove_error=Remove, skip_error=Skip)
+
+    async def run():
+        result = await download.download_one(None, item, str(target), None,
+                                             policy=policy, hooks=hooks)
+        assert result == "ok"
+        assert len(calls) == 2
+        assert waits == [3]
+        assert target.read_bytes() == b"abcd"
+        assert await download.download_one(
+            None, item, str(target), None, policy=policy,
+            hooks=hooks) == "skip-exists"
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_session_abort_wakes_scheduler_independently():
+    async def run():
+        hooks = session.SessionHooks(
+            find_item=lambda *a: None, save_task=lambda *a, **k: None,
+            item_key=lambda x: x, task_counts=lambda task: {},
+            retry_log=lambda line: None, breaker_sleep=asyncio.sleep)
+        policy = lambda: session.BreakerPolicy(120, 3, 3, (20, 45, 90))
+        sess = session.DownloadSession({"id": "t"}, None,
+                                       asyncio.get_running_loop(),
+                                       policy=policy, hooks=hooks)
+        sess.wake = asyncio.Event()
+        sess.request_abort()
+        await asyncio.wait_for(sess.wake.wait(), 1)
+        assert sess.abort.is_set()
+    asyncio.run(run())
+
+
+def test_scheduler_priority_and_abort_drain():
+    async def run():
+        sess = SimpleNamespace(
+            abort=asyncio.Event(), tasks={}, breaker_until=0,
+            breaker_hold=deque(), resume_q=deque(["priority"]),
+            queue=deque(["normal"]), paused={}, wake=asyncio.Event())
+        sem = asyncio.Semaphore(1)
+        order = []
+
+        async def worker(rec):
+            order.append(rec)
+            try:
+                await asyncio.sleep(0)
+            finally:
+                sem.release()
+                sess.wake.set()
+
+        await asyncio.wait_for(scheduler.schedule(
+            sess, sem, worker, feeder_task=None, feeder_done=lambda: True,
+            record_key=lambda rec: rec), 2)
+        assert order == ["priority", "normal"]
+
+        sess.queue.extend(["running", "waiting"])
+        started = asyncio.Event()
+        stopped = asyncio.Event()
+
+        async def blocked(rec):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                sem.release()
+                stopped.set()
+                sess.wake.set()
+
+        task = asyncio.create_task(scheduler.schedule(
+            sess, sem, blocked, feeder_task=None, feeder_done=lambda: True,
+            record_key=lambda rec: rec))
+        await asyncio.wait_for(started.wait(), 1)
+        sess.abort.set()
+        await asyncio.wait_for(task, 2)
+        assert stopped.is_set()
+        assert list(sess.queue) == ["waiting"]
+        assert all(t.done() for t in sess.tasks.values())
     asyncio.run(run())
