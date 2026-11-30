@@ -3778,13 +3778,24 @@ async def download_one(client, item, target, ctl, state=None):
     sess = (state or {}).get("session")
     cfg = (state or {}).get("cfg") if state else None
 
-    if os.path.exists(target):
-        if size and os.path.getsize(target) == size:
+    meta_dir, meta_path = _download_meta_paths(target)
+    if os.path.lexists(target):
+        if await _existing_download_matches(target, item, state):
             return "skip-exists"
-        try:
-            os.remove(target)
-        except OSError:
-            pass
+        return (
+            "fail",
+            "目标文件已存在，但无法验证它属于当前 Telegram 媒体；"
+            "为保护原文件，本次未覆盖或删除。请先重命名/移走原文件后重试。",
+        )
+    if (taskport.is_reparse_point(meta_dir)
+            or taskport.is_reparse_point(meta_path)
+            or meta_path.exists()
+            or (meta_dir.exists() and not meta_dir.is_dir())):
+        return (
+            "fail",
+            "下载身份元数据路径异常或存在孤立记录；为避免覆盖，"
+            "请检查下载目录中的 .tgvd-meta 后重试。",
+        )
 
     def _task_for_retries():
         return getattr(sess, "task", None) if sess is not None else None
@@ -3837,6 +3848,18 @@ async def download_one(client, item, target, ctl, state=None):
                 faststart_mp4(target)
             except Exception:
                 pass
+            target = _validate_download_target(target, item, state)
+            try:
+                identity = _download_identity(item, state, target)
+                digest = await asyncio.to_thread(_sha256_file, target)
+                if not _write_download_metadata(target, identity, digest):
+                    raise OSError("已有身份记录与本次下载不匹配")
+            except (OSError, ValueError, TypeError) as exc:
+                return (
+                    "fail",
+                    "文件已下载并保留，但身份校验记录写入失败；"
+                    f"请检查下载目录权限和磁盘空间（{type(exc).__name__}）。",
+                )
             return "ok"
         except PauseFile:
             # simple_download 直写目标路径：清掉不完整成品，避免被误判完成，
