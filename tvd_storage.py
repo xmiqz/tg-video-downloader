@@ -322,6 +322,10 @@ def load_task_path(path, expected_id, *, read_payload, recover, log):
         log(
             f"load_reject id={expected_id} reason=reparse_point")
         return None
+    # A task listed just before deletion may be missing by the time its
+    # read acquires the I/O lock. Do not resurrect it from retained backups.
+    if not path.exists():
+        return None
     task, reason, detail, _raw = read_payload(path, expected_id)
     if task is not None:
         return task

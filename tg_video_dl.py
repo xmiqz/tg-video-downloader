@@ -2305,7 +2305,8 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
 
 
 def task_id_exists(task_id):
-    return task_storage.task_id_exists(task_id, root=TASK_ROOT)
+    return (_persistence_writer.is_deleted(task_id)
+            or task_storage.task_id_exists(task_id, root=TASK_ROOT))
 
 
 def new_task_id():
@@ -2347,6 +2348,7 @@ _persistence_writer = persistence_service.PersistenceWriter(
     write_one=lambda task, force: _persist_write_one(task, force),
     debounce_secs=lambda: PERSIST_DEBOUNCE_SECS,
     max_wait_secs=lambda: PERSIST_MAX_WAIT_SECS,
+    scope=lambda: TASK_ROOT,
 )
 
 # Compatibility aliases for the shared lock and mutable queue state.
@@ -2401,9 +2403,10 @@ def _persist_write_one(task, force):
 
 
 def create_task(task):
-    return task_storage.create_task(
-        task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log,
-        schema_version=TASK_SCHEMA_VERSION)
+    with _PERSIST_IO_LOCK:
+        return task_storage.create_task(
+            task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log,
+            schema_version=TASK_SCHEMA_VERSION)
 
 
 reset_persistence = _persistence_writer.reset
@@ -2531,9 +2534,10 @@ def load_task(task_id):
 
 
 def delete_task(task):
-    return task_storage.delete_task(
-        task, io_lock=_PERSIST_IO_LOCK, path_for=task_file_path,
-        log=_persist_log)
+    return _persistence_writer.delete(
+        task["id"], lambda: task_storage.delete_task(
+            task, io_lock=_PERSIST_IO_LOCK, path_for=task_file_path,
+            log=_persist_log))
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
@@ -3952,8 +3956,10 @@ async def task_menu(client, task, pool=None):
                 pause()
             elif key == "8":
                 if ask_yesno("确定删除任务记录？视频文件保留", True):
-                    delete_task(task)
-                    return
+                    if delete_task(task):
+                        return
+                    print(paint(" 任务记录删除失败，请检查权限后重试", RED))
+                    pause()
         except Exception as e:
             print(paint(f"\n 操作中断：{type(e).__name__}: {str(e)[:120]}", RED))
             pause()
@@ -4630,7 +4636,7 @@ async def new_task_flow(client, args=None, pool=None):
         channel_name, title, params, todo, parallel,
         root=get_download_root(load_config()), safe_name=safe_name,
         make_task_item=make_task_item, build_task_dicts=build_task_dicts,
-        save_task=save_task)
+        create_task=create_task, delete_task=delete_task)
     # T51：账号偏好问在任务落盘前（params 已并入首个任务 dict 时写键）；
     # 仅当已配置 alt 才问，无小号不问不写
     _ask_acct_pref(pool, tasks[0])

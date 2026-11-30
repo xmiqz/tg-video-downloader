@@ -5,163 +5,199 @@ import time
 
 
 class PersistenceWriter:
-    """One writer queue per storage instance; disk write and timing injected."""
+    """Single writer; I/O and deletion share one lock, then queue lock."""
 
-    def __init__(self, *, write_one, debounce_secs, max_wait_secs):
+    def __init__(self, *, write_one, debounce_secs, max_wait_secs,
+                 scope=lambda: None):
         self.write_one = write_one
         self.debounce_secs = debounce_secs
         self.max_wait_secs = max_wait_secs
-        self.lock = threading.Lock()        # 保护下方全部 _PERSIST_* 状态
-        self.io_lock = threading.RLock()    # 串行化任务文件写入、恢复与删除
-        self.pending = {}                  # task_id -> (snapshot, seq, force)
-        self.window = {}                   # task_id -> 合并窗口截止（monotonic）
-        self.written = {}                  # task_id -> 已写 seq（同步等待用）
-        self.written_ok = {}               # task_id -> 该次写是否成功
-        self.seq = 0                       # 单调递增请求序号（newest-only）
-        self.replace_count = 0             # 机读：实际 os.replace 成功次数（测试）
-        self.thread = None                 # daemon writer 线程
+        self.scope = scope
+        self.lock = threading.Lock()
+        self.io_lock = threading.RLock()
+        self.pending = {}
+        self.window = {}
+        self.written = {}
+        self.written_ok = {}
+        self.deleted = set()
+        self.failures = {}
+        self.seq = 0
+        self.replace_count = 0
+        self.thread = None
         self.stop = threading.Event()
         self.cond = threading.Condition(self.lock)
-        self.exiting = False               # 解释器退出中：抑制 [persist] 打印
+        self.exiting = False
 
     def log(self, msg):
-        if self.exiting:
-            return
-        print(f"[persist] {msg}", flush=True)
-
+        if not self.exiting:
+            print(f"[persist] {msg}", flush=True)
 
     def snapshot(self, task):
-        """锁外 deepcopy 一致快照：worker 序列化期间调用方改 dict 无影响。"""
         return _copy.deepcopy(task)
 
+    def _deleted(self, tid):
+        # Caller holds queue lock.
+        return (self.scope(), tid) in self.deleted
+
+    def is_deleted(self, tid):
+        with self.lock:
+            return self._deleted(tid)
+
+    def delete(self, tid, remove):
+        """Serialize deletion with in-flight writes; cancel queued snapshots.
+
+        A successful delete retires the ID for this process/data directory.
+        A failed delete leaves the queue and the previous lifecycle intact.
+        """
+        with self.io_lock:
+            if not remove():
+                return False
+            with self.cond:
+                self.deleted.add((self.scope(), tid))
+                self.pending.pop(tid, None)
+                self.window.pop(tid, None)
+                self.failures.pop(tid, None)
+                self.cond.notify_all()
+            return True
+
+    def _ensure_writer_locked(self):
+        if self.stop.is_set() or self.exiting:
+            return False
+        if self.thread is None or not self.thread.is_alive():
+            self.thread = threading.Thread(
+                target=self.writer_main, name="t21-persist-writer", daemon=True)
+            self.thread.start()
+        return True
 
     def ensure_writer(self):
         with self.lock:
-            if self.thread is None or not self.thread.is_alive():
-                self.stop.clear()
-                self.thread = threading.Thread(
-                    target=self.writer_main, name="t21-persist-writer",
-                    daemon=True)
-                self.thread.start()
+            return self._ensure_writer_locked()
 
-
-    def coalesce(self, task):
-        """非 force 默认合卷。冷启动（窗口已关）本次同步 durable 落盘；
-        窗口内只合并最新值不阻塞。返回 None。"""
-        tid = task["id"]
-        snap = self.snapshot(task)
-        self.ensure_writer()
-        with self.lock:
+    def _enqueue(self, task, force):
+        try:
+            tid = task["id"]
+            snap = self.snapshot(task)
+        except Exception as exc:
+            self.log(f"snapshot_error exc={type(exc).__name__}")
+            return False
+        with self.cond:
+            if self._deleted(tid) or not self._ensure_writer_locked():
+                return False
             self.seq += 1
             seq = self.seq
             now = time.monotonic()
-            if now < self.window.get(tid, 0):
-                # 窗口内：只更新最新值，不阻塞调用方
-                self.pending[tid] = (snap, seq, False)
-                self.cond.notify_all()
-                return None
-            # 冷启动：开本轮窗口，本次同步写（durable）
-            self.window[tid] = now + self.debounce_secs()
-            self.pending[tid] = (snap, seq, True)
+            previous = self.pending.get(tid)
+            cold = now >= self.window.get(tid, 0)
+            # A later coalesced update must not downgrade a waiting force write.
+            urgent = force or cold or bool(previous and previous[2])
+            self.pending[tid] = (snap, seq, urgent)
+            self.failures.pop(tid, None)
+            if force:
+                self.window[tid] = now
+            elif cold:
+                self.window[tid] = now + self.debounce_secs()
             self.cond.notify_all()
-        self.wait_seq(tid, seq)
+        if force or cold:
+            result = self.wait_seq(tid, seq)
+            return result if force else None
         return None
 
+    def coalesce(self, task):
+        return self._enqueue(task, False)
 
     def force(self, task):
-        """force 同步落盘：走同一通道并等待该 seq 真正写出。"""
-        tid = task["id"]
-        snap = self.snapshot(task)
-        self.ensure_writer()
-        with self.lock:
-            self.seq += 1
-            seq = self.seq
-            self.pending[tid] = (snap, seq, True)
-            self.window[tid] = time.monotonic()   # 重开窗口：下一次视为冷
-            self.cond.notify_all()
-        return self.wait_seq(tid, seq)
-
+        return self._enqueue(task, True)
 
     def wait_seq(self, tid, seq):
-        """有界等待该 seq 的写入。成功返回 True、失败/超时返回 False。"""
-        with self.lock:
+        with self.cond:
             deadline = time.monotonic() + self.max_wait_secs() * 2 + 2.0
             while True:
+                if self._deleted(tid):
+                    return False
                 if self.written.get(tid, -1) >= seq:
                     return bool(self.written_ok.get(tid, False))
+                if self.stop.is_set():
+                    return False
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return False
                 self.cond.wait(remaining)
-
 
     def writer_main(self):
         while True:
             with self.cond:
                 while True:
                     now = time.monotonic()
-                    ready = [tid for tid, (_snap, _sq, force)
-                             in self.pending.items()
-                             if force or now >= self.window.get(tid, 0)]
-                    if ready or self.stop.is_set():
+                    stopping = self.stop.is_set()
+                    ready = [tid for tid, (_, _, force) in self.pending.items()
+                             if stopping or force or now >= self.window.get(tid, 0)]
+                    if ready or stopping:
                         break
                     self.cond.wait(0.05)
-                if self.stop.is_set() and not self.pending:
-                    break
-                if not ready:
-                    continue
+                if not ready and stopping:
+                    return
                 batch = [(tid, self.pending.pop(tid)) for tid in ready]
-            # 锁外逐个写；失败保留最新快照（以非 force 重新入队、重开窗口）
             for tid, (snap, seq, force) in batch:
-                ok = self.write_one(snap, force)
-                with self.lock:
-                    self.written[tid] = seq
-                    self.written_ok[tid] = ok
-                    if not ok:
+                with self.io_lock:
+                    with self.cond:
+                        if self._deleted(tid):
+                            continue
+                        # A newer request may have arrived while this batch
+                        # was waiting for the I/O lock.
+                        newer = self.pending.get(tid)
+                        if newer is not None and newer[1] > seq:
+                            if force and not newer[2]:
+                                self.pending[tid] = (newer[0], newer[1], True)
+                            self.cond.notify_all()
+                            continue
+                    try:
+                        ok = bool(self.write_one(snap, force))
+                    except Exception as exc:
+                        self.log(f"writer_error id={tid} exc={type(exc).__name__}")
+                        ok = False
+                    with self.cond:
+                        self.written[tid] = seq
+                        self.written_ok[tid] = ok
                         cur = self.pending.get(tid)
-                        if cur is None or cur[1] <= seq:
-                            self.pending[tid] = (snap, seq, False)
-                            self.window[tid] = (time.monotonic()
-                                                     + self.debounce_secs())
-                    self.cond.notify_all()
-
+                        if ok:
+                            self.failures.pop(tid, None)
+                        elif cur is None and not self.stop.is_set():
+                            attempts = self.failures.get(tid, 0) + 1
+                            self.failures[tid] = attempts
+                            if attempts < 3:
+                                self.pending[tid] = (snap, seq, False)
+                                self.window[tid] = (time.monotonic()
+                                                    + self.debounce_secs())
+                            else:
+                                self.log(f"write_retry_exhausted id={tid} seq={seq}")
+                        self.cond.notify_all()
 
     def reset(self):
-        """测试复位钩子：停 writer、清待写、join、复位状态（生产代码不调用）。"""
-        self.stop.set()
-        with self.lock:
+        """Test-only reset; never restart while the previous writer is alive."""
+        with self.cond:
+            self.stop.set()
+            self.pending.clear()
             self.cond.notify_all()
-        t = self.thread
-        if t is not None:
-            t.join(timeout=self.max_wait_secs() + 1.0)
-        with self.lock:
+        if self.thread is not None:
+            self.thread.join(timeout=self.max_wait_secs() + 1.0)
+            if self.thread.is_alive():
+                raise RuntimeError("persistence writer did not stop")
+        with self.cond:
             self.pending.clear()
             self.window.clear()
             self.written.clear()
             self.written_ok.clear()
+            self.deleted.clear()
+            self.failures.clear()
             self.seq = 0
             self.replace_count = 0
-        self.stop.clear()
-
+            self.stop.clear()
 
     def flush_on_exit(self):
-        """解释器退出有界 flush：先停 daemon writer（防 finalize 期其继续
-        打印/写盘），再兜底把剩余待写同步写掉（退出期静默，出错即丢）。"""
-        try:
+        """Drain queued snapshots once; never create a competing exit writer."""
+        with self.cond:
             self.exiting = True
             self.stop.set()
-            with self.lock:
-                self.cond.notify_all()
-            if self.thread is not None:
-                self.thread.join(timeout=self.max_wait_secs() + 1.0)
-            if self.pending:
-                with self.lock:
-                    batch = list(self.pending.items())
-                    self.pending.clear()
-                for tid, (snap, seq, force) in batch:
-                    try:
-                        self.write_one(snap, force)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+            self.cond.notify_all()
+        if self.thread is not None:
+            self.thread.join(timeout=self.max_wait_secs() + 1.0)
