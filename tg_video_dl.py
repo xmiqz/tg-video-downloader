@@ -4347,6 +4347,7 @@ import copy as _copy
 import atexit as _atexit
 
 _PERSIST_LOCK = threading.Lock()        # 保护下方全部 _PERSIST_* 状态
+_PERSIST_IO_LOCK = threading.RLock()    # 串行化任务文件写入、恢复与删除
 _PERSIST_PENDING = {}                  # task_id -> (snapshot, seq, force)
 _PERSIST_WINDOW = {}                   # task_id -> 合并窗口截止（monotonic）
 _PERSIST_WRITTEN = {}                  # task_id -> 已写 seq（同步等待用）
@@ -4482,7 +4483,7 @@ def _bak_rotate(path, tid):
         shutil.copyfile(path, b1)
 
 
-def _persist_write_one(task, force):
+def _persist_write_one_locked(task, force):
     """单任务原子落盘：json.dumps 预检 → 写 .tmp(flush+fsync) →
     os.replace 12×25ms → replace 成功后再轮转备份。返回是否成功。"""
     path = task_file_path(task)
@@ -4539,6 +4540,11 @@ def _persist_write_one(task, force):
     global _PERSIST_REPLACE_COUNT
     _PERSIST_REPLACE_COUNT += 1
     return ok
+
+
+def _persist_write_one(task, force):
+    with _PERSIST_IO_LOCK:
+        return _persist_write_one_locked(task, force)
 
 
 def create_task(task):
@@ -4737,7 +4743,7 @@ def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None)
     return None
 
 
-def _load_task_path(path, expected_id):
+def _load_task_path_locked(path, expected_id):
     path = pathlib.Path(path)
     if taskport.is_reparse_point(path):
         _persist_log(
@@ -4751,6 +4757,12 @@ def _load_task_path(path, expected_id):
         f"detail={detail or '-'}")
     return _recover_task_from_backups(
         path, expected_id, reason, detail)
+
+
+def _load_task_path(path, expected_id):
+    # Recovery must not race a writer rotating backups or a delete operation.
+    with _PERSIST_IO_LOCK:
+        return _load_task_path_locked(path, expected_id)
 
 
 def load_tasks():
@@ -4863,16 +4875,17 @@ def load_task(task_id):
 
 def delete_task(task):
     """Delete one task file; return True only when it is absent afterwards."""
-    try:
-        os.remove(task_file_path(task))
-        return True
-    except FileNotFoundError:
-        return True
-    except OSError as exc:
-        _persist_log(
-            f"delete_error id={task.get('id', '?')} "
-            f"exc={type(exc).__name__} msg={exc}")
-        return False
+    with _PERSIST_IO_LOCK:
+        try:
+            os.remove(task_file_path(task))
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            _persist_log(
+                f"delete_error id={task.get('id', '?')} "
+                f"exc={type(exc).__name__} msg={exc}")
+            return False
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
