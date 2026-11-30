@@ -4328,10 +4328,17 @@ def load_task(task_id):
 
 
 def delete_task(task):
+    """Delete one task file; return True only when it is absent afterwards."""
     try:
         os.remove(task_file_path(task))
-    except OSError:
-        pass
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        _persist_log(
+            f"delete_error id={task.get('id', '?')} "
+            f"exc={type(exc).__name__} msg={exc}")
+        return False
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
