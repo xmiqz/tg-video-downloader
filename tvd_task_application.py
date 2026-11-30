@@ -1,8 +1,9 @@
 """Task application operations shared by desktop and Web RPC adapters."""
 import pathlib
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
+from tvd_models import TaskBundle, TaskExportResult, TaskImportResult
 import taskport
 
 
@@ -265,7 +266,8 @@ def tasks_exportable(*, deps):
     return {"ok": True, "tasks": out}
 
 
-def export_tasks(ids, keep_status=True, *, deps):
+def export_tasks(ids: list[str] | None, keep_status: bool = True, *,
+                 deps) -> TaskExportResult:
     """Build a portable bundle for the selected task ids."""
     wanted = [str(x) for x in (ids or [])]
     if not wanted:
@@ -282,7 +284,8 @@ def export_tasks(ids, keep_status=True, *, deps):
             "count": len(bundle["tasks"])}
 
 
-def import_tasks(bundle, *, deps):
+def import_tasks(bundle: TaskBundle | dict[str, Any], *,
+                 deps) -> TaskImportResult:
     """Import tasks with explicit all-or-nothing persistence reporting."""
     try:
         parsed = taskport.parse_bundle(bundle)
