@@ -4288,6 +4288,14 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
             os.remove(p)
             return True
         except OSError:
+            # Windows directory junctions are reparse points but require
+            # rmdir to unlink the junction itself (never the target).
+            try:
+                if taskport.is_reparse_point(p) and p.is_dir():
+                    os.rmdir(p)
+                    return True
+            except OSError:
+                pass
             return False
 
     work_link = taskport.is_reparse_point(work)
