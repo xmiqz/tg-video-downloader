@@ -83,3 +83,10 @@ def test_download_one_revalidates_target_before_any_io(tmp_path):
             )
 
     asyncio.run(run())
+
+
+
+def test_validate_media_target_rejects_parent_traversal(tmp_path):
+    folder = tmp_path / "safe" / ".." / "outside"
+    with pytest.raises(ValueError, match="父级路径跳转"):
+        taskport.validate_media_target(folder, "video.mp4")
