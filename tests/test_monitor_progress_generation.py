@@ -40,8 +40,17 @@ def test_range_progress_replaces_bytes_and_ignores_stale_generation():
         assert await mon.begin_parts(key, "generation-b", [4, 4], {1})
         assert mon.order[key]["done"] == 4
 
-        # A late update from the previous generation cannot inflate progress.
+        # Late updates and cleanup from the previous run cannot clobber
+        # the currently active generation.
         assert not await mon.set_part_progress(key, "generation-a", 0, 4)
+        assert not await mon.reset_parts_to_completed(
+            key, "generation-a", {0})
+        assert mon.order[key]["done"] == 4
+
+        assert await mon.set_part_progress(key, "generation-b", 0, 3)
+        assert mon.order[key]["done"] == 7
+        assert await mon.reset_parts_to_completed(
+            key, "generation-b", {1})
         assert mon.order[key]["done"] == 4
 
         assert await mon.set_part_progress(key, "generation-b", 0, 4)
