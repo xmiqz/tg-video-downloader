@@ -432,7 +432,7 @@ def _session_valid(request, auth):
 
     The cookie shape is unchanged; validation now also passes the
     request's User-Agent so ``AuthManager.session_valid`` can compare it
-    against the UA fingerprint embedded in r2 remember tokens (a stolen
+    against the UA fingerprint embedded in r2/r3 remember tokens (a stolen
     cookie replayed from another browser no longer authenticates).
     """
     return auth.session_valid(
