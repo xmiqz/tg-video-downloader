@@ -232,6 +232,32 @@ def test_async_file_io_runs_in_worker_and_drains_on_cancel():
     asyncio.run(run())
 
 
+def test_async_file_io_returns_completed_commit_after_cancel():
+    import threading
+    from tvd_io import run_blocking
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def commit():
+        started.set()
+        if not release.wait(5):
+            raise AssertionError("test did not release commit worker")
+        return True
+
+    async def run():
+        task = asyncio.create_task(
+            run_blocking(commit, return_on_cancel_if=lambda result: result is True))
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        assert await task is True
+
+    asyncio.run(run())
+
+
 def test_async_file_io_cleans_resource_created_during_cancel():
     import threading
     from tvd_io import run_blocking

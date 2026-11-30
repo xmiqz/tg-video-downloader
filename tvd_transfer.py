@@ -274,10 +274,15 @@ async def parallel_download(client, item, target, ctl, state=None, *,
         await hooks.faststart(work)
     except Exception:
         pass
-    if not await run_blocking(hooks.publish, work, target):
+    published = await run_blocking(
+        hooks.publish, work, target,
+        return_on_cancel_if=lambda result: result is True)
+    if not published:
         raise DeterministicDownloadError(
             "下载期间目标文件被其他操作创建，未覆盖原文件")
-    await run_blocking(_remove_resume_artifacts, work, len(ranges), hooks)
+    await run_blocking(
+        _remove_resume_artifacts, work, len(ranges), hooks,
+        return_on_cancel_if=lambda _result: published)
 
 
 def _remove_temp_file(path):
@@ -377,6 +382,7 @@ async def simple_download(client, item, target, ctl, state=None, *,
             cleanup.result()
             raise
 
+    published = False
     try:
         await pump()
         await run_blocking(_validate_temp_file, temp_target, expected_size)
@@ -385,8 +391,13 @@ async def simple_download(client, item, target, ctl, state=None, *,
         except Exception:
             pass
         await run_blocking(hooks.validate_target, target, item, state)
-        if not await run_blocking(hooks.publish, temp_target, target):
+        published = await run_blocking(
+            hooks.publish, temp_target, target,
+            return_on_cancel_if=lambda result: result is True)
+        if not published:
             raise DeterministicDownloadError(
                 "下载期间目标文件被其他操作创建，未覆盖原文件")
     finally:
-        await run_blocking(_remove_temp_file, temp_target)
+        await run_blocking(
+            _remove_temp_file, temp_target,
+            return_on_cancel_if=lambda _result: published)
