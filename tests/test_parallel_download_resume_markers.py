@@ -370,3 +370,44 @@ def test_plan_move_files_carries_manifest_and_detects_same_size_conflict(
     plan, _ = core.plan_move_files(task, new)
     meta_plan = next(x for x in plan if x["name"] == "video.mp4.dl.meta")
     assert meta_plan["action"] == "conflict"
+
+
+def test_reconcile_finds_resume_markers_for_literal_bracket_filename(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(core, "PART", 4)
+    item = {
+        "msg": 101, "src": core.SRC_CHANNEL, "name": "video[1].mp4",
+        "size": 8, "status": "pending",
+    }
+    task = {**_task(), "folder": str(tmp_path), "items": [item]}
+    work, meta, marker0, _ = _write_resume_fixture(
+        tmp_path / "video[1].mp4", _item(), task)
+
+    purged, trimmed, kept, removed = core._reconcile_artifacts(
+        tmp_path, item, finished_ok=False, task=task)
+
+    assert (purged, trimmed, kept, removed) == (0, 0, 1, 0)
+    assert marker0.exists()
+    assert meta.exists()
+    assert work.exists()
+
+
+def test_recreated_bracket_filename_invalidates_old_markers(
+    monkeypatch, tmp_path
+):
+    _configure(monkeypatch)
+    target = tmp_path / "video[1].mp4"
+    item = _item()
+    task = _task()
+    work, meta, marker0, _ = _write_resume_fixture(target, item, task)
+    work.write_bytes(b"short")
+
+    client = _BytesClient()
+    _download(client, item, target, _state(task))
+
+    assert sorted(client.calls) == [0, 4]
+    assert target.read_bytes() == b"ABCDEFGH"
+    assert not work.exists()
+    assert not meta.exists()
+    assert not marker0.exists()
