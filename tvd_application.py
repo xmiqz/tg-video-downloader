@@ -3,7 +3,10 @@
 UI, persistence, Telegram account and transfer dependencies are supplied by the
 composition root; this module does not import the legacy engine.
 """
-from tvd_models import Task, SessionSnapshot, transition_item
+from tvd_models import (
+    DownloadSessionResult, PlannedItem, Task, SessionSnapshot,
+    transition_item,
+)
 
 import asyncio
 import collections
@@ -60,7 +63,7 @@ class ApplicationDependencies:
     tombstone_ttl: float
 
 
-def active_states(*, deps):
+def active_states(*, deps) -> list[SessionSnapshot]:
     """live 会话快照 + 未过期墓碑快照；同 task_id 以 live 为准。"""
     now = time.monotonic()
     for tid in [k for k, (_st, ts) in deps.tombstones.items()
@@ -81,7 +84,8 @@ def record_key(it, *, default_source):
     return (it.get("src", default_source), it["msg"].id)
 
 
-def build_planned(task, todo, lazy_statuses, *, deps):
+def build_planned(task: Task, todo, lazy_statuses, *,
+                  deps) -> list[PlannedItem]:
     """占位计划（全部待处理条目）纯函数，无 IO：Monitor 与磁盘估算都
     基于它，不依赖真实 Message 对象。lazy_statuses 非空从任务清单算
     （零网络），否则从 todo（记录已在内存）算。"""
@@ -163,7 +167,7 @@ async def close_session(task_id, phase, detail, error="", *, deps):
 
 
 async def run_download_session(client, task: Task, sess, *, gui=None,
-                               lazy_statuses=None, deps):
+                               lazy_statuses=None, deps) -> DownloadSessionResult:
     """执行已 open 的下载会话（T49）。返回
     {"status": "done"|"aborted"|"error", "error": str, "counters": {...}}。
     阶段时序：preparing(open 已置) -> disk_check -> (reconciling) ->

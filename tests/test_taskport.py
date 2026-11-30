@@ -109,7 +109,7 @@ def test_import_rejects_path_traversal_in_folder():
     assert folder.startswith(root)
 
 
-def test_import_skips_items_without_integer_msg():
+def test_import_rejects_items_without_integer_msg():
     payload = {
         "format": "tgvd-task-bundle", "version": 1,
         "tasks": [{"channel": "c", "channel_title": "t",
@@ -117,8 +117,8 @@ def test_import_skips_items_without_integer_msg():
                        {"msg": "not-int", "name": "a.mp4"},
                        {"msg": 7, "name": "b.mp4", "size": 5}]}],
     }
-    parsed = taskport.parse_bundle(payload)
-    assert [i["msg"] for i in parsed[0]["items"]] == [7]
+    with pytest.raises(ValueError, match="msg"):
+        taskport.parse_bundle(payload)
 
 
 # ---------------------------------------------------------------- validate
@@ -265,3 +265,51 @@ def test_reparse_point_attribute_is_detected_without_following(
 
     monkeypatch.setattr(pathlib.Path, "lstat", fake_lstat)
     assert taskport.is_reparse_point(path)
+
+
+@pytest.mark.parametrize("payload", [
+    {"format": "tgvd-task-bundle", "version": True,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4", "size": 1}]}]},
+    {"format": "tgvd-task-bundle", "version": 1,
+     "tasks": ["not-an-object"]},
+    {"format": "tgvd-task-bundle", "version": 1, "count": 2,
+     "tasks": [{"items": [{"msg": 1, "name": "a.mp4", "size": 1}]}]},
+])
+def test_parse_rejects_ambiguous_or_inconsistent_bundle_envelopes(payload):
+    with pytest.raises(ValueError):
+        taskport.parse_bundle(payload)
+
+
+@pytest.mark.parametrize("item", [
+    {"msg": True, "name": "a.mp4", "size": 1},
+    {"msg": 1, "name": "a.mp4", "size": True},
+    {"msg": 1, "name": "a.mp4", "size": -1},
+    {"msg": 1, "name": "a.mp4", "size": 1, "src": 7},
+    {"msg": 1, "name": "a.mp4", "size": 1, "duration": -1},
+])
+def test_parse_rejects_malformed_bundle_items(item):
+    payload = {
+        "format": "tgvd-task-bundle", "version": 1,
+        "tasks": [{"channel": "c", "folder_rel": "safe", "items": [item]}],
+    }
+    with pytest.raises(ValueError):
+        taskport.parse_bundle(payload)
+
+
+def test_materialize_rejects_unsafe_generated_task_id():
+    parsed = [{
+        "channel": "c", "folder_rel": "safe",
+        "items": [{"msg": 1, "name": "a.mp4", "size": 1}],
+    }]
+    with pytest.raises(ValueError, match="ID"):
+        taskport.materialize(
+            parsed, "/safe/root", new_task_id=lambda: "../escape",
+            id_exists=lambda _task_id: False,
+        )
+
+
+def test_export_rejects_invalid_stored_task_item():
+    value = task()
+    value["items"][0]["status"] = "invented"
+    with pytest.raises(ValueError, match="status"):
+        taskport.export_task(value, "/data/downloads")
