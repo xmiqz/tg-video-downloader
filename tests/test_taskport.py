@@ -226,6 +226,23 @@ def test_resolve_folder_rejects_symlink_component(tmp_path):
         taskport.resolve_folder("linked/subfolder", root)
 
 
+
+def test_resolve_folder_rejects_drive_qualified_paths(tmp_path):
+    with pytest.raises(ValueError, match="相对路径"):
+        taskport.resolve_folder("C:/Windows/System32", tmp_path)
+
+
+def test_resolve_item_path_canonicalizes_configured_root_symlink(tmp_path):
+    root = tmp_path / "real-downloads"
+    root.mkdir()
+    alias = tmp_path / "downloads-link"
+    try:
+        alias.symlink_to(root, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"directory symlink creation unavailable: {exc}")
+    target = taskport.resolve_item_path(alias, "video.mp4")
+    assert target.parent == root.resolve()
+
 def test_reparse_point_attribute_is_detected_without_following(
     monkeypatch, tmp_path
 ):
