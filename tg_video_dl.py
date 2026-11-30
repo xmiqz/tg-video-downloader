@@ -2184,6 +2184,33 @@ def faststart_mp4(path):
     return True
 
 
+async def _faststart_mp4_async(path):
+    """Run MP4 relocation off-loop and drain its worker before cancellation.
+
+    Cancelling asyncio.to_thread() cannot stop the underlying thread. Keep the
+    staging file owned until the worker finishes, otherwise caller cleanup
+    could race with the background rewrite.
+    """
+    worker = asyncio.create_task(asyncio.to_thread(faststart_mp4, path))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancel_exc:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # Repeated cancellation must not detach a writer from its file.
+                continue
+            except Exception:
+                break
+        try:
+            worker.result()
+        except Exception:
+            # Preserve cancellation; faststart_mp4 has finished its own cleanup.
+            pass
+        raise cancel_exc
+
+
 # ---------------- 下载监视面板 ----------------
 
 def human_speed(bps):
@@ -3476,7 +3503,7 @@ async def parallel_download(client, item, target, ctl, state=None):
     # Post-process the private staging file before the no-replace publish.
     # Never rewrite the final target after it becomes visible to other actors.
     try:
-        faststart_mp4(work)
+        await _faststart_mp4_async(work)
     except Exception:
         pass
     if not _publish_no_replace(work, target):
@@ -3566,7 +3593,7 @@ async def simple_download(client, item, target, ctl, state=None):
             raise IOError("最终文件大小不符")
         # Post-process the private staging file before the no-replace publish.
         try:
-            faststart_mp4(temp_target)
+            await _faststart_mp4_async(temp_target)
         except Exception:
             pass
         _validate_download_target(target, item, state)
