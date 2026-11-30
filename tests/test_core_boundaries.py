@@ -792,3 +792,18 @@ def test_search_job_flood_wait_cancel_without_ui():
         update=lambda jid, **kw: updates.append((jid, kw))))
     assert jobs.search_flood_wait("j", ev, 60, deps=deps) is False
     assert updates == [("j", {"state": "cancelled"})]
+
+
+def test_job_resume_validates_flags_before_network():
+    import tvd_job_application as jobs
+
+    def unexpected():
+        raise AssertionError("invalid flags must not access network")
+
+    deps = SimpleNamespace(client=unexpected)
+    assert not jobs.resume_task("t", only_failed=1, deps=deps)["ok"]
+    assert not jobs.resume_task("t", only_failed=True,
+                                only_skipped=True, deps=deps)["ok"]
+    assert jobs.resume_task(
+        "t", deps=SimpleNamespace(client=lambda: None)) == {
+            "ok": False, "need_login": True}
