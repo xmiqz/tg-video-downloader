@@ -89,7 +89,7 @@ CONCURRENT = 4             # 并行连接数
 RETRIES = 3                # 单视频重试次数
 STALL_SECS = 90            # 停滞判定秒数
 # ---- T24 断网感知与停滞分片重置（FR-11 / AC-9）----
-SHARD_RESET_MAX = 3        # 单分片停滞重置上限（首取 +3 次重置 = 至多 4 个迭代器）
+SHARD_RESET_MAX = 3        # 单分片/单次 parallel_download 的累计停滞重置上限；首取 +3 次重置 = 至多 4 代迭代器
 SHARD_STALL_BACKOFF = (1.0, 3.0, 6.0)   # 每次停滞重置前的退避基准（±15% jitter）
 NET_POLL_SECS = 2.0        # 断网轮询间隔（生产 2s；测试 monkeypatch 即退）
 SIMPLE_TIMEOUT_SECS = 1800 # simple_download 总超时（断网期间暂停计时）
@@ -3317,7 +3317,7 @@ async def parallel_download(client, item, target, ctl, state=None):
         if idx in completed_parts:
             return
         got = 0
-        reset = 0               # T24 停滞重置计数（每代新迭代器超时 +1）
+        stall_resets = 0        # 单分片本次调用的累计停滞重置预算；收到字节不补充
         net_down = False        # T24 断网等待态（局部标志去重，每事件一行）
         net_rounds = 0          # T24 断网轮询轮数（recover wait= 换算）
         async with sem:
@@ -3387,13 +3387,13 @@ async def parallel_download(client, item, target, ctl, state=None):
                                             "网络断开，等待自动恢复")
                                 break
                             # 连通正常：分片停滞重置（取消/丢弃旧迭代器）
-                            reset += 1
-                            if reset > SHARD_RESET_MAX:
+                            stall_resets += 1
+                            if stall_resets > SHARD_RESET_MAX:
                                 _shard_log(
                                     f"id={msg.id} part={idx} giveup=1 "
                                     f"reset={SHARD_RESET_MAX} reason=stall")
                                 raise ShardResetExhausted(msg.id, idx)
-                            wait = shard_stall_delay(reset)
+                            wait = shard_stall_delay(stall_resets)
                             # 退避前后各查一次控制/中止：暂停、跳过、
                             # 取消与任务级 abort 都不得被等待吞掉。
                             tripped = _ctl_or_abort(ctl, state)
@@ -3401,7 +3401,7 @@ async def parallel_download(client, item, target, ctl, state=None):
                                 raise tripped
                             _shard_log(
                                 f"id={msg.id} part={idx} "
-                                f"reset={reset}/{SHARD_RESET_MAX} "
+                                f"reset={stall_resets}/{SHARD_RESET_MAX} "
                                 f"reason=stall wait={wait:.3f}")
                             await _SHARD_SLEEP(wait)
                             tripped = _ctl_or_abort(ctl, state)
@@ -3412,9 +3412,8 @@ async def parallel_download(client, item, target, ctl, state=None):
                         if take > 0:
                             f.write(chunk[:take])
                             got += take
-                            # 本分片收到任何新字节：此前停滞累计清零，
-                            # 避免“下到一半又被累计成超限”。
-                            reset = 0
+                            # 新字节只更新当前迭代器进度，不补充本分片的
+                            # 累计停滞重置预算；重建迭代器仍从分片起点重下。
                             if mon:
                                 await mon.set_part_progress(
                                     key, progress_generation, idx, got)
@@ -3811,14 +3810,14 @@ def _net_is_connected(client) -> bool:
 
 
 class ShardResetExhausted(Exception):
-    """T24 分片停滞重置超限：同一分片 3 次重置（共 4 个迭代器）仍无
-    字节进账。带 msg/part 信息；经 classify_download_error 未知兜底落
-    transient（不得加入确定性集合），升级为条目级 3/6/12 重试。"""
+    """T24 分片累计停滞重置超限：单次 parallel_download 中最多重建 3 次
+    迭代器（首取 + 3 次重建，共 4 代）；新字节不会补充该预算。超限后
+    由 download_one 的有界 T22 条目级重试决定是否再试。"""
 
     def __init__(self, mid, part):
         self.mid = mid
         self.part = part
-        super().__init__(f"分片 {part} 停滞重置超限（3/3）")
+        super().__init__(f"分片 {part} 累计停滞重置超限（3/3）")
 
 
 def _net_log(line):
