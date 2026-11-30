@@ -124,25 +124,28 @@ def resolve_folder(rel, root):
     Existing symlink/reparse-point components are rejected, and the final
     resolved directory must remain beneath the canonical download root.
     """
-    root_p = pathlib.Path(str(root or "")).resolve()
-    raw_rel = str(rel or "")
-    win_rel = pathlib.PureWindowsPath(raw_rel)
-    posix_rel = pathlib.PurePosixPath(raw_rel)
-    if win_rel.drive or win_rel.root or posix_rel.is_absolute():
-        raise ValueError("导入目录必须是相对路径，不能包含盘符")
-    rel = raw_rel.replace(chr(92), "/")
-    parts = [p for p in rel.split("/") if p and p not in (".", "..")]
-    candidate = root_p
-    for part in parts:
-        candidate = candidate / part
-        if is_reparse_point(candidate):
-            raise ValueError("导入目录不能经过符号链接或重解析点")
-    resolved = candidate.resolve(strict=False)
     try:
-        resolved.relative_to(root_p)
-    except ValueError as exc:
-        raise ValueError("导入目录最终路径越出下载根目录") from exc
-    return resolved
+        root_p = pathlib.Path(str(root or "")).resolve()
+        raw_rel = str(rel or "")
+        win_rel = pathlib.PureWindowsPath(raw_rel)
+        posix_rel = pathlib.PurePosixPath(raw_rel)
+        if win_rel.drive or win_rel.root or posix_rel.is_absolute():
+            raise ValueError("导入目录必须是相对路径，不能包含盘符")
+        rel = raw_rel.replace(chr(92), "/")
+        parts = [p for p in rel.split("/") if p and p not in (".", "..")]
+        candidate = root_p
+        for part in parts:
+            candidate = candidate / part
+            if is_reparse_point(candidate):
+                raise ValueError("导入目录不能经过符号链接或重解析点")
+        resolved = candidate.resolve(strict=False)
+        try:
+            resolved.relative_to(root_p)
+        except ValueError as exc:
+            raise ValueError("导入目录最终路径越出下载根目录") from exc
+        return resolved
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"无法安全解析导入目录：{exc}") from exc
 
 
 def export_task(task, root, *, keep_status=True):
