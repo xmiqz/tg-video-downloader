@@ -101,9 +101,14 @@ function makeHarness(opts) {
     fetch: (url, init) => {
       calls.push({ url, init });
       if (o.fetchImpl) return o.fetchImpl(url, init);
-      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({ ok: true }),
+        text: async () => JSON.stringify({ ok: true }),
+      });
     },
     WebSocket: FakeWS,
+    AbortController,
     Event: FakeEvent,
     CustomEvent: FakeCustomEvent,
     setTimeout: (fn, ms) => { const id = ++seq; timers.push({ id, fn, ms }); return id; },
@@ -212,7 +217,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   // 非 2xx + 体含 error
   let h = makeHarness({
     hash: "#/tasks&t=t1",
-    fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ ok: false, error: "参数不合法" }) }),
+    fetchImpl: async () => ({
+      ok: false, status: 400,
+      json: async () => ({ ok: false, error: "参数不合法" }),
+      text: async () => JSON.stringify({ ok: false, error: "参数不合法" }),
+    }),
   });
   await h.settle();
   eq(await msgOf(h.win.pywebview.api.bad()), "参数不合法", "非 2xx 取体 error 作为 Error.message");
@@ -220,7 +229,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   // 非 2xx + 体不可解析
   h = makeHarness({
     hash: "#/tasks&t=t1",
-    fetchImpl: async () => ({ ok: false, status: 503, json: async () => { throw new Error("not json"); } }),
+    fetchImpl: async () => ({
+      ok: false, status: 503,
+      json: async () => { throw new Error("not json"); },
+      text: async () => "upstream unavailable",
+    }),
   });
   await h.settle();
   eq(await msgOf(h.win.pywebview.api.bad()), "HTTP 503", "体不可解析 -> HTTP <status>");
@@ -237,7 +250,11 @@ test("TR1-B RPC 错误语义：error 字段 / 不可解析体 / 网络异常 / 4
   h = makeHarness({
     fetchImpl: async (url) => {
       if (url === "/auth/status") return { ok: true, status: 200, json: async () => ({ authenticated: true }) };
-      return { ok: false, status: 401, json: async () => ({ ok: false, error: "未登录" }) };
+      return {
+        ok: false, status: 401,
+        json: async () => ({ ok: false, error: "未登录" }),
+        text: async () => JSON.stringify({ ok: false, error: "未登录" }),
+      };
     },
   });
   await h.settle();
