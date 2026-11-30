@@ -586,13 +586,19 @@ def create_app(config, *, engine, api, token="", auth=None):
                 await ws.close(code=4401)
             return
 
-        await ws.send_json({"type": "auth_ok"})
         queue = asyncio.Queue(maxsize=EVENT_QUEUE_SIZE)
         hub = shared["hub"]
         if hub is None:
             await ws.close(code=1011)
             return
         hub.bind(queue)
+        try:
+            # A client may request events as soon as it receives auth_ok.
+            # Bind first, so that no event is lost in that handshake window.
+            await ws.send_json({"type": "auth_ok"})
+        except BaseException:
+            hub.unbind(queue)
+            raise
 
         async def read_loop():
             while True:
