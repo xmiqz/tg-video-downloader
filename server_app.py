@@ -81,6 +81,7 @@ RPC_METHODS = frozenset({
 _T45_TEST_METHODS = frozenset({"t45_demo_job"})
 
 AUTH_TIMEOUT_SECS = 10.0
+WS_SESSION_CHECK_SECS = 1.0
 STARTUP_TIMEOUT_SECS = 15.0
 SERVER_THREAD_JOIN_SECS = 15.0
 ENGINE_STOP_SECS = 5.0
@@ -90,6 +91,10 @@ EVENT_QUEUE_SIZE = 512
 
 class _ClientGone(Exception):
     pass
+
+
+class _SessionExpired(Exception):
+    """A cookie-authenticated event stream lost its authorization."""
 
 
 class _EventHub:
@@ -136,7 +141,11 @@ class _EventHub:
     @staticmethod
     def _put_sentinels(queues):
         for queue in queues:
-            with contextlib.suppress(Exception):
+            # Shutdown must wake a writer even when the queue is full.
+            if queue.full():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    queue.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(None)
 
 
@@ -548,11 +557,16 @@ def create_app(config, *, engine, api, token="", auth=None):
             return
         await ws.accept()
 
+        # Preserve the trusted loopback and desktop bearer modes. Only a
+        # cookie-authenticated connection is tied to a revocable web session.
+        cookie_token = ws.cookies.get(server_auth.COOKIE_NAME, "")
+        user_agent = ws.headers.get("user-agent", "")
+        cookie_authenticated = (
+            auth is not None and auth.session_valid(cookie_token, user_agent)
+        )
         authenticated = (
             (config.loopback and not config.desktop_mode)
-            or (auth is not None and auth.session_valid(
-                ws.cookies.get(server_auth.COOKIE_NAME, ""),
-                ws.headers.get("user-agent", "")))
+            or cookie_authenticated
         )
         if not authenticated:
             try:
@@ -586,25 +600,50 @@ def create_app(config, *, engine, api, token="", auth=None):
                 if message.get("type") == "websocket.disconnect":
                     raise _ClientGone
 
+        def check_session():
+            # Check the exact session that authenticated this socket, not
+            # another user's session or the browser's current cookie.
+            if (cookie_authenticated
+                    and not auth.session_valid(cookie_token, user_agent)):
+                raise _SessionExpired
+
         async def write_loop():
             while True:
                 payload = await queue.get()
                 if payload is None:
                     raise _ClientGone
+                # Never deliver a queued event after a known revocation,
+                # even if the periodic idle-session check has not run.
+                check_session()
                 await ws.send_json(payload)
 
-        reader = asyncio.create_task(read_loop())
-        writer = asyncio.create_task(write_loop())
+        async def session_loop():
+            while True:
+                check_session()
+                await asyncio.sleep(WS_SESSION_CHECK_SECS)
+
+        tasks = [asyncio.create_task(read_loop()),
+                 asyncio.create_task(write_loop())]
+        if cookie_authenticated:
+            tasks.append(asyncio.create_task(session_loop()))
+        close_code = 1000
         try:
-            await asyncio.gather(reader, writer)
-        except Exception:
-            pass
+            done, _ = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED)
+            # Prioritize unauthorized closure if a revocation and a
+            # disconnect/sentinel were observed in the same iteration.
+            for finished in done:
+                if (not finished.cancelled()
+                        and isinstance(finished.exception(), _SessionExpired)):
+                    close_code = 4401
         finally:
             hub.unbind(queue)
-            reader.cancel()
-            writer.cancel()
+            for child in tasks:
+                child.cancel()
+            # Drain all readers/writers/watchdogs before the socket closes.
+            await asyncio.gather(*tasks, return_exceptions=True)
             with contextlib.suppress(Exception):
-                await ws.close()
+                await ws.close(code=close_code)
 
     @app.get("/media/file")
     async def media_file(request: Request, task: str = "", src: str = "",
