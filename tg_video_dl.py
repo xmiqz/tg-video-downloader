@@ -62,6 +62,7 @@ import tvd_storage as task_storage
 import tvd_reconcile as reconcile_service
 import tvd_files as file_service
 import tvd_application as application_service
+import tvd_persistence as persistence_service
 from tvd_accounts import AccountUnavailable, AccountBusy, AccountDenied
 from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
 from tvd_integrity import (
@@ -2479,135 +2480,54 @@ def save_task(task, *, force=False):
 import copy as _copy
 import atexit as _atexit
 
-_PERSIST_LOCK = threading.Lock()        # 保护下方全部 _PERSIST_* 状态
-_PERSIST_IO_LOCK = threading.RLock()    # 串行化任务文件写入、恢复与删除
-_PERSIST_PENDING = {}                  # task_id -> (snapshot, seq, force)
-_PERSIST_WINDOW = {}                   # task_id -> 合并窗口截止（monotonic）
-_PERSIST_WRITTEN = {}                  # task_id -> 已写 seq（同步等待用）
-_PERSIST_WRITTEN_OK = {}               # task_id -> 该次写是否成功
-_PERSIST_SEQ = 0                       # 单调递增请求序号（newest-only）
-_PERSIST_REPLACE_COUNT = 0             # 机读：实际 os.replace 成功次数（测试）
-_PERSIST_THREAD = None                 # daemon writer 线程
-_PERSIST_STOP = threading.Event()
-_PERSIST_COND = threading.Condition(_PERSIST_LOCK)
-_PERSIST_EXITING = False               # 解释器退出中：抑制 [persist] 打印
+_persistence_writer = persistence_service.PersistenceWriter(
+    write_one=lambda task, force: _persist_write_one(task, force),
+    debounce_secs=lambda: PERSIST_DEBOUNCE_SECS,
+    max_wait_secs=lambda: PERSIST_MAX_WAIT_SECS,
+)
+
+# Compatibility aliases for the shared lock and mutable queue state.
+_PERSIST_LOCK = _persistence_writer.lock
+_PERSIST_IO_LOCK = _persistence_writer.io_lock
+_PERSIST_PENDING = _persistence_writer.pending
+_PERSIST_WINDOW = _persistence_writer.window
+_PERSIST_WRITTEN = _persistence_writer.written
+_PERSIST_WRITTEN_OK = _persistence_writer.written_ok
+_PERSIST_STOP = _persistence_writer.stop
+_PERSIST_COND = _persistence_writer.cond
+
+_PERSIST_COMPAT_FIELDS = {
+    "_PERSIST_SEQ": "seq",
+    "_PERSIST_REPLACE_COUNT": "replace_count",
+    "_PERSIST_THREAD": "thread",
+    "_PERSIST_EXITING": "exiting",
+}
 
 
-def _persist_log(msg):
-    if _PERSIST_EXITING:
-        return
-    print(f"[persist] {msg}", flush=True)
+def __getattr__(name):
+    if name in _PERSIST_COMPAT_FIELDS:
+        return getattr(_persistence_writer, _PERSIST_COMPAT_FIELDS[name])
+    raise AttributeError(name)
 
 
-def _persist_snapshot(task):
-    """锁外 deepcopy 一致快照：worker 序列化期间调用方改 dict 无影响。"""
-    return _copy.deepcopy(task)
-
-
-def _persist_ensure_writer():
-    global _PERSIST_THREAD
-    with _PERSIST_LOCK:
-        if _PERSIST_THREAD is None or not _PERSIST_THREAD.is_alive():
-            _PERSIST_STOP.clear()
-            _PERSIST_THREAD = threading.Thread(
-                target=_persist_writer_main, name="t21-persist-writer",
-                daemon=True)
-            _PERSIST_THREAD.start()
-
-
-def _persist_coalesce(task):
-    """非 force 默认合卷。冷启动（窗口已关）本次同步 durable 落盘；
-    窗口内只合并最新值不阻塞。返回 None。"""
-    global _PERSIST_SEQ
-    tid = task["id"]
-    snap = _persist_snapshot(task)
-    _persist_ensure_writer()
-    with _PERSIST_LOCK:
-        _PERSIST_SEQ += 1
-        seq = _PERSIST_SEQ
-        now = time.monotonic()
-        if now < _PERSIST_WINDOW.get(tid, 0):
-            # 窗口内：只更新最新值，不阻塞调用方
-            _PERSIST_PENDING[tid] = (snap, seq, False)
-            _PERSIST_COND.notify_all()
-            return None
-        # 冷启动：开本轮窗口，本次同步写（durable）
-        _PERSIST_WINDOW[tid] = now + PERSIST_DEBOUNCE_SECS
-        _PERSIST_PENDING[tid] = (snap, seq, True)
-        _PERSIST_COND.notify_all()
-    _persist_wait_seq(tid, seq)
-    return None
-
-
-def _persist_force(task):
-    """force 同步落盘：走同一通道并等待该 seq 真正写出。"""
-    global _PERSIST_SEQ
-    tid = task["id"]
-    snap = _persist_snapshot(task)
-    _persist_ensure_writer()
-    with _PERSIST_LOCK:
-        _PERSIST_SEQ += 1
-        seq = _PERSIST_SEQ
-        _PERSIST_PENDING[tid] = (snap, seq, True)
-        _PERSIST_WINDOW[tid] = time.monotonic()   # 重开窗口：下一次视为冷
-        _PERSIST_COND.notify_all()
-    return _persist_wait_seq(tid, seq)
-
-
-def _persist_wait_seq(tid, seq):
-    """有界等待该 seq 的写入。成功返回 True、失败/超时返回 False。"""
-    with _PERSIST_LOCK:
-        deadline = time.monotonic() + PERSIST_MAX_WAIT_SECS * 2 + 2.0
-        while True:
-            if _PERSIST_WRITTEN.get(tid, -1) >= seq:
-                return bool(_PERSIST_WRITTEN_OK.get(tid, False))
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            _PERSIST_COND.wait(remaining)
-
-
-def _persist_writer_main():
-    while True:
-        with _PERSIST_COND:
-            while True:
-                now = time.monotonic()
-                ready = [tid for tid, (_snap, _sq, force)
-                         in _PERSIST_PENDING.items()
-                         if force or now >= _PERSIST_WINDOW.get(tid, 0)]
-                if ready or _PERSIST_STOP.is_set():
-                    break
-                _PERSIST_COND.wait(0.05)
-            if _PERSIST_STOP.is_set() and not _PERSIST_PENDING:
-                break
-            if not ready:
-                continue
-            batch = [(tid, _PERSIST_PENDING.pop(tid)) for tid in ready]
-        # 锁外逐个写；失败保留最新快照（以非 force 重新入队、重开窗口）
-        for tid, (snap, seq, force) in batch:
-            ok = _persist_write_one(snap, force)
-            with _PERSIST_LOCK:
-                _PERSIST_WRITTEN[tid] = seq
-                _PERSIST_WRITTEN_OK[tid] = ok
-                if not ok:
-                    cur = _PERSIST_PENDING.get(tid)
-                    if cur is None or cur[1] <= seq:
-                        _PERSIST_PENDING[tid] = (snap, seq, False)
-                        _PERSIST_WINDOW[tid] = (time.monotonic()
-                                                 + PERSIST_DEBOUNCE_SECS)
-                _PERSIST_COND.notify_all()
+_persist_log = _persistence_writer.log
+_persist_snapshot = _persistence_writer.snapshot
+_persist_ensure_writer = _persistence_writer.ensure_writer
+_persist_coalesce = _persistence_writer.coalesce
+_persist_force = _persistence_writer.force
+_persist_wait_seq = _persistence_writer.wait_seq
+_persist_writer_main = _persistence_writer.writer_main
 
 
 _bak_rotate = task_storage._bak_rotate
 
 
 def _persist_write_one_locked(task, force):
-    global _PERSIST_REPLACE_COUNT
     ok = task_storage.write_task(
         task, force, root=TASK_ROOT, path_for=task_file_path,
         log=_persist_log, rotate=_bak_rotate)
     if ok:
-        _PERSIST_REPLACE_COUNT += 1
+        _persistence_writer.replace_count += 1
     return ok
 
 
@@ -2621,47 +2541,8 @@ def create_task(task):
         task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log)
 
 
-def reset_persistence():
-    """测试复位钩子：停 writer、清待写、join、复位状态（生产代码不调用）。"""
-    global _PERSIST_THREAD, _PERSIST_SEQ, _PERSIST_REPLACE_COUNT
-    _PERSIST_STOP.set()
-    with _PERSIST_LOCK:
-        _PERSIST_COND.notify_all()
-    t = _PERSIST_THREAD
-    if t is not None:
-        t.join(timeout=PERSIST_MAX_WAIT_SECS + 1.0)
-    with _PERSIST_LOCK:
-        _PERSIST_PENDING.clear()
-        _PERSIST_WINDOW.clear()
-        _PERSIST_WRITTEN.clear()
-        _PERSIST_WRITTEN_OK.clear()
-        _PERSIST_SEQ = 0
-        _PERSIST_REPLACE_COUNT = 0
-    _PERSIST_STOP.clear()
-
-
-def _persist_flush_on_exit():
-    """解释器退出有界 flush：先停 daemon writer（防 finalize 期其继续
-    打印/写盘），再兜底把剩余待写同步写掉（退出期静默，出错即丢）。"""
-    global _PERSIST_EXITING
-    try:
-        _PERSIST_EXITING = True
-        _PERSIST_STOP.set()
-        with _PERSIST_LOCK:
-            _PERSIST_COND.notify_all()
-        if _PERSIST_THREAD is not None:
-            _PERSIST_THREAD.join(timeout=PERSIST_MAX_WAIT_SECS + 1.0)
-        if _PERSIST_PENDING:
-            with _PERSIST_LOCK:
-                batch = list(_PERSIST_PENDING.items())
-                _PERSIST_PENDING.clear()
-            for tid, (snap, seq, force) in batch:
-                try:
-                    _persist_write_one(snap, force)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+reset_persistence = _persistence_writer.reset
+_persist_flush_on_exit = _persistence_writer.flush_on_exit
 
 
 _atexit.register(_persist_flush_on_exit)
