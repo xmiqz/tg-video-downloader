@@ -1,0 +1,73 @@
+import threading
+
+import gui
+
+
+class _Jobs:
+    def snapshots(self):
+        return [{"job_id": "j1", "state": "running"}]
+
+
+def _api_with_search_state():
+    api = object.__new__(gui.Api)
+    api.jobs = _Jobs()
+    api.active_states = lambda: [{"task_id": "t1", "phase": "downloading"}]
+    api._preview_lock = threading.Lock()
+    api._last_search_job_id = "s1"
+    api._search_event_state = {
+        "s1": {
+            "channel": "@example",
+            "title": "Example",
+            "params": {"channel": "@example", "query": "video"},
+            "items": [{"src": "频道", "mid": 7, "name": "clip.mp4"}],
+            "meta": {"title": "Example", "n_video": 1},
+            "final": True,
+        },
+        "old-search": {
+            "channel": "@old",
+            "title": "Old",
+            "params": {},
+            "items": [{"mid": 1}],
+            "meta": {},
+            "final": True,
+        },
+    }
+    return api
+
+
+def test_events_snapshot_contains_jobs_active_and_latest_search():
+    api = _api_with_search_state()
+
+    snapshot = api.events_snapshot()
+
+    assert snapshot["jobs"] == [{"job_id": "j1", "state": "running"}]
+    assert snapshot["active"] == [
+        {"task_id": "t1", "phase": "downloading"},
+    ]
+    assert snapshot["search"] == {
+        "job_id": "s1",
+        "channel": "@example",
+        "title": "Example",
+        "params": {"channel": "@example", "query": "video"},
+        "items": [{"src": "频道", "mid": 7, "name": "clip.mp4"}],
+        "meta": {"title": "Example", "n_video": 1},
+        "final": True,
+    }
+
+
+def test_events_snapshot_returns_detached_search_payloads():
+    api = _api_with_search_state()
+
+    snapshot = api.events_snapshot()
+    snapshot["search"]["items"][0]["name"] = "mutated.mp4"
+    snapshot["search"]["params"]["query"] = "mutated"
+
+    assert api._search_event_state["s1"]["items"][0]["name"] == "clip.mp4"
+    assert api._search_event_state["s1"]["params"]["query"] == "video"
+
+
+def test_events_snapshot_without_a_search_returns_null_search():
+    api = _api_with_search_state()
+    api._last_search_job_id = ""
+
+    assert api.events_snapshot()["search"] is None
