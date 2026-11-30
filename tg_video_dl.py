@@ -4263,7 +4263,9 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
 
     A .dl file is resumable only with a matching generation manifest. Each
     .partN.done record must also match that manifest, media identity, size,
-    part layout, and exact byte range. Legacy zero-byte markers are invalid.
+    part layout, and exact byte range. Legacy markers are invalid. Symlinks
+    and Windows reparse points are unlinked as links only; their targets are
+    never read, followed, or deleted.
     """
     folder = pathlib.Path(folder)
     name = ti["name"]
@@ -4282,45 +4284,56 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
         except OSError:
             return False
 
+    work_link = taskport.is_reparse_point(work)
+    meta_link = taskport.is_reparse_point(meta)
     if finished_ok:
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if work.exists() and _safe_remove(work):
+        if (work.exists() or work_link) and _safe_remove(work):
             work_removed += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
     if size == 0:
         return purged, trimmed, kept, work_removed
 
     nparts = -(-size // PART)
-    try:
-        work_ok = work.exists() and work.stat().st_size == size
-    except OSError:
+    if work_link:
+        if _safe_remove(work):
+            work_removed += 1
         work_ok = False
+    else:
+        try:
+            work_ok = work.is_file() and work.stat().st_size == size
+        except OSError:
+            work_ok = False
     if not work_ok:
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
 
     identity = _resume_identity(
         task, ti["msg"], ti.get("src", SRC_CHANNEL), name)
-    manifest = _read_resume_json(meta)
+    manifest = None if meta_link else _read_resume_json(meta)
     if not _resume_manifest_matches(
             manifest, identity, size, PART, nparts):
         # Missing/corrupt/foreign manifests invalidate every completion marker.
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
 
     for p in found:
+        if taskport.is_reparse_point(p):
+            if _safe_remove(p):
+                trimmed += 1
+            continue
         token = p.name[len(prefix):-len(".done")]
         if (not token.isdigit() or str(int(token)) != token
                 or int(token) >= nparts):
