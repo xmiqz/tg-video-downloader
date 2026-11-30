@@ -1729,16 +1729,19 @@ class Api:
         }
         with self._preview_lock:
             self._last_search_job_id = job_id
-            self._search_event_state = {
-                job_id: {
-                    "channel": str(params.get("channel") or ""),
-                    "title": str(params.get("channel") or ""),
-                    "params": safe_params,
-                    "items": [],
-                    "meta": {},
-                    "final": False,
-                }
+            self._search_event_state[job_id] = {
+                "channel": str(params.get("channel") or ""),
+                "title": str(params.get("channel") or ""),
+                "params": safe_params,
+                "items": [],
+                "meta": {},
+                "final": False,
             }
+            # Multiple browser tabs can have different active search jobs.
+            # Retain a small recent window for resync without unbounded copies.
+            while len(self._search_event_state) > 8:
+                oldest = next(iter(self._search_event_state))
+                self._search_event_state.pop(oldest, None)
         # The initial jobs.create() event precedes the search snapshot
         # registration above. Emit a second full job frame after registration
         # so a resync racing that tiny window can always rebuild the search UI.
@@ -2356,12 +2359,8 @@ class Api:
         jobs = self.jobs.snapshots()
         active = self.active_states()
         with self._preview_lock:
-            job_id = self._last_search_job_id
-            state = self._search_event_state.get(job_id)
-            if state is None:
-                search = None
-            else:
-                search = {
+            def _copy_search(job_id, state):
+                return {
                     "job_id": job_id,
                     "channel": state.get("channel", ""),
                     "title": state.get("title", ""),
@@ -2373,7 +2372,20 @@ class Api:
                     "meta": dict(state.get("meta") or {}),
                     "final": bool(state.get("final")),
                 }
-        return {"jobs": jobs, "active": active, "search": search}
+
+            searches = [
+                _copy_search(job_id, state)
+                for job_id, state in self._search_event_state.items()
+            ]
+            search = next(
+                (item for item in searches
+                 if item["job_id"] == self._last_search_job_id),
+                None,
+            )
+        return {
+            "jobs": jobs, "active": active,
+            "search": search, "searches": searches,
+        }
 
     def _clear_search_state(self):
         """Clear both legacy and resync search state after logout/session swap."""
