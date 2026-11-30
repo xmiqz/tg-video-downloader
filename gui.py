@@ -29,6 +29,7 @@ import uuid
 import host
 
 import tvd_task_application as task_application
+import tvd_models as model_types
 import tvd_job_application as job_application
 import taskport
 import tg_video_dl as core
@@ -2256,7 +2257,7 @@ class Api:
         return await job_application.scan_coro(
             job_id, cancel_event, task_id, params, deps=self._job_dependencies())
 
-    def editor_data(self, task_id, enrich=True, name_wide=None):
+    def editor_data(self, task_id, enrich=True, name_wide=None) -> model_types.EditorDataResponseDTO:
         """任务与全部条目（含 TG 消息原文、时长、日期）。
         enrich=True 时后台补全缺失 text/duration；回捞时传 False 仅取本地。"""
         t = self._load_one(task_id)
@@ -2294,10 +2295,10 @@ class Api:
                 "1", "true", "yes", "y", "on")
         else:
             wide = bool(name_wide)
-        items_out = []
+        items_out: list[model_types.TaskItemDTO] = []
         for ti in t["items"]:
             if str(ti.get("rename") or "").strip():
-                items_out.append(ti)
+                items_out.append(model_types.to_task_item_dto(ti))
                 continue
             it2 = dict(ti)
             sug = core.smart_name_for(ti.get("text", "") or "", q,
@@ -2305,7 +2306,7 @@ class Api:
                                       ti.get("ref_text"), wide=wide)
             if sug:
                 it2["rename"] = sug
-            items_out.append(it2)
+            items_out.append(model_types.to_task_item_dto(it2))
         return {
             "ok": True,
             "task": {
@@ -2319,7 +2320,7 @@ class Api:
                 "retries": t.get("params", {}).get("retries", ""),
             },
             "items": items_out,
-            "counts": core.task_counts(t),
+            "counts": model_types.to_task_counts_dto(core.task_counts(t)),
         }
 
     def editor_save(self, task_id, fields):
