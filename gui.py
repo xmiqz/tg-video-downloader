@@ -1727,11 +1727,14 @@ class Api:
             key: value for key, value in params.items()
             if key not in ("scan_token", "scan_group_info")
         }
-        active_search_ids = {
-            job["job_id"] for job in self.jobs.snapshots()
-            if job.get("kind") == "search"
-            and job.get("state") in ("queued", "running", "cancelling")
-        }
+        active_search_ids = {job_id}
+        jobs_snapshot = getattr(self.jobs, "snapshots", None)
+        if callable(jobs_snapshot):
+            active_search_ids.update(
+                job["job_id"] for job in jobs_snapshot()
+                if job.get("kind") == "search"
+                and job.get("state") in ("queued", "running", "cancelling")
+            )
         with self._preview_lock:
             # Some compatibility tests/embedders construct Api via __new__
             # and intentionally bypass __init__; lazily add the new fields.
