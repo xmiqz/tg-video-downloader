@@ -2765,6 +2765,28 @@ class Monitor:
                     e["samples"].pop(0)
             return True
 
+    async def reset_parts_to_completed(self, key, generation,
+                                       completed_parts=()):
+        """Discard unfinished ranges only if this run still owns the entry."""
+        now = time.monotonic()
+        completed = {int(index) for index in completed_parts}
+        async with self.lock:
+            e = self.order.get(key)
+            if e is None or e.get("_progress_generation") != generation:
+                return False
+            sizes = e.get("_progress_part_sizes", ())
+            if any(index < 0 or index >= len(sizes) for index in completed):
+                raise IndexError("completed part index is out of range")
+            parts = {
+                index: (size if index in completed else 0)
+                for index, size in enumerate(sizes)
+            }
+            e["_progress_parts"] = parts
+            e["done"] = sum(parts.values())
+            e["samples"] = [(now, e["done"])]
+            e["speed"] = 0.0
+            return True
+
     async def start(self, key):
         async with self.lock:
             e = self.order[key]
@@ -3445,8 +3467,8 @@ async def parallel_download(client, item, target, ctl, state=None):
             if mon:
                 # Only durable completed markers survive a stopped attempt;
                 # incomplete ranges are restarted from their original offset.
-                await mon.begin_parts(
-                    key, progress_generation, part_sizes, completed_parts)
+                await mon.reset_parts_to_completed(
+                    key, progress_generation, completed_parts)
             if cleanup_cancel is not None:
                 raise cleanup_cancel
         raise
