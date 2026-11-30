@@ -170,7 +170,7 @@ def test_tr2_websocket_survives_queue_overflow(tmp_path, monkeypatch):
             "/events", headers={"origin": "http://testserver"}
         ) as ws:
             ws.send_json({"token": "desk-token"})
-            assert ws.receive_json() == {"type": "auth_ok"}
+            assert ws.receive_json() == {"type": "auth_ok", "seq": 0}
             hub = app.state.hub
             assert hub is not None
             for index in range(server_app.EVENT_QUEUE_SIZE + 8):
