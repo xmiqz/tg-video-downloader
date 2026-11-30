@@ -7942,9 +7942,35 @@ async def item_manage_flow(client, task):
         else:
             for ti in task["items"]:
                 if item_key(ti) in keys:
-                    for p in glob.glob(os.path.join(task["folder"], ti["name"] + "*")):
+                    try:
+                        target = taskport.resolve_item_path(
+                            task["folder"], ti["name"])
+                    except ValueError:
+                        continue
+                    artifacts = [
+                        target,
+                        pathlib.Path(str(target) + ".dl"),
+                        pathlib.Path(str(target) + ".dl.meta"),
+                    ]
+                    marker_prefix = target.name + ".dl.part"
+                    try:
+                        with os.scandir(target.parent) as entries:
+                            artifacts.extend(
+                                pathlib.Path(entry.path) for entry in entries
+                                if entry.name.startswith(marker_prefix)
+                                and entry.name.endswith(".done")
+                            )
+                    except OSError:
+                        pass
+                    for artifact in artifacts:
                         try:
-                            os.remove(p)
+                            if taskport.is_reparse_point(artifact):
+                                if os.name == "nt" and artifact.is_dir():
+                                    os.rmdir(artifact)
+                                else:
+                                    os.remove(artifact)
+                            elif artifact.is_file():
+                                os.remove(artifact)
                         except OSError:
                             pass
             print(f"已移除 {remove_items(task, keys)} 个条目并删除文件")
@@ -7952,8 +7978,12 @@ async def item_manage_flow(client, task):
         n = 0
         for ti in task["items"]:
             if item_key(ti) in keys:
-                p = os.path.join(task["folder"], ti["name"])
-                if os.path.exists(p) and _open_path(p):
+                try:
+                    p = taskport.resolve_item_path(
+                        task["folder"], ti["name"])
+                except ValueError:
+                    continue
+                if p.exists() and _open_path(str(p)):
                     n += 1
         print(f"已尝试打开 {n} 个文件")
     pause()
