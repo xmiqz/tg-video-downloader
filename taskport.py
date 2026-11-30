@@ -259,14 +259,30 @@ def _unique_id(base, taken):
     return cand
 
 
-def materialize(parsed, root, *, new_task_id, now=None):
+def materialize(parsed, root, *, new_task_id, now=None, id_exists=None):
     """Build saveable task dicts from a parsed bundle.
 
     ``new_task_id`` is injected so ids stay collision-free per instance.
     ``root`` is this instance's download root; folders are re-anchored under
     it. Nothing from the source machine's absolute paths survives.
     """
-    stamp = new_task_id()
+    # IDs are unique within the bundle and checked against the persistent
+    # task store when the caller supplies id_exists. Retry the whole stamp so
+    # split-task suffixes are checked as one reservation set.
+    id_count = len(parsed)
+    stamp = None
+    for _attempt in range(100):
+        candidate = str(new_task_id())
+        candidate_ids = [
+            candidate if id_count == 1 else f"{candidate}_{n}"
+            for n in range(1, id_count + 1)
+        ]
+        if (id_exists is None
+                or not any(id_exists(tid) for tid in candidate_ids)):
+            stamp = candidate
+            break
+    if stamp is None:
+        raise ValueError("无法分配不冲突的任务 ID，请重试")
     taken = set()
     out = []
     created = (now or time.strftime)("%Y-%m-%d %H:%M:%S")
