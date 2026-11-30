@@ -2935,6 +2935,123 @@ def _ctl_or_abort(ctl, state):
     return None
 
 
+RESUME_MANIFEST_VERSION = 1
+
+
+def _resume_identity(task, msg_id, src, name):
+    """Stable task/media identity for a resumable temporary download."""
+    task = task if isinstance(task, dict) else {}
+    try:
+        msg_id = int(msg_id)
+    except (TypeError, ValueError):
+        msg_id = str(msg_id)
+    return {
+        "task_id": str(task.get("id") or ""),
+        "channel": str(task.get("channel") or ""),
+        "source": str(src or SRC_CHANNEL),
+        "message_id": msg_id,
+        "name": os.path.basename(str(name)),
+    }
+
+
+def _resume_manifest_payload(identity, size, part_size, part_count,
+                             generation):
+    return {
+        "version": RESUME_MANIFEST_VERSION,
+        "generation": generation,
+        "identity": identity,
+        "size": size,
+        "part_size": part_size,
+        "part_count": part_count,
+    }
+
+
+def _resume_manifest_matches(manifest, identity, size, part_size,
+                             part_count):
+    if not isinstance(manifest, dict):
+        return False
+    generation = manifest.get("generation")
+    return (
+        manifest.get("version") == RESUME_MANIFEST_VERSION
+        and isinstance(generation, str)
+        and len(generation) == 32
+        and all(c in "0123456789abcdef" for c in generation)
+        and manifest.get("identity") == identity
+        and manifest.get("size") == size
+        and manifest.get("part_size") == part_size
+        and manifest.get("part_count") == part_count
+    )
+
+
+def _resume_marker_payload(manifest, part_index, offset, length):
+    return {
+        "version": RESUME_MANIFEST_VERSION,
+        "generation": manifest["generation"],
+        "identity": manifest["identity"],
+        "size": manifest["size"],
+        "part_size": manifest["part_size"],
+        "part_count": manifest["part_count"],
+        "part_index": part_index,
+        "offset": offset,
+        "length": length,
+    }
+
+
+def _read_resume_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return None
+
+
+def _write_resume_json(path, payload):
+    """Write a small resume record durably; partial JSON is rejected on read."""
+    with open(path, "w", encoding="utf-8") as stream:
+        json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
+                  separators=(",", ":"))
+        stream.write("\\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _remove_resume_file(path):
+    try:
+        os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
+def _prepare_resume_state(work, ranges, identity, size):
+    """Validate the .dl generation or start a fresh generation safely."""
+    meta_path = work + ".meta"
+    part_count = len(ranges)
+    try:
+        work_ok = os.path.isfile(work) and os.path.getsize(work) == size
+    except OSError:
+        work_ok = False
+    manifest = _read_resume_json(meta_path) if work_ok else None
+    if not _resume_manifest_matches(
+            manifest, identity, size, PART, part_count):
+        # Old zero-byte markers, markers from another media item, and markers
+        # from a previous .dl incarnation are never trusted in a new generation.
+        for idx in range(part_count):
+            _remove_resume_file(f"{work}.part{idx}.done")
+        if not work_ok:
+            _remove_resume_file(meta_path)
+            with open(work, "wb") as stream:
+                stream.truncate(size)
+                stream.flush()
+                os.fsync(stream.fileno())
+        generation = os.urandom(16).hex()
+        manifest = _resume_manifest_payload(
+            identity, size, PART, part_count, generation)
+        _write_resume_json(meta_path, manifest)
+    return manifest
+
+
 async def parallel_download(client, item, target, ctl, state=None):
     """断点续传：完成的分片写一个零字节 .partN.done 标记；重试时只下
     未完成分片（未完成分片从头覆盖重下）。
@@ -2947,24 +3064,35 @@ async def parallel_download(client, item, target, ctl, state=None):
     ranges = [(off, min(PART, size - off)) for off in range(0, size, PART)]
     sem = asyncio.Semaphore(CONCURRENT)
 
-    # 下载写入 .dl 临时文件，完成后才改名为成品，避免半成品被误判
+    # 下载写入 .dl 临时文件，完成后才改名为成品，避免半成品被误判。
+    # 每个 .dl 有独立 generation；旧版零字节标记或与当前任务/媒体/
+    # 大小/分片布局不匹配的标记一律失效，避免新预分配文件继承旧完成态。
     work = target + ".dl"
-    if not (os.path.exists(work) and os.path.getsize(work) == size):
-        with open(work, "wb") as f:
-            f.truncate(size)
+    task = getattr((state or {}).get("session"), "task", None)
+    identity = _resume_identity(
+        task, msg.id, item.get("src", SRC_CHANNEL), target)
+    manifest = _prepare_resume_state(work, ranges, identity, size)
 
-    # 续传：统计已完成分片的字节，作为面板初始进度（不计入下载速度）
+    # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
+    completed_parts = set()
     already = 0
-    for i, (_, ln) in enumerate(ranges):
-        if os.path.exists(f"{work}.part{i}.done"):
+    for i, (off, ln) in enumerate(ranges):
+        mark = f"{work}.part{i}.done"
+        if not os.path.exists(mark):
+            continue
+        expected = _resume_marker_payload(manifest, i, off, ln)
+        if _read_resume_json(mark) == expected:
+            completed_parts.add(i)
             already += ln
+        else:
+            _remove_resume_file(mark)
     if mon:
         await mon.seed(key, already)
         await mon.start(key)
 
     async def grab(off, ln, idx):
         mark = f"{work}.part{idx}.done"
-        if os.path.exists(mark):
+        if idx in completed_parts:
             return
         got = 0
         reset = 0               # T24 停滞重置计数（每代新迭代器超时 +1）
@@ -3065,6 +3193,10 @@ async def parallel_download(client, item, target, ctl, state=None):
                         if got >= ln:
                             complete = True
                             break
+                    if complete:
+                        # A completion marker must never outrun the shard data.
+                        f.flush()
+                        os.fsync(f.fileno())
                 if net_down:
                     continue            # 外层 while 头：断网轮询等待
                 if complete:
@@ -3072,8 +3204,9 @@ async def parallel_download(client, item, target, ctl, state=None):
                 # 停滞重置分支：got < ln 且非断网 → 外层循环重新取迭代器
         if got < ln:
             raise IOError(f"分片 {idx} 不完整")
-        # 零字节完成标记
-        open(mark, "wb").close()
+        # 只有分片数据 flush+fsync 成功后才持久化带代次的完成记录。
+        _write_resume_json(
+            mark, _resume_marker_payload(manifest, idx, off, ln))
 
     # Keep explicit ownership of every shard task. asyncio.gather() propagates
     # the first child exception but does not cancel its siblings; without this
@@ -3107,12 +3240,10 @@ async def parallel_download(client, item, target, ctl, state=None):
         raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
-    for i in range(len(ranges)):
-        try:
-            os.remove(f"{work}.part{i}.done")
-        except OSError:
-            pass
     os.replace(work, target)   # 原子改名，成品落位
+    for i in range(len(ranges)):
+        _remove_resume_file(f"{work}.part{i}.done")
+    _remove_resume_file(work + ".meta")
 
 
 async def simple_download(client, item, target, ctl, state=None):
