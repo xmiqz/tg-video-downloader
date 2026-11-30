@@ -20,6 +20,66 @@ import time
 BUNDLE_VERSION = 1
 EXPORT_LIMIT_ITEMS = 5000
 
+_WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+_WINDOWS_FORBIDDEN = set('<>:"/\\\\|?*')
+
+
+def validate_media_filename(name):
+    """Reject unsafe media basenames on every supported OS.
+
+    Bundle filenames are treated as portable Windows/POSIX basenames. We
+    reject rather than sanitize so an imported task cannot silently change
+    which media file it refers to.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("媒体文件名不能为空")
+    if name in (".", "..") or "\\x00" in name:
+        raise ValueError("媒体文件名无效")
+    if name[-1] in (" ", "."):
+        raise ValueError("媒体文件名不能以空格或句点结尾")
+    if any(ord(ch) < 32 or ch in _WINDOWS_FORBIDDEN for ch in name):
+        raise ValueError("媒体文件名包含路径分隔符或平台禁用字符")
+    stem = name.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED:
+        raise ValueError("媒体文件名使用了平台保留设备名称")
+    return name
+
+
+def _is_reparse_point(path):
+    p = pathlib.Path(path)
+    if p.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction and isjunction(str(p)))
+
+
+def validate_media_target(folder, name):
+    """Return a resolved target, rejecting traversal and symlinked parents.
+
+    Policy: media targets may not traverse symlinks/junctions in the selected
+    folder path, and an existing target may not itself be a symlink. The
+    caller revalidates immediately before handing the path to the downloader.
+    """
+    validate_media_filename(name)
+    raw_folder = pathlib.Path(folder).expanduser().absolute()
+    current = pathlib.Path(raw_folder.anchor)
+    for part in raw_folder.parts[1:]:
+        current = current / part
+        if current.exists() and _is_reparse_point(current):
+            raise ValueError("下载目录包含符号链接或重解析点，已拒绝写入")
+    root = raw_folder.resolve(strict=False)
+    target = root / name
+    resolved = target.resolve(strict=False)
+    if resolved.parent != root or resolved.name != name:
+        raise ValueError("媒体目标路径越界")
+    if target.exists() and _is_reparse_point(target):
+        raise ValueError("媒体目标不能是符号链接或重解析点")
+    return resolved
+
 
 def _norm(p):
     return str(pathlib.Path(str(p or "")).as_posix())
@@ -129,7 +189,8 @@ def parse_bundle(payload):
             items.append({
                 "msg": msg,
                 "size": ti.get("size", 0),
-                "name": str(ti.get("name") or ""),
+                "name": validate_media_filename(
+                    str(ti.get("name") or "")),
                 "date": str(ti.get("date") or ""),
                 "status": "pending",     # 导入后一律重新下载
                 "src": str(ti.get("src") or ""),
