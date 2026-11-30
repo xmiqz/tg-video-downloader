@@ -159,6 +159,7 @@ function boot() {
 
   const BACKOFF_START = 500;      // 首次重连等待
   const BACKOFF_MAX = 10000;      // 退避封顶 10s
+  const EVENT_BUFFER_LIMIT = 512; // 重同步期间的有界事件缓冲
   let backoff = BACKOFF_START;
   let stopped = false;            // 页面卸载即停止重连
   let reconnectTimer = 0;
@@ -175,6 +176,92 @@ function boot() {
     if (stopped) return;
     const ws = new WebSocket(wsUrl);
     let authed = false;
+    let sequenced = false;
+    let lastSeq = 0;
+    let resyncing = false;
+    let pendingEvents = [];
+    let pendingOverflow = false;
+
+    function bufferEvent(msg) {
+      if (pendingEvents.length < EVENT_BUFFER_LIMIT) {
+        pendingEvents.push(msg);
+      } else {
+        // The next snapshot is authoritative; if the local buffer also
+        // overflows, immediately request a newer snapshot after applying it.
+        pendingOverflow = true;
+        pendingEvents = [];
+      }
+    }
+
+    function requestResync() {
+      if (!authed || !sequenced || resyncing) return;
+      resyncing = true;
+      try {
+        ws.send(JSON.stringify({ type: "resync" }));
+      } catch (e) {
+        try { ws.close(); } catch (_ignored) {}
+      }
+    }
+
+    function applyEvent(msg) {
+      const seq = Number(msg && msg.seq);
+      if (!Number.isSafeInteger(seq) || seq <= 0) {
+        requestResync();
+        return;
+      }
+      if (seq <= lastSeq) return; // 重复/迟到消息
+      if (seq !== lastSeq + 1) {
+        bufferEvent(msg);
+        requestResync();
+        return;
+      }
+      lastSeq = seq;
+      dispatchEvent(msg);
+    }
+
+    function applySnapshot(msg) {
+      const seq = Number(msg && msg.seq);
+      if (!Number.isSafeInteger(seq) || seq < lastSeq) {
+        resyncing = false;
+        requestResync();
+        return;
+      }
+
+      const snapshot = msg.snapshot && typeof msg.snapshot === "object"
+        ? msg.snapshot : {};
+      lastSeq = seq;
+      window.__TVG_LAST_STATE_SNAPSHOT = snapshot;
+      window.dispatchEvent(
+        new CustomEvent("tg:state_snapshot", { detail: snapshot }));
+
+      const mustRetry = msg.overflow === true || pendingOverflow;
+      resyncing = false;
+      if (mustRetry) {
+        pendingEvents = [];
+        pendingOverflow = false;
+        requestResync();
+        return;
+      }
+
+      const buffered = pendingEvents.slice().sort(function (a, b) {
+        return Number(a.seq) - Number(b.seq);
+      });
+      pendingEvents = [];
+      for (let i = 0; i < buffered.length; i++) {
+        const event = buffered[i];
+        const eventSeq = Number(event && event.seq);
+        if (!Number.isSafeInteger(eventSeq) || eventSeq <= lastSeq) continue;
+        if (eventSeq !== lastSeq + 1) {
+          for (let j = i; j < buffered.length; j++) {
+            bufferEvent(buffered[j]);
+          }
+          requestResync();
+          return;
+        }
+        lastSeq = eventSeq;
+        dispatchEvent(event);
+      }
+    }
 
     ws.addEventListener("open", () => {
       // 连上后首消息必须是鉴权
@@ -192,6 +279,11 @@ function boot() {
         if (msg && msg.type === "auth_ok") {
           authed = true;
           backoff = BACKOFF_START; // 鉴权成功，退避复位
+          sequenced = Number.isSafeInteger(msg.seq) && msg.seq >= 0;
+          if (sequenced) {
+            lastSeq = msg.seq;
+            requestResync(); // 每次连接/重连都先取完整状态基线
+          }
           console.info("[bridge] WS 已连接并通过鉴权");
         } else {
           // 鉴权阶段收到非 auth_ok：关闭后走重连
@@ -199,7 +291,25 @@ function boot() {
         }
         return;
       }
-      dispatchEvent(msg);
+
+      if (msg && msg.type === "state_snapshot") {
+        if (sequenced) applySnapshot(msg);
+        return;
+      }
+      if (msg && msg.type === "resync_required") {
+        requestResync();
+        return;
+      }
+      if (msg && typeof msg.event === "string") {
+        if (!sequenced) {
+          // 兼容仍在运行的旧服务端：旧包络没有序列号。
+          dispatchEvent(msg);
+        } else if (resyncing) {
+          bufferEvent(msg);
+        } else {
+          applyEvent(msg);
+        }
+      }
     });
 
     ws.addEventListener("error", () => {
