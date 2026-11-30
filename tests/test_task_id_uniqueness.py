@@ -46,6 +46,8 @@ def test_new_task_id_has_timestamp_and_high_entropy_suffix(tmp_path, monkeypatch
 
 
 def test_new_task_id_is_unique_across_processes(tmp_path):
+    # Each worker has its own in-memory reservation set; uniqueness here must
+    # come from the cross-process random component, not a shared Python lock.
     with ProcessPoolExecutor(
         max_workers=4,
         mp_context=multiprocessing.get_context("spawn"),
