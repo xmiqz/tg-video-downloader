@@ -889,3 +889,51 @@ def test_terminal_task_application_prepares_first_batch(tmp_path):
     assert len(tasks) == 2 and first == todo[:1]
     assert saved == [("1", {"force": True}), ("2", {"force": True})]
     assert (tmp_path / "title").is_dir()
+
+
+def test_typed_item_transitions_preserve_wire_format():
+    import json
+    from tvd_models import ItemStatus, transition_item
+
+    item = {"msg": 1, "name": "中文.mp4", "size": 4, "status": "pending"}
+    transition_item(item, ItemStatus.DONE, cause="download")
+    assert type(item["status"]) is str
+    assert json.loads(json.dumps(item)) == item
+    with pytest.raises(ValueError):
+        transition_item(item, "paused", cause="download")
+    with pytest.raises(ValueError):
+        transition_item(item, "failed", cause="manual")
+    assert item["status"] == "done"
+    transition_item(item, "pending", cause="manual")
+    assert item["status"] == "pending"
+
+
+def test_typed_storage_rejects_unknown_status_without_rewriting(tmp_path):
+    import json
+
+    path = tmp_path / "one.json"
+    item = {"msg": 1, "name": "中文.mp4", "size": 0, "status": "downloading"}
+    task = {"id": "one", "items": [item], "future_metadata": {"x": 1}}
+    raw = json.dumps(task, ensure_ascii=False).encode("utf-8")
+    path.write_bytes(raw)
+    result, reason, detail, _ = storage._read_task_payload(
+        path, "one", schema_version=1)
+    assert result == task and reason is None
+    assert path.read_bytes() == raw
+    item["status"] = "invented"
+    raw = json.dumps(task, ensure_ascii=False).encode("utf-8")
+    path.write_bytes(raw)
+    result, reason, detail, _ = storage._read_task_payload(
+        path, "one", schema_version=1)
+    assert result is None and reason == "invalid_item"
+    assert "status" in detail and path.read_bytes() == raw
+
+
+def test_typed_phase_table_rejects_terminal_and_unknown_edges():
+    from tvd_models import SessionPhase, phase_transition_ok
+
+    assert phase_transition_ok(SessionPhase.PREPARING, SessionPhase.DISK_CHECK)
+    assert phase_transition_ok("downloading", "flood_wait")
+    assert not phase_transition_ok("done", "downloading")
+    assert not phase_transition_ok("preparing", "done")
+    assert not phase_transition_ok("invalid", "downloading")

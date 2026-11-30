@@ -1,4 +1,6 @@
 """Telegram task message retrieval and reference refresh, with storage callbacks."""
+from tvd_models import Task, SessionSnapshot, transition_item
+
 import asyncio
 from dataclasses import dataclass
 from typing import Callable
@@ -165,7 +167,7 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
         # 消息确认可取，立即把状态重置为 pending 并清错，否则下载全程
         # 任务库仍把它算作失败
         if ti["status"] != "pending" or ti.get("error"):
-            ti["status"] = "pending"
+            transition_item(ti, "pending", cause="fetch")
             ti.pop("error", None)
             dirty = True
         if actual_size and actual_size != ti.get("size"):
@@ -192,7 +194,7 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
             for ti in grp:
                 m = remote.get(ti["msg"])
                 if m is None or not m.document:
-                    ti["status"] = "failed"
+                    transition_item(ti, "failed", cause="fetch")
                     ti["error"] = "消息已删除或无权访问"
                     dirty = True
                     if progress:

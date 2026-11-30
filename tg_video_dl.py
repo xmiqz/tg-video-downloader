@@ -62,6 +62,7 @@ import tvd_storage as task_storage
 import tvd_reconcile as reconcile_service
 import tvd_files as file_service
 import tvd_config as config_service
+import tvd_models as model_types
 import tvd_task_application as task_application
 import tvd_application as application_service
 import tvd_persistence as persistence_service
@@ -1245,31 +1246,11 @@ def phase_text(phase, detail=""):
 # 合法阶段转移表（§3.1）：任意非终态可进 aborted；worker/feeder 致命
 # 错误进 error；flood_wait 自 fetching/downloading 进、leave 回原阶段；
 # refreshing 仅自 downloading 进、leave 回 downloading。
-_PHASE_NEXT = {
-    "preparing": frozenset({"disk_check", "error", "aborted"}),
-    # done 仅是"零记录/空计划的正常收尾"边：fetching 一批记录都没入队
-    # （全部条目已删除）或空 planned 直接结束；不得再放宽其它边。
-    "disk_check": frozenset(
-        {"reconciling", "fetching", "downloading", "done", "error", "aborted"}),
-    "reconciling": frozenset(
-        {"fetching", "downloading", "error", "aborted"}),
-    "fetching": frozenset(
-        {"downloading", "flood_wait", "done", "error", "aborted"}),
-    "downloading": frozenset(
-        {"refreshing", "flood_wait", "done", "error", "aborted"}),
-    "refreshing": frozenset({"downloading", "error", "aborted"}),
-    "flood_wait": frozenset({"fetching", "downloading", "error", "aborted"}),
-    "done": frozenset(),
-    "aborted": frozenset(),
-    "error": frozenset(),
-}
+_PHASE_NEXT = model_types._PHASE_NEXT
 
 
 def phase_transition_ok(old, new):
-    """阶段转移是否合法（TR-49.1 状态机校验表同源）。"""
-    if old in PHASE_TERMINAL:
-        return False
-    return new in _PHASE_NEXT.get(old, frozenset())
+    return model_types.phase_transition_ok(old, new)
 
 
 class Monitor:
@@ -2577,7 +2558,7 @@ def reconcile_task(task):
         reconcile_artifacts=_reconcile_artifacts)
 
 
-def task_counts(task):
+def task_counts(task: model_types.Task):
     c = {"total": len(task["items"]), "done": 0, "exists": 0,
          "pending": 0, "failed": 0, "skipped": 0,
          "total_bytes": 0, "done_bytes": 0}
@@ -2602,7 +2583,7 @@ def doc_duration(doc):
     return 0
 
 
-def make_task_item(record):
+def make_task_item(record) -> model_types.TaskItem:
     m = record["msg"]
     return {
         "msg": m.id, "size": record["size"], "name": record["name"],
@@ -2616,7 +2597,7 @@ def make_task_item(record):
     }
 
 
-def item_key(ti):
+def item_key(ti: model_types.TaskItem) -> tuple[str, int]:
     return (ti.get("src", SRC_CHANNEL), ti["msg"])
 
 
@@ -2657,7 +2638,7 @@ def chunk_task_items(items):
     return chunks
 
 
-def build_task_dicts(channel, title, params, folder, items, stamp=None):
+def build_task_dicts(channel, title, params, folder, items, stamp=None) -> list[model_types.Task]:
     """生成一个或按规则拆分后的多个任务字典；调用方负责 create_task。
     items 为已构造好的任务条目（make_task_item 的产物）。"""
     chunks = chunk_task_items(items) if task_should_split(items) else [items]
@@ -2690,7 +2671,7 @@ def build_task_dicts(channel, title, params, folder, items, stamp=None):
     return out
 
 
-def find_item(task, key):
+def find_item(task: model_types.Task, key: tuple[str, int]) -> model_types.TaskItem | None:
     src, mid = key
     for ti in task["items"]:
         if ti["msg"] == mid and ti.get("src", SRC_CHANNEL) == src:
@@ -2876,7 +2857,7 @@ def set_item_status(task, key, status):
     ti = find_item(task, key)
     if ti is None or status not in ("pending", "skipped"):
         return False
-    ti["status"] = status
+    model_types.transition_item(ti, status, cause="manual")
     ti.pop("error", None)
     save_task(task, force=True)
     return True
@@ -2890,7 +2871,7 @@ def set_items_status(task, keys, status):
     n = 0
     for ti in task["items"]:
         if item_key(ti) in ks:
-            ti["status"] = status
+            model_types.transition_item(ti, status, cause="manual")
             ti.pop("error", None)
             n += 1
     if n:

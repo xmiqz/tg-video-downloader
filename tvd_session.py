@@ -1,4 +1,6 @@
 """Download session state and circuit breaker, independent of engine globals."""
+from tvd_models import Task, SessionSnapshot, transition_item
+
 import asyncio
 import collections
 import time
@@ -27,7 +29,7 @@ class SessionHooks:
 class DownloadSession:
     """单个任务的下载会话：独立监控/调度/控制。不同任务各一个，互不干扰。"""
 
-    def __init__(self, task, mon, loop, *, policy, hooks):
+    def __init__(self, task: Task, mon, loop, *, policy, hooks):
         self._policy = policy
         self._hooks = hooks
         self.task = task
@@ -103,7 +105,7 @@ class DownloadSession:
         async def _do():
             ti = self._hooks.find_item(self.task, key)
             if ti is not None and ti["status"] != "pending":
-                ti["status"] = "pending"
+                transition_item(ti, "pending", cause="resume")
                 ti.pop("error", None)
                 self._hooks.save_task(self.task, force=True)
             mode = rec.get("_mode") or (
@@ -138,7 +140,7 @@ class DownloadSession:
         await self.mon.remove(key)
         self.wake.set()
 
-    def state(self):
+    def state(self) -> SessionSnapshot:
         snap = self.mon.snapshot_json()
         c = self._hooks.task_counts(self.task)
         snap["task_id"] = self.task_id
@@ -212,7 +214,7 @@ class DownloadSession:
                 fail_key = self._hold_key(fail_rec, fail_rec)
                 ti = self._hooks.find_item(self.task, fail_key)
                 if ti is not None and ti.get("status") == "failed":
-                    ti["status"] = "pending"
+                    transition_item(ti, "pending", cause="resume")
                     ti.pop("error", None)
                 try:
                     await self.mon.restart(fail_key, keep_done=True)
