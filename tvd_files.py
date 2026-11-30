@@ -373,3 +373,41 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
     finally:
         with move_lock:
             moving_tasks.discard(tid)
+
+
+def remove_task_media(task, keys, *, item_key, remove_items):
+    """Best-effort local media and resume-artifact removal, then update task."""
+    for ti in task["items"]:
+        if item_key(ti) in keys:
+            try:
+                target = taskport.resolve_item_path(
+                    task["folder"], ti["name"])
+            except ValueError:
+                continue
+            artifacts = [
+                target,
+                pathlib.Path(str(target) + ".dl"),
+                pathlib.Path(str(target) + ".dl.meta"),
+            ]
+            marker_prefix = target.name + ".dl.part"
+            try:
+                with os.scandir(target.parent) as entries:
+                    artifacts.extend(
+                        pathlib.Path(entry.path) for entry in entries
+                        if entry.name.startswith(marker_prefix)
+                        and entry.name.endswith(".done")
+                    )
+            except OSError:
+                pass
+            for artifact in artifacts:
+                try:
+                    if taskport.is_reparse_point(artifact):
+                        if os.name == "nt" and artifact.is_dir():
+                            os.rmdir(artifact)
+                        else:
+                            os.remove(artifact)
+                    elif artifact.is_file():
+                        os.remove(artifact)
+                except OSError:
+                    pass
+    return remove_items(task, keys)
