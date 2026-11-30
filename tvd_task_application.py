@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from typing import Callable
 
 import taskport
+from tvd_models import (
+    TaskDetailResponseDTO, TaskExportableDTO, TaskSummaryDTO,
+    to_task_counts_dto, to_task_dto,
+)
 
 
 @dataclass(frozen=True)
@@ -92,8 +96,8 @@ def item_action(task_id, action, keys, *, deps):
     return {"ok": True, "changed": changed}
 
 
-def list_tasks(*, deps):
-    out = []
+def list_tasks(*, deps) -> list[TaskSummaryDTO]:
+    out: list[TaskSummaryDTO] = []
     for t in deps.load_tasks():
         c = deps.task_counts(t)
         out.append({
@@ -113,7 +117,7 @@ def list_tasks(*, deps):
     return out
 
 
-def get_task(task_id, *, deps):
+def get_task(task_id, *, deps) -> TaskDetailResponseDTO:
     # T53b：按 id 直读单个任务（deps.load_task 单文件读），不再
     # 全目录解析——滑层 2s 轮询的每次拍打都是这条热路径（与
     # resume_task 的 T49 单读语义一致；坏文件/不存在/穿越 id
@@ -121,8 +125,11 @@ def get_task(task_id, *, deps):
     t = deps.load_task(task_id)
     if t is None or t.get("id") != task_id:
         return {"ok": False, "error": "任务不存在"}
-    return {"ok": True, "task": t,
-            "counts": deps.task_counts(t)}
+    return {
+        "ok": True,
+        "task": to_task_dto(t),
+        "counts": to_task_counts_dto(deps.task_counts(t)),
+    }
 
 
 def delete_task(task_id, *, deps):
@@ -248,9 +255,9 @@ def items_file_info(task_id, *, deps):
     return {"ok": True, "items": out}
 
 
-def tasks_exportable(*, deps):
+def tasks_exportable(*, deps) -> list[TaskExportableDTO]:
     """List tasks the user can pick for export."""
-    out = []
+    out: list[TaskExportableDTO] = []
     for t in deps.load_tasks():
         items = t.get("items") or []
         out.append({
