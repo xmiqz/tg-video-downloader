@@ -115,9 +115,10 @@ function boot() {
   async function rpc(method, args, options) {
     const name = String(method);
     const opts = options && typeof options === "object" ? options : {};
+    const methodTimeout = Object.prototype.hasOwnProperty.call(
+      RPC_TIMEOUTS_MS, name) ? RPC_TIMEOUTS_MS[name] : RPC_TIMEOUT_DEFAULT_MS;
     const timeoutMs = opts.timeoutMs === undefined
-      ? (RPC_TIMEOUTS_MS[name] || RPC_TIMEOUT_DEFAULT_MS)
-      : Number(opts.timeoutMs);
+      ? methodTimeout : Number(opts.timeoutMs);
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       throw new TypeError("timeoutMs 必须是正数");
     }
