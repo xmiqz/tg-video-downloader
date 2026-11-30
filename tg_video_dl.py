@@ -93,6 +93,7 @@ SHARD_RESET_MAX = 3        # 单分片/单次 parallel_download 的累计停滞�
 SHARD_STALL_BACKOFF = (1.0, 3.0, 6.0)   # 每次停滞重置前的退避基准（±15% jitter）
 NET_POLL_SECS = 2.0        # 断网轮询间隔（生产 2s；测试 monkeypatch 即退）
 SIMPLE_TIMEOUT_SECS = 1800 # simple_download 总超时（断网期间暂停计时）
+TASK_SCHEMA_VERSION = 1   # 缺少 schema_version 的旧任务按 v1 读取
 SPEED_WIN_SEC = 10.0       # 总速度滑动窗口：统计最近 10 秒下载量，每秒更新
 # T50 目录搬运跨卷分块大小。依据：单搬运线程内存上限 ≤4 MiB；4 MiB 在
 # 10 MB/s 慢速 U 盘上单块约 0.4s，满足作业帧 ≤500ms 节拍预算；NVMe/SSD
@@ -4346,6 +4347,7 @@ import copy as _copy
 import atexit as _atexit
 
 _PERSIST_LOCK = threading.Lock()        # 保护下方全部 _PERSIST_* 状态
+_PERSIST_IO_LOCK = threading.RLock()    # 串行化任务文件写入、恢复与删除
 _PERSIST_PENDING = {}                  # task_id -> (snapshot, seq, force)
 _PERSIST_WINDOW = {}                   # task_id -> 合并窗口截止（monotonic）
 _PERSIST_WRITTEN = {}                  # task_id -> 已写 seq（同步等待用）
@@ -4481,7 +4483,7 @@ def _bak_rotate(path, tid):
         shutil.copyfile(path, b1)
 
 
-def _persist_write_one(task, force):
+def _persist_write_one_locked(task, force):
     """单任务原子落盘：json.dumps 预检 → 写 .tmp(flush+fsync) →
     os.replace 12×25ms → replace 成功后再轮转备份。返回是否成功。"""
     path = task_file_path(task)
@@ -4538,6 +4540,11 @@ def _persist_write_one(task, force):
     global _PERSIST_REPLACE_COUNT
     _PERSIST_REPLACE_COUNT += 1
     return ok
+
+
+def _persist_write_one(task, force):
+    with _PERSIST_IO_LOCK:
+        return _persist_write_one_locked(task, force)
 
 
 def create_task(task):
@@ -4643,19 +4650,139 @@ def _persist_flush_on_exit():
 _atexit.register(_persist_flush_on_exit)
 
 
+def _read_task_payload(path, expected_id):
+    """Read and validate one task file; missing schema_version means legacy v1."""
+    try:
+        raw = pathlib.Path(path).read_bytes()
+        task = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+        return None, "parse_error", type(exc).__name__, None
+    if (not isinstance(task, dict) or not task.get("id")
+            or not isinstance(task.get("items"), list)):
+        return None, "invalid_shape", None, raw
+    if task.get("id") != expected_id:
+        return None, "id_mismatch", task.get("id"), raw
+    version = task.get("schema_version", 1)
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None, "invalid_version", version, raw
+    if version > TASK_SCHEMA_VERSION:
+        return None, "future_version", version, raw
+    if version != TASK_SCHEMA_VERSION:
+        return None, "incompatible_version", version, raw
+    return task, None, None, raw
+
+
+def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None):
+    """Restore the newest valid backup without overwriting the damaged original."""
+    path = pathlib.Path(path)
+    if main_reason == "future_version":
+        _persist_log(
+            f"recovery_skipped id={expected_id} reason=future_version "
+            f"version={main_detail}")
+        return None
+    for suffix in (".bak1", ".bak2", ".bak3"):
+        backup = pathlib.Path(str(path) + suffix)
+        if not backup.exists():
+            continue
+        try:
+            is_reparse = taskport.is_reparse_point(backup)
+        except ValueError:
+            _persist_log(
+                f"backup_reject id={expected_id} source={suffix} "
+                "reason=path_check_error")
+            continue
+        if is_reparse:
+            _persist_log(
+                f"backup_reject id={expected_id} source={suffix} "
+                "reason=reparse_point")
+            continue
+        task, reason, detail, raw = _read_task_payload(backup, expected_id)
+        if task is None:
+            _persist_log(
+                f"backup_reject id={expected_id} source={suffix} "
+                f"reason={reason} detail={detail or '-'}")
+            # A newer writer's backup is evidence of a future schema. Do not
+            # fall back to an older snapshot and silently downgrade the task.
+            if reason == "future_version":
+                _persist_log(
+                    f"recovery_skipped id={expected_id} "
+                    f"reason=future_backup_version version={detail}")
+                return None
+            continue
+
+        preserved = None
+        temp = path.with_name(
+            f".{path.name}.{uuid.uuid4().hex}.restore.tmp")
+        try:
+            if os.path.lexists(path):
+                preserved = path.with_name(
+                    f"{path.name}.corrupt-{uuid.uuid4().hex}")
+                # Preserve the exact damaged bytes before replacing the main file.
+                shutil.copy2(path, preserved)
+            with open(temp, "xb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        except OSError as exc:
+            try:
+                os.remove(temp)
+            except OSError:
+                pass
+            _persist_log(
+                f"recovery_error id={expected_id} source={suffix} "
+                f"exc={type(exc).__name__}")
+            return None
+
+        preserved_name = preserved.name if preserved is not None else "-"
+        _persist_log(
+            f"recovered id={expected_id} source={suffix} "
+            f"preserved={preserved_name}")
+        return task
+
+    _persist_log(
+        f"recovery_unavailable id={expected_id} reason={main_reason}")
+    return None
+
+
+def _load_task_path_locked(path, expected_id):
+    path = pathlib.Path(path)
+    try:
+        is_reparse = taskport.is_reparse_point(path)
+    except ValueError:
+        _persist_log(
+            f"load_reject id={expected_id} reason=path_check_error")
+        return None
+    if is_reparse:
+        _persist_log(
+            f"load_reject id={expected_id} reason=reparse_point")
+        return None
+    task, reason, detail, _raw = _read_task_payload(path, expected_id)
+    if task is not None:
+        return task
+    _persist_log(
+        f"load_invalid id={expected_id} reason={reason} "
+        f"detail={detail or '-'}")
+    return _recover_task_from_backups(
+        path, expected_id, reason, detail)
+
+
+def _load_task_path(path, expected_id):
+    # Recovery must not race a writer rotating backups or a delete operation.
+    with _PERSIST_IO_LOCK:
+        return _load_task_path_locked(path, expected_id)
+
+
 def load_tasks():
-    """读取全部任务清单，按创建时间新→旧排序。坏文件自动跳过。"""
+    """读取任务清单；坏文件记录诊断，并从最近有效备份安全恢复。"""
     if not TASK_ROOT.exists():
         return []
     out = []
-    for p in TASK_ROOT.glob("*.json"):
-        try:
-            t = json.loads(p.read_text(encoding="utf-8"))
-            if t.get("id") and isinstance(t.get("items"), list):
-                out.append(t)
-        except Exception:
-            pass
-    out.sort(key=lambda t: t.get("id", ""), reverse=True)
+    for path in TASK_ROOT.glob("*.json"):
+        task = _load_task_path(path, path.stem)
+        if task is not None:
+            out.append(task)
+    out.sort(key=lambda task: task.get("id", ""), reverse=True)
     return out
 
 
@@ -4745,36 +4872,28 @@ def scan_group_info(task, tasks=None):
 
 
 def load_task(task_id):
-    """按 id 直读单个任务清单（T49 热路径）：语义等同
-    load_tasks() 后按 id 取那一条，但避开"每点一次继续就全目录解析
-    所有任务 JSON"——300 条任务单文件约 66KB，Windows Defender
-    实时扫描下全目录扫描实测 p50 117ms/p90 140ms，会把 preparing
-    占位推出 ≤200ms 预算。坏文件/不存在返回 None（与 load_tasks
-    跳过坏文件一致）；basename 约束防 id 穿越目录。"""
+    """按 id 直读单个任务；坏文件尝试从有效备份恢复，保持 T49 热路径。"""
     if not task_id or pathlib.Path(task_id).name != str(task_id):
         return None
     path = TASK_ROOT / f"{task_id}.json"
-    try:
-        t = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    if not path.exists():
         return None
-    if t.get("id") and isinstance(t.get("items"), list):
-        return t
-    return None
+    return _load_task_path(path, str(task_id))
 
 
 def delete_task(task):
     """Delete one task file; return True only when it is absent afterwards."""
-    try:
-        os.remove(task_file_path(task))
-        return True
-    except FileNotFoundError:
-        return True
-    except OSError as exc:
-        _persist_log(
-            f"delete_error id={task.get('id', '?')} "
-            f"exc={type(exc).__name__} msg={exc}")
-        return False
+    with _PERSIST_IO_LOCK:
+        try:
+            os.remove(task_file_path(task))
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            _persist_log(
+                f"delete_error id={task.get('id', '?')} "
+                f"exc={type(exc).__name__} msg={exc}")
+            return False
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
