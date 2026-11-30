@@ -266,13 +266,13 @@ def materialize(parsed, root, *, new_task_id, now=None):
     ``root`` is this instance's download root; folders are re-anchored under
     it. Nothing from the source machine's absolute paths survives.
     """
-    stamp = new_task_id()
     taken = set()
     out = []
     created = (now or time.strftime)("%Y-%m-%d %H:%M:%S")
-    for n, task in enumerate(parsed, 1):
-        tid = stamp if len(parsed) == 1 else f"{stamp}_{n}"
-        tid = _unique_id(tid, taken)
+    for task in parsed:
+        # Ask the injected allocator for each task so it can avoid IDs already
+        # present in this instance's persistent task directory.
+        tid = _unique_id(new_task_id(), taken)
         taken.add(tid)
         folder = resolve_folder(task.get("folder_rel"), root)
         items = []
