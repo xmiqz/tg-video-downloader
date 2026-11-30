@@ -213,3 +213,49 @@ def test_item_rename_rejects_symlink_source(tmp_path):
     assert result["ok"] is False
     assert "文件路径不安全" in result["error"]
     assert outside.read_bytes() == b"do-not-touch"
+
+
+def test_download_one_rejects_missing_item_filename(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    item = _item(root)
+    item.pop("name")
+
+    result = asyncio.run(core.download_one(
+        object(), item, str(target), _ctl(), _state(root)))
+
+    assert result[0] == "fail"
+    assert "缺少有效媒体文件名" in result[1]
+    assert not target.exists()
+
+
+def test_download_one_revalidates_before_postprocessing(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"do-not-touch")
+    target = root / "video.mp4"
+    item = _item(root)
+    postprocess_called = False
+
+    async def replace_target_with_symlink(client, item, path, ctl, state):
+        Path(path).symlink_to(outside)
+        return None
+
+    def faststart(path):
+        nonlocal postprocess_called
+        postprocess_called = True
+
+    monkeypatch.setattr(core, "simple_download", replace_target_with_symlink)
+    monkeypatch.setattr(core, "faststart_mp4", faststart)
+
+    result = asyncio.run(core.download_one(
+        object(), item, str(target), _ctl(), _state(root)))
+
+    assert result[0] == "fail"
+    assert "符号链接或重解析点" in result[1]
+    assert not postprocess_called
+    assert outside.read_bytes() == b"do-not-touch"
