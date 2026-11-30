@@ -81,7 +81,7 @@ class _BytesClient:
 
     def iter_download(self, media, offset, request_size, file_size):
         self.calls.append(offset)
-        length = min(4, file_size - offset)
+        length = min(core.PART, file_size - offset)
         return _BytesIterator(self.data[offset:offset + length])
 
 
@@ -196,6 +196,7 @@ def test_shard_data_is_fsynced_before_its_completion_marker(
     monkeypatch, tmp_path
 ):
     _configure(monkeypatch)
+    monkeypatch.setattr(core, "PART", 8)
     target = tmp_path / "video.mp4"
     work = str(target) + ".dl"
     marker0 = work + ".part0.done"
