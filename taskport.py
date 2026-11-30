@@ -66,6 +66,8 @@ def validate_media_target(folder, name):
     """
     validate_media_filename(name)
     raw_folder = pathlib.Path(folder).expanduser().absolute()
+    if ".." in raw_folder.parts:
+        raise ValueError("下载目录包含父级路径跳转，已拒绝写入")
     current = pathlib.Path(raw_folder.anchor)
     for part in raw_folder.parts[1:]:
         current = current / part
