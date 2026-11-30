@@ -4869,13 +4869,31 @@ def plan_move_files(task, new_path):
     new = _norm_dir(new_path)
     plan, total_bytes = [], 0
     for ti in task["items"]:
-        name = ti["name"]
+        name = taskport.validate_media_name(ti["name"])
         cands = [name, name + ".dl", name + ".dl.meta"]
-        cands += [os.path.basename(p) for p in sorted(
-            glob.glob(os.path.join(old, name + ".dl.part*.done")))]
+        marker_prefix = name + ".dl.part"
+        try:
+            with os.scandir(old) as entries:
+                cands += sorted(
+                    entry.name for entry in entries
+                    if entry.name.startswith(marker_prefix)
+                    and entry.name.endswith(".done")
+                )
+        except OSError:
+            pass
         for fn in cands:
             src = os.path.join(old, fn)
             dst = os.path.join(new, fn)
+            try:
+                if (taskport.is_reparse_point(src)
+                        or taskport.is_reparse_point(dst)):
+                    plan.append({"name": fn, "src": src, "dst": dst,
+                                 "size": 0, "action": "conflict"})
+                    continue
+            except ValueError:
+                plan.append({"name": fn, "src": src, "dst": dst,
+                             "size": 0, "action": "conflict"})
+                continue
             s_ok, d_ok = os.path.exists(src), os.path.exists(dst)
             if not s_ok and not d_ok:
                 continue                       # 两边都不在：不属于本批
