@@ -15,6 +15,9 @@ import tvd_scheduler as scheduler
 import tvd_accounts as accounts
 import tvd_search as search
 import tvd_messages as messages
+import tvd_storage as storage
+import tvd_reconcile as reconcile
+import tvd_files as files
 from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
@@ -447,3 +450,103 @@ def test_message_service_refresh_and_persistence_independent():
     assert item["size"] == record["size"] == 7
     assert sess.entities[(id(client), "频道")] == "new-entity"
     assert persisted == [7]
+
+
+def test_storage_service_preserves_corrupt_json_and_restores_backup(tmp_path):
+    root = tmp_path / "tasks"
+    logs = []
+    task = {"id": "one", "title": "中文任务", "items": []}
+    exists = lambda tid: storage.task_id_exists(tid, root=root)
+    path_for = lambda task: storage.task_file_path(task, root=root)
+    assert storage.create_task(task, root=root, exists=exists, log=logs.append)
+    assert not storage.create_task(dict(task, title="冲突"), root=root,
+                                   exists=exists, log=logs.append)
+    path = path_for(task)
+    original = path.read_bytes()
+    assert "中文任务" in original.decode("utf-8")
+    assert b"\n" in original
+    assert storage.write_task(dict(task, title="新版"), True, root=root,
+                              path_for=path_for, log=logs.append,
+                              rotate=storage._bak_rotate)
+    bad = b"{invalid"
+    path.write_bytes(bad)
+
+    def read_payload(p, expected_id):
+        return storage._read_task_payload(p, expected_id, schema_version=1)
+
+    def recover(p, expected_id, reason, detail):
+        return storage._recover_task_from_backups(
+            p, expected_id, reason, detail, read_payload=read_payload,
+            log=logs.append)
+
+    restored = storage.load_task_path(
+        path, "one", read_payload=read_payload, recover=recover,
+        log=logs.append)
+    assert restored == task
+    assert path.read_bytes() == original
+    preserved = list(root.glob("one.json.corrupt-*"))
+    assert len(preserved) == 1 and preserved[0].read_bytes() == bad
+
+
+def test_reconcile_service_without_engine(tmp_path):
+    media = tmp_path / "one.mp4"
+    media.write_bytes(b"1234")
+    task = {"id": "one", "folder": str(tmp_path), "items": [
+        {"msg": 1, "name": media.name, "status": "pending", "size": 4},
+        {"msg": 2, "name": "missing.mp4", "status": "done", "size": 3},
+    ]}
+    calls = []
+
+    def artifacts(folder, ti, *, finished_ok, task):
+        calls.append((ti["msg"], finished_ok))
+        return 0, 0, 0, 0
+
+    def run():
+        return reconcile.reconcile_task(
+            task, part_size=4, done_statuses=("done", "exists"),
+            active_statuses=("downloading",),
+            promotable_statuses=("pending", "failed", "downloading"),
+            reconcile_artifacts=artifacts)
+
+    stats = run()
+    assert stats["promote"] == stats["reset"] == 1
+    assert [ti["status"] for ti in task["items"]] == ["exists", "pending"]
+    assert calls == [(1, True), (2, False)]
+    assert run()["changed"] == 0
+
+
+def test_file_move_service_conflict_and_resume_without_engine(tmp_path):
+    import threading
+
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir()
+    dst.mkdir()
+    (src / "one.mp4").write_bytes(b"1234")
+    (dst / "one.mp4").write_bytes(b"X")
+    task = {"id": "one", "folder": str(src),
+            "items": [{"name": "one.mp4", "size": 4}]}
+    saved, moving = [], set()
+    lock = threading.Lock()
+
+    def plan(task, path):
+        return files.plan_move_files(task, path, norm_dir=files._norm_dir)
+
+    def move():
+        return files.change_folder(
+            task, str(dst), True, norm_dir=files._norm_dir,
+            save_task=lambda task, **kw: saved.append(task["folder"]),
+            move_lock=lock, moving_tasks=moving,
+            plan_move_files=plan,
+            copy_file_chunked=lambda src, dst, cb:
+                files.copy_file_chunked(src, dst, cb, chunk_size=2))
+
+    assert not move()["ok"]
+    assert task["folder"] == str(src)
+    assert (src / "one.mp4").read_bytes() == b"1234"
+    assert (dst / "one.mp4").read_bytes() == b"X"
+    assert not saved and not moving
+    (dst / "one.mp4").unlink()
+    assert move()["ok"]
+    assert not (src / "one.mp4").exists()
+    assert (dst / "one.mp4").read_bytes() == b"1234"
+    assert saved == [str(dst)] and not moving
