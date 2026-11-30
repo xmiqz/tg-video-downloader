@@ -426,6 +426,7 @@ def test_parallel_progress_drops_retried_attempt_before_retry(
 
     partial_seen = asyncio.Event()
     timeout_gate = asyncio.Event()
+    retry_gate = asyncio.Event()
     reset_seen = asyncio.Event()
 
     class _FirstAttempt:
@@ -445,6 +446,20 @@ def test_parallel_progress_drops_retried_attempt_before_retry(
                 raise asyncio.TimeoutError
             raise StopAsyncIteration
 
+    class _RetryIterator:
+        def __init__(self):
+            self.sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self.sent:
+                raise StopAsyncIteration
+            await retry_gate.wait()
+            self.sent = True
+            return b"EFGH"
+
     class _RetryClient:
         def __init__(self):
             self.calls = []
@@ -454,7 +469,7 @@ def test_parallel_progress_drops_retried_attempt_before_retry(
             assert offset == 4
             if len(self.calls) == 1:
                 return _FirstAttempt()
-            return _BytesIterator(b"EFGH")
+            return _RetryIterator()
 
     async def run():
         client = _RetryClient()
@@ -525,6 +540,7 @@ def test_parallel_progress_drops_retried_attempt_before_retry(
         # removed from progress before the new iterator writes.
         assert mon.order[key]["done"] == 4
 
+        retry_gate.set()
         await download
         assert client.calls == [4, 4]
         assert mon.order[key]["done"] == 8
