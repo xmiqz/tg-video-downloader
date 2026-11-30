@@ -16,6 +16,7 @@ def _configure_two_shards(monkeypatch):
 def _item():
     return {
         "msg": SimpleNamespace(id=101, media=object()),
+        "name": "video.bin",
         "size": 8,
     }
 

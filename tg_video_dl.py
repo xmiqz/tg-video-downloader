@@ -46,6 +46,7 @@ except Exception:
 from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
+import taskport
 
 # 程序所在目录：打包后是 exe 目录，开发态是脚本目录
 if getattr(sys, "frozen", False):
@@ -3008,6 +3009,9 @@ def _read_resume_json(path):
 
 def _write_resume_json(path, payload):
     """Write a small resume record durably; partial JSON is rejected on read."""
+    if taskport.is_reparse_point(path):
+        raise DeterministicDownloadError(
+            "续传标记不能写入符号链接或重解析点")
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
                   separators=(",", ":"))
@@ -3026,6 +3030,12 @@ def _remove_resume_file(path):
 def _prepare_resume_state(work, ranges, identity, size):
     """Validate the .dl generation or start a fresh generation safely."""
     meta_path = work + ".meta"
+    if taskport.is_reparse_point(work):
+        raise DeterministicDownloadError(
+            "临时下载文件不能是符号链接或重解析点")
+    if taskport.is_reparse_point(meta_path):
+        raise DeterministicDownloadError(
+            "续传 manifest 不能是符号链接或重解析点")
     part_count = len(ranges)
     try:
         work_ok = os.path.isfile(work) and os.path.getsize(work) == size
@@ -3036,7 +3046,10 @@ def _prepare_resume_state(work, ranges, identity, size):
             manifest, identity, size, PART, part_count):
         # Old zero-byte markers, markers from another media item, and markers
         # from a previous .dl incarnation are never trusted in a new generation.
-        for old_mark in glob.glob(work + ".part*.done"):
+        for old_mark in glob.glob(glob.escape(work) + ".part*.done"):
+            if taskport.is_reparse_point(old_mark):
+                raise DeterministicDownloadError(
+                    "分片标记不能是符号链接或重解析点")
             _remove_resume_file(old_mark)
         if not work_ok:
             _remove_resume_file(meta_path)
@@ -3057,6 +3070,7 @@ async def parallel_download(client, item, target, ctl, state=None):
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
     """
+    target = _validate_download_target(target, item, state)
     msg, size = item["msg"], item["size"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
@@ -3076,7 +3090,10 @@ async def parallel_download(client, item, target, ctl, state=None):
     completed_parts = set()
     already = 0
     marker_prefix = work + ".part"
-    for mark in glob.glob(work + ".part*.done"):
+    for mark in glob.glob(glob.escape(work) + ".part*.done"):
+        if taskport.is_reparse_point(mark):
+            raise DeterministicDownloadError(
+                "分片标记不能是符号链接或重解析点")
         token = mark[len(marker_prefix):-len(".done")]
         if (not token.isdigit() or str(int(token)) != token
                 or int(token) >= len(ranges)):
@@ -3252,6 +3269,7 @@ async def parallel_download(client, item, target, ctl, state=None):
 
 async def simple_download(client, item, target, ctl, state=None):
     """小文件/未知大小：普通下载 + 停滞/控制轮询，进度上报统一面板"""
+    target = _validate_download_target(target, item, state)
     msg = item["msg"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
@@ -3269,8 +3287,11 @@ async def simple_download(client, item, target, ctl, state=None):
             asyncio.run_coroutine_threadsafe(mon.add(key, delta), loop)
 
     async def pump():
+        # Revalidate immediately before handing the path to Telethon.
+        safe_target = _validate_download_target(target, item, state)
         task = asyncio.create_task(
-            client.download_media(msg, file=target, progress_callback=prog)
+            client.download_media(msg, file=safe_target,
+                                  progress_callback=prog)
         )
         # T24：硬 wait_for(1800) 替换为基于循环时间的 deadline；断网期
         # 每轮轮询给 deadline 顺延一个轮询周期时长（等价暂停计时，
@@ -3327,6 +3348,32 @@ async def simple_download(client, item, target, ctl, state=None):
 class DeterministicDownloadError(Exception):
     """永久无效下载错误（消息已删除/无文档/评论组不可用）：
     重试无意义，download_one 收到即零 sleep 快失败（§2 契约）。"""
+
+
+def _validate_download_target(target, item, state=None):
+    """Revalidate the final filename and canonical path immediately pre-I/O."""
+    session = (state or {}).get("session")
+    task = getattr(session, "task", None)
+    if isinstance(task, dict) and task.get("folder"):
+        folder = task["folder"]
+    else:
+        folder = pathlib.Path(os.fspath(target)).parent
+    if isinstance(item, dict):
+        name = item.get("name")
+    else:
+        name = pathlib.Path(os.fspath(target)).name
+    if not isinstance(name, str) or not name:
+        raise DeterministicDownloadError(
+            "任务条目缺少有效媒体文件名，已拒绝下载")
+    try:
+        safe = taskport.resolve_item_path(folder, name)
+        supplied = pathlib.Path(target).resolve(strict=False)
+        if supplied != safe:
+            raise ValueError("调用方目标路径与任务文件名不一致")
+        return str(safe)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise DeterministicDownloadError(
+            f"目标路径不安全，已拒绝下载：{exc}") from exc
 
 
 # 测试缝（照 _CLIENT_FACTORY 注释风格）：模块级可覆盖 sleep 句柄。
@@ -3559,6 +3606,10 @@ async def download_one(client, item, target, ctl, state=None):
     机读日志前缀 [retry]（一行一条，仅 msg id/异常类名/秒数）。"""
     size = item["size"]
     mon = state["monitor"] if state else None
+    try:
+        target = _validate_download_target(target, item, state)
+    except DeterministicDownloadError as exc:
+        return "fail", str(exc)
     key = (item.get("src", SRC_CHANNEL), item["msg"].id)
     mid = item["msg"].id
     sess = (state or {}).get("session")
@@ -3608,10 +3659,16 @@ async def download_one(client, item, target, ctl, state=None):
         if mon:
             await mon.error(key, "")
         try:
+            # Each retry revalidates the final target, not just the import-time
+            # name, so a changed symlink/reparse point cannot be followed.
+            target = _validate_download_target(target, item, state)
             if size > 4 * 1024 * 1024:
                 await parallel_download(client, item, target, ctl, state)
             else:
                 await simple_download(client, item, target, ctl, state)
+            # Revalidate before post-processing too; do not open a path
+            # that changed to a symlink/reparse point during the download.
+            target = _validate_download_target(target, item, state)
             # 无损把 moov 移到文件开头，兼容所有播放器（不重编码）
             try:
                 faststart_mp4(target)
@@ -3630,7 +3687,7 @@ async def download_one(client, item, target, ctl, state=None):
             return "paused"
         except RemoveFile:
             # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
-            for p in glob.glob(target + ".dl*"):
+            for p in glob.glob(glob.escape(target) + ".dl*"):
                 try:
                     os.remove(p)
                 except OSError:
@@ -3638,7 +3695,7 @@ async def download_one(client, item, target, ctl, state=None):
             return "removed"
         except SkipFile:
             # 用户主动跳过：清理 .dl 临时文件与完成标记，不保留
-            for p in glob.glob(target + ".dl*"):
+            for p in glob.glob(glob.escape(target) + ".dl*"):
                 try:
                     os.remove(p)
                 except OSError:
@@ -3735,7 +3792,7 @@ async def download_one(client, item, target, ctl, state=None):
                             pass
                     return "paused"
                 except (RemoveFile, SkipFile) as ce:
-                    for p in glob.glob(target + ".dl*"):
+                    for p in glob.glob(glob.escape(target) + ".dl*"):
                         try:
                             os.remove(p)
                         except OSError:
@@ -4219,7 +4276,9 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
 
     A .dl file is resumable only with a matching generation manifest. Each
     .partN.done record must also match that manifest, media identity, size,
-    part layout, and exact byte range. Legacy zero-byte markers are invalid.
+    part layout, and exact byte range. Legacy markers are invalid. Symlinks
+    and Windows reparse points are unlinked as links only; their targets are
+    never read, followed, or deleted.
     """
     folder = pathlib.Path(folder)
     name = ti["name"]
@@ -4227,7 +4286,7 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
     work = folder / (name + ".dl")
     meta = folder / (name + ".dl.meta")
     prefix = name + ".dl.part"
-    found = sorted(folder.glob(name + ".dl.part*.done"))
+    found = sorted(folder.glob(glob.escape(name) + ".dl.part*.done"))
     purged = trimmed = kept = work_removed = 0
 
     def _safe_remove(p):
@@ -4236,47 +4295,66 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
             os.remove(p)
             return True
         except OSError:
+            # Windows directory junctions are reparse points but require
+            # rmdir to unlink the junction itself (never the target).
+            try:
+                if taskport.is_reparse_point(p) and p.is_dir():
+                    os.rmdir(p)
+                    return True
+            except OSError:
+                pass
             return False
 
+    work_link = taskport.is_reparse_point(work)
+    meta_link = taskport.is_reparse_point(meta)
     if finished_ok:
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if work.exists() and _safe_remove(work):
+        if (work.exists() or work_link) and _safe_remove(work):
             work_removed += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
     if size == 0:
         return purged, trimmed, kept, work_removed
 
     nparts = -(-size // PART)
-    try:
-        work_ok = work.exists() and work.stat().st_size == size
-    except OSError:
+    if work_link:
+        if _safe_remove(work):
+            work_removed += 1
         work_ok = False
+    else:
+        try:
+            work_ok = work.is_file() and work.stat().st_size == size
+        except OSError:
+            work_ok = False
     if not work_ok:
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
 
     identity = _resume_identity(
         task, ti["msg"], ti.get("src", SRC_CHANNEL), name)
-    manifest = _read_resume_json(meta)
+    manifest = None if meta_link else _read_resume_json(meta)
     if not _resume_manifest_matches(
             manifest, identity, size, PART, nparts):
         # Missing/corrupt/foreign manifests invalidate every completion marker.
         for p in found:
             if _safe_remove(p):
                 purged += 1
-        if meta.exists() and _safe_remove(meta):
+        if (meta.exists() or meta_link) and _safe_remove(meta):
             work_removed += 1
         return purged, trimmed, kept, work_removed
 
     for p in found:
+        if taskport.is_reparse_point(p):
+            if _safe_remove(p):
+                trimmed += 1
+            continue
         token = p.name[len(prefix):-len(".done")]
         if (not token.isdigit() or str(int(token)) != token
                 or int(token) >= nparts):
@@ -4322,16 +4400,39 @@ def reconcile_task(task):
         touched.add(ti.get("msg"))
 
     for ti in task["items"]:
-        target = folder / ti["name"]
+        try:
+            name = taskport.validate_media_name(ti.get("name"))
+        except ValueError as exc:
+            if ti.get("status") not in ("failed", "skipped"):
+                ti["status"] = "failed"
+                ti["error"] = f"文件名不安全，已拒绝访问：{exc}"
+                _ev("reject_name", ti, detail=type(exc).__name__)
+            continue
+        raw_target = folder / name
+        target_unsafe = False
+        try:
+            target = taskport.resolve_item_path(folder, name)
+        except ValueError as exc:
+            # Do not stat/open a symlink, reparse point, or escaped target.
+            target = raw_target
+            target_unsafe = True
+            _ev("reject_target", ti, detail=type(exc).__name__)
         size = ti.get("size") or 0
         try:
-            finished = target.exists() and (
-                size == 0 or target.stat().st_size == size)
+            finished = (not target_unsafe and target.exists() and (
+                size == 0 or target.stat().st_size == size))
         except OSError:
             finished = False
         st = ti["status"]
         # ---- 状态判定（判定表；skipped 永不自动改） ----
-        if finished:
+        if target_unsafe:
+            if st not in ("pending", "skipped"):
+                ti["status"] = "pending"
+                ti.pop("error", None)
+                _ev("reset_unsafe_target", ti, from_st=st,
+                    to_st="pending")
+                stats["reset"] += 1
+        elif finished:
             if st in RECONCILE_PROMOTABLE:       # done/exists/skipped 不动
                 ti["status"] = "exists"
                 ti.pop("error", None)
@@ -4631,6 +4732,12 @@ def smart_name_for(text, query, orig_name="", ref_text=None, wide=False):
 def _rename_on_disk(folder, cur, want):
     """folder 内把 cur 改名为 want（重名自动 ' (N)' 后缀）。
     返回 (最终名, 错误串)；错误时最终名为 None。want 需已含扩展名。"""
+    try:
+        cur = taskport.validate_media_name(cur)
+        want = taskport.validate_media_name(want)
+        src_path = taskport.resolve_item_path(folder, cur)
+    except ValueError as exc:
+        return None, f"文件路径不安全：{exc}"
     stem, ext = _split_name_stem(want)
     if not stem:
         return None, "新名为空"
@@ -4641,11 +4748,16 @@ def _rename_on_disk(folder, cur, want):
         suffix = f" ({n})" if n > 1 else ""
         cut = NAME_MAX_TOTAL - len(ext) - len(suffix)
         cand = stem[:cut] + suffix + ext
+        try:
+            cand = taskport.validate_media_name(cand)
+            dst_path = taskport.resolve_item_path(folder, cand)
+        except ValueError as exc:
+            return None, f"新文件路径不安全：{exc}"
         if cand == cur:
             return cur, ""
-        if not (folder / cand).exists():
+        if not dst_path.exists():
             try:
-                os.rename(folder / cur, folder / cand)
+                os.rename(src_path, dst_path)
             except OSError as e:
                 return None, f"{type(e).__name__}: {e}"
             return cand, ""
@@ -4665,13 +4777,20 @@ def apply_item_rename(task, ti, new_name=None):
     if not want:
         return {"ok": False, "renamed": False, "name": ti["name"],
                 "error": "新名为空"}
-    _ws, wext = _split_name_stem(want)
-    if not wext:
-        _os, oext = _split_name_stem(ti["name"])
-        want = want + oext
     cur = ti["name"]
+    try:
+        cur = taskport.validate_media_name(cur)
+        _ws, wext = _split_name_stem(want)
+        if not wext:
+            _os, oext = _split_name_stem(cur)
+            want = want + oext
+        want = taskport.validate_media_name(want)
+        cur_path = taskport.resolve_item_path(task["folder"], cur)
+    except ValueError as exc:
+        return {"ok": False, "renamed": False, "name": cur,
+                "error": f"文件路径不安全：{exc}"}
     folder = pathlib.Path(task["folder"])
-    if not (folder / cur).exists():
+    if not cur_path.exists():
         if ti.get("status") in DONE_STATUSES:
             return {"ok": False, "renamed": False, "name": cur,
                     "error": "原文件不存在，无法改名"}
@@ -4708,7 +4827,14 @@ def restore_item_names(task, keys):
             out["skipped"] += 1
             continue
         cur, orig = ti["name"], ti["orig_name"]
-        if (folder / cur).exists():
+        try:
+            cur = taskport.validate_media_name(cur)
+            orig = taskport.validate_media_name(orig)
+            cur_path = taskport.resolve_item_path(folder, cur)
+        except ValueError as exc:
+            out["errors"].append(f"#{ti['msg']} 文件路径不安全：{exc}")
+            continue
+        if cur_path.exists():
             final, err = _rename_on_disk(folder, cur, orig)
             if err:
                 out["errors"].append(f"#{ti['msg']} {err}")
@@ -4753,13 +4879,31 @@ def plan_move_files(task, new_path):
     new = _norm_dir(new_path)
     plan, total_bytes = [], 0
     for ti in task["items"]:
-        name = ti["name"]
+        name = taskport.validate_media_name(ti["name"])
         cands = [name, name + ".dl", name + ".dl.meta"]
-        cands += [os.path.basename(p) for p in sorted(
-            glob.glob(os.path.join(old, name + ".dl.part*.done")))]
+        marker_prefix = name + ".dl.part"
+        try:
+            with os.scandir(old) as entries:
+                cands += sorted(
+                    entry.name for entry in entries
+                    if entry.name.startswith(marker_prefix)
+                    and entry.name.endswith(".done")
+                )
+        except OSError:
+            pass
         for fn in cands:
             src = os.path.join(old, fn)
             dst = os.path.join(new, fn)
+            try:
+                if (taskport.is_reparse_point(src)
+                        or taskport.is_reparse_point(dst)):
+                    plan.append({"name": fn, "src": src, "dst": dst,
+                                 "size": 0, "action": "conflict"})
+                    continue
+            except ValueError:
+                plan.append({"name": fn, "src": src, "dst": dst,
+                             "size": 0, "action": "conflict"})
+                continue
             s_ok, d_ok = os.path.exists(src), os.path.exists(dst)
             if not s_ok and not d_ok:
                 continue                       # 两边都不在：不属于本批
@@ -7808,9 +7952,35 @@ async def item_manage_flow(client, task):
         else:
             for ti in task["items"]:
                 if item_key(ti) in keys:
-                    for p in glob.glob(os.path.join(task["folder"], ti["name"] + "*")):
+                    try:
+                        target = taskport.resolve_item_path(
+                            task["folder"], ti["name"])
+                    except ValueError:
+                        continue
+                    artifacts = [
+                        target,
+                        pathlib.Path(str(target) + ".dl"),
+                        pathlib.Path(str(target) + ".dl.meta"),
+                    ]
+                    marker_prefix = target.name + ".dl.part"
+                    try:
+                        with os.scandir(target.parent) as entries:
+                            artifacts.extend(
+                                pathlib.Path(entry.path) for entry in entries
+                                if entry.name.startswith(marker_prefix)
+                                and entry.name.endswith(".done")
+                            )
+                    except OSError:
+                        pass
+                    for artifact in artifacts:
                         try:
-                            os.remove(p)
+                            if taskport.is_reparse_point(artifact):
+                                if os.name == "nt" and artifact.is_dir():
+                                    os.rmdir(artifact)
+                                else:
+                                    os.remove(artifact)
+                            elif artifact.is_file():
+                                os.remove(artifact)
                         except OSError:
                             pass
             print(f"已移除 {remove_items(task, keys)} 个条目并删除文件")
@@ -7818,8 +7988,12 @@ async def item_manage_flow(client, task):
         n = 0
         for ti in task["items"]:
             if item_key(ti) in keys:
-                p = os.path.join(task["folder"], ti["name"])
-                if os.path.exists(p) and _open_path(p):
+                try:
+                    p = taskport.resolve_item_path(
+                        task["folder"], ti["name"])
+                except ValueError:
+                    continue
+                if p.exists() and _open_path(str(p)):
                     n += 1
         print(f"已尝试打开 {n} 个文件")
     pause()

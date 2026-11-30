@@ -3198,8 +3198,13 @@ class Api:
         ti = core.find_item(t, (src, int(mid)))
         if ti is None:
             return {"ok": False}
-        p = pathlib.Path(t["folder"]) / ti["name"]
-        partial = pathlib.Path(str(p) + ".dl")
+        try:
+            p = taskport.resolve_item_path(t["folder"], ti["name"])
+            partial = pathlib.Path(str(p) + ".dl")
+            if taskport.is_reparse_point(partial):
+                raise ValueError("临时下载文件是符号链接或重解析点")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         return {"ok": True, "exists": p.exists(),
                 "path": str(p), "st_size": (p.stat().st_size if p.exists() else 0),
                 "partial": partial.exists()}
@@ -3212,9 +3217,15 @@ class Api:
         folder = pathlib.Path(t["folder"])
         out = {}
         for ti in t["items"]:
-            p = folder / ti["name"]
             key = f"{ti.get('src', core.SRC_CHANNEL)}|{ti['msg']}"
-            out[key] = {"exists": p.exists(), "partial": (pathlib.Path(str(p)+'.dl').exists())}
+            try:
+                p = taskport.resolve_item_path(folder, ti["name"])
+                partial = pathlib.Path(str(p) + ".dl")
+                partial_ok = (not taskport.is_reparse_point(partial)
+                              and partial.exists())
+                out[key] = {"exists": p.exists(), "partial": partial_ok}
+            except ValueError:
+                out[key] = {"exists": False, "partial": False}
         return {"ok": True, "items": out}
 
     def open_item_file(self, task_id, src, mid):
@@ -3509,11 +3520,19 @@ class Api:
         """Recreate tasks from a bundle, re-anchoring folders to this root."""
         try:
             parsed = taskport.parse_bundle(bundle)
+            root = core.get_download_root(self.cfg)
+            tasks = taskport.materialize(parsed, root,
+                                         new_task_id=core.new_task_id)
+            # Re-check imported folder components immediately before mkdir;
+            # a symlink/reparse point must not redirect creation outside root.
+            for raw_task, task in zip(parsed, tasks):
+                safe_folder = taskport.resolve_folder(
+                    raw_task.get("folder_rel"), root)
+                if pathlib.Path(task["folder"]) != safe_folder:
+                    raise ValueError("导入目录最终路径与校验结果不一致")
+                task["folder"] = str(safe_folder)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        root = core.get_download_root(self.cfg)
-        tasks = taskport.materialize(parsed, root,
-                                     new_task_id=core.new_task_id)
         saved = []
         for t in tasks:
             with contextlib.suppress(OSError):
