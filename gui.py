@@ -2227,8 +2227,17 @@ class Api:
             for task in tasks:
                 if max_mid > 0:
                     task["last_msg_id"] = max_mid
+        created_tasks = []
         for t in tasks:
-            core.save_task(t)
+            if not core.save_task(t, force=True, create_only=True):
+                for created in created_tasks:
+                    with contextlib.suppress(OSError):
+                        core.task_file_path(created).unlink()
+                return {
+                    "ok": False,
+                    "error": f"任务 ID 冲突或清单保存失败：{t['id']}",
+                }
+            created_tasks.append(t)
         n_split = len(tasks)
 
         # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
