@@ -28,7 +28,7 @@ _WINDOWS_DEVICE_NAMES = {
     *(f"COM{i}" for i in "¹²³"),
     *(f"LPT{i}" for i in "¹²³"),
 }
-_WINDOWS_INVALID_CHARS = frozenset('<>:"/\\\\|?*')
+_WINDOWS_INVALID_CHARS = frozenset('<>:"/|?*') | {chr(92)}
 
 
 def validate_media_name(name):
@@ -37,7 +37,7 @@ def validate_media_name(name):
         raise ValueError("媒体文件名必须是非空字符串")
     if name in (".", ".."):
         raise ValueError("媒体文件名不能是 . 或 ..")
-    if "\\x00" in name:
+    if chr(0) in name:
         raise ValueError("媒体文件名不能包含 NUL")
     if any(ord(ch) < 32 or ord(ch) == 127
            or ch in _WINDOWS_INVALID_CHARS for ch in name):
@@ -46,7 +46,7 @@ def validate_media_name(name):
     posix = pathlib.PurePosixPath(name)
     if win.drive or win.is_absolute() or posix.is_absolute():
         raise ValueError("媒体文件名不能是绝对路径或包含盘符")
-    if "/" in name or "\\\\" in name:
+    if "/" in name or chr(92) in name:
         raise ValueError("媒体文件名不能包含路径分隔符")
     if name.endswith((" ", ".")):
         raise ValueError("媒体文件名不能以空格或句点结尾")
