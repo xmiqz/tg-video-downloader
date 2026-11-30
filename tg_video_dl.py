@@ -2320,8 +2320,9 @@ def phase_transition_ok(old, new):
 class Monitor:
     """统一收集各视频字节进度、速度、状态，并按简洁/详细两种模式渲染。
 
-    下载协程只调用 start/add/finish/error；渲染由独立的 display_loop 定时做，
-    与按键线程（I 切换）互不干扰。
+    简单下载路径使用 start/add/finish/error；并行分片路径使用
+    begin_parts/set_part_progress，按当前 generation 的有效区间计算 done。
+    渲染由独立的 display_loop 定时做，与按键线程（I 切换）互不干扰。
     """
 
     def __init__(self, planned, parallel, title, vt, push_cb=None):
@@ -2815,8 +2816,8 @@ class Monitor:
 
     async def restart(self, key, keep_done=True):
         """暂停/失败项重新排队：重置运行态为等待中。
-        keep_done=True 保留已下字节（parallel 分片续传）；
-        False 清零（simple 路径重来）。"""
+        keep_done=True 暂时保留进度；parallel 下次启动时会按持久化完成标记
+        重建当前 generation。False 清零并移除 range-progress 元数据。"""
         async with self.lock:
             e = self.order.get(key)
             if e is None:
@@ -3243,6 +3244,7 @@ async def parallel_download(client, item, target, ctl, state=None):
     当前 manifest 中尚未完成的分片（未完成分片从头覆盖重下）。
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
+    进度按 manifest generation 和各分片当前有效字节数计算，不跨重置累加。
     """
     target = _validate_download_target(target, item, state)
     msg, size = item["msg"], item["size"]
