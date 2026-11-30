@@ -86,6 +86,11 @@ STARTUP_TIMEOUT_SECS = 15.0
 SERVER_THREAD_JOIN_SECS = 15.0
 ENGINE_STOP_SECS = 5.0
 MAX_RPC_BODY_BYTES = 1024 * 1024
+BODY_READ_CONCURRENCY = 4
+BODY_READ_SLOT_TIMEOUT_SECS = 2.0
+BODY_READ_IDLE_TIMEOUT_SECS = 10.0
+BODY_READ_TOTAL_TIMEOUT_SECS = 30.0
+WALLPAPER_BODY_READ_TIMEOUT_SECS = 90.0
 EVENT_QUEUE_SIZE = 512
 
 
@@ -370,6 +375,9 @@ def create_app(config, *, engine, api, token="", auth=None):
         redoc_url=None,
         openapi_url=None,
     )
+    # One shared cap across RPC/auth JSON and image uploads. A request holds
+    # one slot only while consuming its body, not while executing the handler.
+    app.state.body_read_semaphore = asyncio.Semaphore(BODY_READ_CONCURRENCY)
     web_dir = gui.resource_dir()
 
     @app.middleware("http")
@@ -433,7 +441,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             return _json_error("当前运行模式不需要管理员密码", 409)
         if not server_auth.same_origin(request):
             return _json_error("请求来源无效", 403)
-        body = await _read_json_object(request)
+        body = await _read_json_object(request, app.state.body_read_semaphore)
         if isinstance(body, JSONResponse):
             return body
         result = auth.setup(
@@ -454,7 +462,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             return _json_error("当前运行模式不需要管理员密码", 409)
         if not server_auth.same_origin(request):
             return _json_error("请求来源无效", 403)
-        body = await _read_json_object(request)
+        body = await _read_json_object(request, app.state.body_read_semaphore)
         if isinstance(body, JSONResponse):
             return body
         # Only a JSON boolean ``true`` enables the 7-day remember cookie;
@@ -521,7 +529,7 @@ def create_app(config, *, engine, api, token="", auth=None):
     async def rpc(request: Request):
         if not _is_rpc_authorized(request, config, token, auth):
             return _json_error("未授权或会话已过期", 401)
-        body = await _read_json_object(request)
+        body = await _read_json_object(request, app.state.body_read_semaphore)
         if isinstance(body, JSONResponse):
             return body
 
@@ -732,18 +740,17 @@ def create_app(config, *, engine, api, token="", auth=None):
         # dependency of this image, and adding it just for one upload is not
         # worth the extra wheel. The browser sends the File via fetch(Blob).
         filename = str(request.query_params.get("name", "") or "")
-        declared = request.headers.get("content-length")
-        if declared is not None:
-            try:
-                if int(declared) > wallpaper.MAX_BYTES:
-                    return _json_error("图片超过 8 MB", 413)
-            except (TypeError, ValueError):
-                return _json_error("Content-Length 非法", 400)
-        blob = await request.body()
+        blob = await _read_limited_body(
+            request,
+            wallpaper.MAX_BYTES,
+            app.state.body_read_semaphore,
+            too_large_message="图片超过 8 MB",
+            total_timeout=WALLPAPER_BODY_READ_TIMEOUT_SECS,
+        )
+        if isinstance(blob, JSONResponse):
+            return blob
         if not blob:
             return _json_error("没有收到图片", 400)
-        if len(blob) > wallpaper.MAX_BYTES:
-            return _json_error("图片超过 8 MB", 413)
         wp = getattr(api, "_wallpaper_cache", None)
         if wp is None:
             wp = wallpaper.WallpaperCache(config.data_dir)
@@ -783,27 +790,80 @@ def create_app(config, *, engine, api, token="", auth=None):
     return app
 
 
-async def _read_json_object(request):
-    # Check the declared size before touching the body: awaiting request.body()
-    # on an oversized Content-Length would buffer/block until the client stops
-    # sending, which is a cheap DoS. Reject up front, then keep the post-read
-    # length check for clients that lie about Content-Length.
+async def _read_limited_body(
+        request, max_bytes, semaphore=None, *,
+        too_large_message="请求体过大",
+        total_timeout=None):
+    """Read an ASGI body incrementally with byte, time, and concurrency caps."""
     declared = request.headers.get("content-length")
+    declared_len = None
     if declared is not None:
-        try:
-            declared_len = int(declared)
-        except (TypeError, ValueError):
+        declared = str(declared).strip()
+        if not declared.isdecimal():
             return _json_error("Content-Length 非法", 400)
-        if declared_len < 0:
-            return _json_error("Content-Length 非法", 400)
-        if declared_len > MAX_RPC_BODY_BYTES:
-            return _json_error("请求体过大", 413)
+        declared_len = int(declared)
+        if declared_len > max_bytes:
+            return _json_error(too_large_message, 413)
+
+    acquired = False
     try:
-        raw = await request.body()
+        if semaphore is not None:
+            try:
+                await asyncio.wait_for(
+                    semaphore.acquire(), timeout=BODY_READ_SLOT_TIMEOUT_SECS)
+            except asyncio.TimeoutError:
+                return _json_error("请求繁忙，请稍后重试", 503)
+            acquired = True
+
+        loop = asyncio.get_running_loop()
+        if total_timeout is None:
+            total_timeout = BODY_READ_TOTAL_TIMEOUT_SECS
+        deadline = loop.time() + total_timeout
+        iterator = request.stream().__aiter__()
+        body = bytearray()
+        total = 0
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return _json_error("请求体读取超时", 408)
+            try:
+                chunk = await asyncio.wait_for(
+                    iterator.__anext__(),
+                    timeout=min(BODY_READ_IDLE_TIMEOUT_SECS, remaining),
+                )
+            except StopAsyncIteration:
+                break
+            except asyncio.TimeoutError:
+                return _json_error("请求体读取超时", 408)
+            except Exception:
+                return _json_error("请求体读取失败", 400)
+
+            if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                return _json_error("请求体读取失败", 400)
+            chunk_size = len(chunk)
+            if total + chunk_size > max_bytes:
+                return _json_error(too_large_message, 413)
+            if chunk_size:
+                body.extend(chunk)
+                total += chunk_size
+
+        if declared_len is not None and total != declared_len:
+            return _json_error("Content-Length 与实际请求体不符", 400)
+        return bytes(body)
     except Exception:
         return _json_error("请求体读取失败", 400)
-    if len(raw) > MAX_RPC_BODY_BYTES:
-        return _json_error("请求体过大", 413)
+    finally:
+        if acquired:
+            semaphore.release()
+
+
+async def _read_json_object(request, semaphore=None):
+    raw = await _read_limited_body(
+        request, MAX_RPC_BODY_BYTES, semaphore,
+        too_large_message="请求体过大",
+    )
+    if isinstance(raw, JSONResponse):
+        return raw
     try:
         import json
         body = json.loads(raw.decode("utf-8"))
