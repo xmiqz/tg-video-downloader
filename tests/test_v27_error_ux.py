@@ -97,7 +97,7 @@ def test_parallel_download_resets_stall_counter_after_new_bytes(monkeypatch, tmp
 
     client = FakeClient()
     item = {"msg": SimpleNamespace(id=7, media=object()), "size": 16,
-            "src": core.SRC_CHANNEL}
+            "name": "video.mp4", "src": core.SRC_CHANNEL}
     ctl = SimpleNamespace(tripped=lambda: None)
     waits = []
 
@@ -320,10 +320,10 @@ def test_download_one_failure_info_is_three_tuple_and_friendly(monkeypatch, tmp_
 
     monkeypatch.setattr(core, "simple_download", fail)
     monkeypatch.setattr(core, "_RETRY_SLEEP", lambda *a: asyncio.sleep(0))
-    planned = [{"mid": 55, "src": core.SRC_CHANNEL, "size": 1, "name": "v"}]
+    planned = [{"mid": 55, "src": core.SRC_CHANNEL, "size": 1, "name": "v.mp4"}]
     mon = core.Monitor(planned, 1, "t", False)
     item = {"msg": SimpleNamespace(id=55), "size": 1,
-            "src": core.SRC_CHANNEL, "name": "v"}
+            "src": core.SRC_CHANNEL, "name": "v.mp4"}
     task = {"id": "t", "items": [{"mid": 55, "status": "pending"}]}
     sess = SimpleNamespace(task=task)
     result = asyncio.run(core.download_one(

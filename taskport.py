@@ -15,10 +15,86 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import stat
 import time
 
 BUNDLE_VERSION = 1
 EXPORT_LIMIT_ITEMS = 5000
+
+_WINDOWS_DEVICE_NAMES = {
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+    *(f"COM{i}" for i in "¹²³"),
+    *(f"LPT{i}" for i in "¹²³"),
+}
+_WINDOWS_INVALID_CHARS = frozenset('<>:"/|?*') | {chr(92)}
+
+
+def validate_media_name(name):
+    """Accept one portable media filename, never a path or device alias."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("媒体文件名必须是非空字符串")
+    if name in (".", ".."):
+        raise ValueError("媒体文件名不能是 . 或 ..")
+    if chr(0) in name:
+        raise ValueError("媒体文件名不能包含 NUL")
+    if any(ord(ch) < 32 or ord(ch) == 127
+           or ch in _WINDOWS_INVALID_CHARS for ch in name):
+        raise ValueError("媒体文件名包含平台不允许的字符")
+    win = pathlib.PureWindowsPath(name)
+    posix = pathlib.PurePosixPath(name)
+    if win.drive or win.is_absolute() or posix.is_absolute():
+        raise ValueError("媒体文件名不能是绝对路径或包含盘符")
+    if "/" in name or chr(92) in name:
+        raise ValueError("媒体文件名不能包含路径分隔符")
+    if name.endswith((" ", ".")):
+        raise ValueError("媒体文件名不能以空格或句点结尾")
+    device_stem = name.split(".", 1)[0].rstrip(" .").upper()
+    if device_stem in _WINDOWS_DEVICE_NAMES:
+        raise ValueError("媒体文件名不能使用 Windows 保留设备名")
+    return name
+
+
+def is_reparse_point(path):
+    """Return True for symlinks and Windows reparse points without following."""
+    try:
+        info = pathlib.Path(path).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise ValueError(f"无法检查目标路径：{exc}") from exc
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    attrs = getattr(info, "st_file_attributes", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(attrs & reparse_flag)
+
+
+def resolve_item_path(folder, name):
+    """Resolve one validated filename beneath its trusted task folder.
+
+    The configured folder itself may intentionally be a symlink; it is
+    canonicalized first. Item-level symlinks/reparse points are rejected.
+    """
+    validate_media_name(name)
+    try:
+        root = pathlib.Path(folder).resolve(strict=False)
+        if root.exists() and not root.is_dir():
+            raise ValueError("任务保存目录不是目录")
+        target = root / name
+        if is_reparse_point(target):
+            raise ValueError("目标文件是符号链接或重解析点")
+        resolved = target.resolve(strict=False)
+        try:
+            resolved.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("最终目标路径越出任务保存目录") from exc
+        if resolved.parent != root:
+            raise ValueError("最终目标必须是任务保存目录的直接子项")
+        if resolved.exists() and not resolved.is_file():
+            raise ValueError("目标路径已存在但不是普通文件")
+        return resolved
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"无法安全解析目标路径：{exc}") from exc
 
 
 def _norm(p):
@@ -43,11 +119,33 @@ def relative_folder(folder, root):
 
 
 def resolve_folder(rel, root):
-    """Re-anchor an exported relative folder under this instance's root."""
-    root_p = pathlib.Path(str(root or "")).resolve()
-    rel = _norm(rel).lstrip("/")
-    parts = [p for p in rel.split("/") if p and p not in (".", "..")]
-    return root_p.joinpath(*parts) if parts else root_p
+    """Re-anchor an exported relative folder under this instance's root.
+
+    Existing symlink/reparse-point components are rejected, and the final
+    resolved directory must remain beneath the canonical download root.
+    """
+    try:
+        root_p = pathlib.Path(str(root or "")).resolve()
+        raw_rel = str(rel or "")
+        win_rel = pathlib.PureWindowsPath(raw_rel)
+        posix_rel = pathlib.PurePosixPath(raw_rel)
+        if win_rel.drive or win_rel.root or posix_rel.is_absolute():
+            raise ValueError("导入目录必须是相对路径，不能包含盘符")
+        rel = raw_rel.replace(chr(92), "/")
+        parts = [p for p in rel.split("/") if p and p not in (".", "..")]
+        candidate = root_p
+        for part in parts:
+            candidate = candidate / part
+            if is_reparse_point(candidate):
+                raise ValueError("导入目录不能经过符号链接或重解析点")
+        resolved = candidate.resolve(strict=False)
+        try:
+            resolved.relative_to(root_p)
+        except ValueError as exc:
+            raise ValueError("导入目录最终路径越出下载根目录") from exc
+        return resolved
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"无法安全解析导入目录：{exc}") from exc
 
 
 def export_task(task, root, *, keep_status=True):
@@ -126,10 +224,11 @@ def parse_bundle(payload):
             msg = ti.get("msg")
             if not isinstance(msg, int):
                 continue
+            name = validate_media_name(ti.get("name"))
             items.append({
                 "msg": msg,
                 "size": ti.get("size", 0),
-                "name": str(ti.get("name") or ""),
+                "name": name,
                 "date": str(ti.get("date") or ""),
                 "status": "pending",     # 导入后一律重新下载
                 "src": str(ti.get("src") or ""),
@@ -176,6 +275,11 @@ def materialize(parsed, root, *, new_task_id, now=None):
         tid = _unique_id(tid, taken)
         taken.add(tid)
         folder = resolve_folder(task.get("folder_rel"), root)
+        items = []
+        for raw_item in task["items"]:
+            item = dict(raw_item)
+            item["name"] = validate_media_name(item.get("name"))
+            items.append(item)
         out.append({
             "id": tid,
             "created": created,
@@ -183,7 +287,7 @@ def materialize(parsed, root, *, new_task_id, now=None):
             "channel_title": task.get("channel_title", ""),
             "params": dict(task.get("params") or {}),
             "folder": str(folder),
-            "items": task["items"],
+            "items": items,
         })
     return out
 
