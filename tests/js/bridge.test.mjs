@@ -366,14 +366,15 @@ test("TR1-H WS 序列缺口触发快照重同步并按序回放缓冲事件", as
     { token: "seq-t1" }, { type: "resync" },
   ], "auth_ok 后立即请求完整快照");
 
-  h.push({ type: "state_snapshot", seq: 10, snapshot: { jobs: [] } });
-  deep(h.win.__TVG_LAST_STATE_SNAPSHOT, { jobs: [] }, "快照保存到 bridge 全局状态");
-
   h.push({
     event: "job_update", seq: 11,
     params: [{ job_id: "j1", state: "running" }],
   });
-  eq(h.tg("job_update").length, 1, "连续序列正常派发");
+  eq(h.tg("job_update").length, 0, "初始快照到达前暂存事件");
+
+  h.push({ type: "state_snapshot", seq: 10, snapshot: { jobs: [] } });
+  deep(h.win.__TVG_LAST_STATE_SNAPSHOT, { jobs: [] }, "快照保存到 bridge 全局状态");
+  eq(h.tg("job_update").length, 1, "初始快照后回放连续事件");
 
   h.push({
     event: "job_update", seq: 13,
