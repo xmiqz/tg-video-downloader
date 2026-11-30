@@ -339,6 +339,9 @@ export function onEnter() {
     bindList();
     attachGestures();   // T17 手势增量（幂等）
     loadAcctAlts();     // T52 小号清单补拉（幂等；失败静默=只显 主号|自动）
+    if (window.__TVG_LAST_STATE_SNAPSHOT) {
+      restoreSearchSnapshot(window.__TVG_LAST_STATE_SNAPSHOT);
+    }
   }
 }
 
@@ -436,6 +439,7 @@ function bindList() {
   //   首跑红态：直接绑函数收到 Event 对象致 job_id 恒 undefined、帧全丢弃）
   window.addEventListener("tg:search_items", onItemsEvent);
   window.addEventListener("tg:job_update", onJobEvent);
+  window.addEventListener("tg:state_snapshot", onStateSnapshotEvent);
 }
 
 function unbindList() {
@@ -443,6 +447,7 @@ function unbindList() {
   listBound = false;
   window.removeEventListener("tg:search_items", onItemsEvent);
   window.removeEventListener("tg:job_update", onJobEvent);
+  window.removeEventListener("tg:state_snapshot", onStateSnapshotEvent);
   if (pyReadyHandler) {
     window.removeEventListener("pywebviewready", pyReadyHandler);
     pyReadyHandler = null;
@@ -452,6 +457,79 @@ function unbindList() {
 
 function onItemsEvent(ev) { onSearchItems(ev && ev.detail); }
 function onJobEvent(ev) { onSearchJobUpdate(ev && ev.detail); }
+function onStateSnapshotEvent(ev) {
+  restoreSearchSnapshot(ev && ev.detail);
+}
+
+// A sequence gap can discard append-only search_items frames. Replace the
+// current preview from the server's complete in-memory search snapshot.
+function restoreSearchSnapshot(snapshot) {
+  if (!refs || !snapshot || !snapshot.search) return;
+  const search = snapshot.search;
+  if (typeof search.job_id !== "string" ||
+      !Array.isArray(search.items)) return;
+  const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+  const job = jobs.find(function (item) {
+    return item && item.job_id === search.job_id;
+  });
+  const isCurrent = !!(searchJob && searchJob.job_id === search.job_id);
+  const isActive = !!(job && (
+    job.state === "queued" || job.state === "running" ||
+    job.state === "cancelling"
+  ));
+  if (!isCurrent && !isActive) return;
+  if (searchJob && searchJob.job_id !== search.job_id) return;
+  // A pending scan prefill owns its one-time capability; do not replace it
+  // with a different search snapshot before its preview ACK arrives.
+  if (scanFlow && !isCurrent) return;
+
+  const wasNew = !searchJob;
+  const selectedBefore = Array.from(selected);
+  const items = search.items.filter(function (item) {
+    return item && typeof item === "object";
+  });
+  if (wasNew) {
+    previewData = {
+      items: [],
+      channel: String(search.channel || ""),
+      title: String(search.title || search.channel || ""),
+      meta: {},
+      job_id: search.job_id,
+      params: search.params && typeof search.params === "object"
+        ? search.params : {},
+    };
+    selected = new Set(defaultSelection(items));
+    searchJob = { job_id: search.job_id, streaming: !search.final };
+    refs.vsearch.value = "";
+    resetSearchProgress();
+    gotoStep(2);
+  } else {
+    previewData.channel = search.channel || previewData.channel;
+    previewData.title = search.title || previewData.title;
+    if (!previewData.params) previewData.params = search.params || {};
+  }
+
+  previewData.items = [];
+  previewData.meta = {};
+  arrivedKeys = new Set();
+  clearList();
+  const merged = mergeItems({ items: [], arrivedKeys: [] }, items);
+  previewData.items = merged.state.items;
+  arrivedKeys = new Set(merged.state.arrivedKeys);
+  if (!wasNew) {
+    selected = new Set(selectedBefore.filter(function (key) {
+      return arrivedKeys.has(key);
+    }));
+  }
+
+  if (search.final === true) {
+    finalizeSearch({ items: items, meta: search.meta || {} });
+  } else {
+    searchJob.streaming = true;
+    renderPreview();
+  }
+  if (job) onSearchJobUpdate(job);
+}
 
 // ============================================================
 // DOM 构建（仅在 mount 一次执行；顶层与 onEnter 无 DOM 依赖）
