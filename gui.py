@@ -1727,6 +1727,11 @@ class Api:
             key: value for key, value in params.items()
             if key not in ("scan_token", "scan_group_info")
         }
+        active_search_ids = {
+            job["job_id"] for job in self.jobs.snapshots()
+            if job.get("kind") == "search"
+            and job.get("state") in ("queued", "running", "cancelling")
+        }
         with self._preview_lock:
             # Some compatibility tests/embedders construct Api via __new__
             # and intentionally bypass __init__; lazily add the new fields.
@@ -1743,11 +1748,10 @@ class Api:
                 "meta": {},
                 "final": False,
             }
-            # Multiple browser tabs can have different active search jobs.
-            # Retain a small recent window for resync without unbounded copies.
-            while len(self._search_event_state) > 8:
-                oldest = next(iter(self._search_event_state))
-                self._search_event_state.pop(oldest, None)
+            # Multiple browser tabs can have concurrent active searches.
+            # Keep every active search recoverable, plus the eight most recent
+            # completed previews; never evict a live tab's state under load.
+            self._prune_search_event_state_locked(active_search_ids)
         # The initial jobs.create() event precedes the search snapshot
         # registration above. Emit a second full job frame after registration
         # so a resync racing that tiny window can always rebuild the search UI.
@@ -2359,6 +2363,20 @@ class Api:
     def jobs_state(self):
         """全部作业全量快照（重连/刷新补全用）。"""
         return {"ok": True, "jobs": self.jobs.snapshots()}
+
+    def _prune_search_event_state_locked(self, active_search_ids):
+        """Keep all live searches and the eight newest completed previews.
+
+        Caller must hold _preview_lock. Active tabs are never evicted merely
+        because another tab starts a search; completed history stays bounded.
+        """
+        active = set(active_search_ids or ())
+        completed = [
+            job_id for job_id in self._search_event_state
+            if job_id not in active
+        ]
+        for job_id in completed[:-8]:
+            self._search_event_state.pop(job_id, None)
 
     def events_snapshot(self):
         """WebSocket 缺口恢复用的完整、可 JSON 序列化状态快照。"""
