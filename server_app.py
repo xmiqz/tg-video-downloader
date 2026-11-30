@@ -818,7 +818,7 @@ async def _read_limited_body(
         loop = asyncio.get_running_loop()
         deadline = loop.time() + total_timeout
         iterator = request.stream().__aiter__()
-        chunks = []
+        body = bytearray()
         total = 0
         while True:
             remaining = deadline - loop.time()
@@ -842,12 +842,12 @@ async def _read_limited_body(
             if total + chunk_size > max_bytes:
                 return _json_error(too_large_message, 413)
             if chunk_size:
-                chunks.append(bytes(chunk))
+                body.extend(chunk)
                 total += chunk_size
 
         if declared_len is not None and total != declared_len:
             return _json_error("Content-Length 与实际请求体不符", 400)
-        return b"".join(chunks)
+        return bytes(body)
     except Exception:
         return _json_error("请求体读取失败", 400)
     finally:
