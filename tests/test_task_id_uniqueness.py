@@ -22,7 +22,7 @@ def test_new_task_ids_are_sortable_and_high_entropy(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "TASK_ROOT", tmp_path / "tasks")
     ids = [core.new_task_id() for _ in range(256)]
     assert len(set(ids)) == len(ids)
-    assert all(re.fullmatch(r"\\d{8}_\\d{6}_[0-9a-f]{32}", tid)
+    assert all(re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{32}", tid)
                for tid in ids)
     assert ids == sorted(ids)
 
