@@ -3265,7 +3265,9 @@ async def parallel_download(client, item, target, ctl, state=None):
     # 只有与当前 manifest 完全匹配的分片标记才计入续传进度。
     completed_parts = set()
     part_sizes = [length for _, length in ranges]
-    generation = manifest["generation"]
+    # Manifest generation identifies durable markers; this unique token
+    # identifies only this in-memory progress run.
+    progress_generation = object()
     marker_prefix = work + ".part"
     for mark in glob.glob(glob.escape(work) + ".part*.done"):
         if taskport.is_reparse_point(mark):
@@ -3285,7 +3287,7 @@ async def parallel_download(client, item, target, ctl, state=None):
             _remove_resume_file(mark)
     if mon:
         await mon.begin_parts(
-            key, generation, part_sizes, completed_parts)
+            key, progress_generation, part_sizes, completed_parts)
         await mon.start(key)
 
     async def grab(off, ln, idx):
@@ -3328,7 +3330,7 @@ async def parallel_download(client, item, target, ctl, state=None):
                     # Every new iterator starts from the shard's original
                     # offset, so discard progress from the previous attempt.
                     await mon.set_part_progress(
-                        key, generation, idx, 0)
+                        key, progress_generation, idx, 0)
                 # 独立文件句柄，直写到本分片的字节区间
                 with open(work, "r+b") as f:
                     f.seek(off)
@@ -3393,7 +3395,7 @@ async def parallel_download(client, item, target, ctl, state=None):
                             reset = 0
                             if mon:
                                 await mon.set_part_progress(
-                                    key, generation, idx, got)
+                                    key, progress_generation, idx, got)
                         if got >= ln:
                             complete = True
                             break
@@ -3444,7 +3446,7 @@ async def parallel_download(client, item, target, ctl, state=None):
                 # Only durable completed markers survive a stopped attempt;
                 # incomplete ranges are restarted from their original offset.
                 await mon.begin_parts(
-                    key, generation, part_sizes, completed_parts)
+                    key, progress_generation, part_sizes, completed_parts)
             if cleanup_cancel is not None:
                 raise cleanup_cancel
         raise
