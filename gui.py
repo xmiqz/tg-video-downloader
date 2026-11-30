@@ -1914,174 +1914,9 @@ class Api:
             if scan_token and scan.get("_token_verified"):
                 self._release_scan_token(scan_token)
 
-    def _start_download_impl(self, channel, title, keys, parallel, folder="",
-                             job_id="", query="", name_wide="", scan=None):
-        pool_map = {}
-        if job_id:
-            with self._preview_lock:
-                pool_map = dict(self._search_previews.get(job_id) or {})
-        if not pool_map:
-            # 兼容窗口：job_id 空/缺失（或作业映射缺失）走遗留全局映射
-            with self._preview_lock:
-                pool_map = dict(self._preview)
-        todo = []
-        for k in keys:
-            src = k.get("src", core.SRC_CHANNEL)
-            rec = pool_map.get((src, int(k["mid"])))
-            if rec is not None:
-                todo.append(rec)
-        if not todo:
-            return {"ok": False, "error": "没有选择视频"}
-        skipped_in_task = 0
-        if scan:
-            source_task = core.load_task(scan.get("scan_task_id"))
-            if source_task is None or source_task.get("id") != scan.get("scan_task_id"):
-                return {"ok": False, "error": "扫新来源任务不存在",
-                        "skipped_in_task": 0}
-            info = core.scan_group_info(source_task)
-            token_error = self._validate_scan_token(
-                scan.get("scan_token"), info)
-            if token_error:
-                return {"ok": False, "busy": True, "error": token_error,
-                        "skipped_in_task": 0}
-            if scan.get("scan_token"):
-                scan["_token_verified"] = True
-            before = len(todo)
-            todo = [rec for rec in todo
-                    if (rec.get("src", core.SRC_CHANNEL), rec["msg"].id)
-                    not in info["item_keys"]]
-            skipped_in_task = before - len(todo)
-            if not todo:
-                return {
-                    "ok": False,
-                    "error": "所选视频均已在任务中，无需重复创建",
-                    "skipped_in_task": skipped_in_task,
-                }
-            params_in = dict(scan.get("params") or {})
-            scan_date = str(params_in.get("scan_date")
-                            or time.strftime("%Y-%m-%d"))
-            channel = info["channel"]
-            title = info["base_title"] + " · 扫新 " + scan_date
-            folder = info["folder"]
-        if not folder:
-            raw_root = self.cfg.get("download_root") or str(
-                core.DEFAULT_DOWNLOAD_ROOT
-            )
-        else:
-            raw_root = folder
-        root, folder_error = self._resolve_runtime_folder(
-            raw_root, create=True
-        )
-        if folder_error:
-            return {"ok": False, "error": folder_error}
-        if scan:
-            folder_dest = root
-        else:
-            safe = "".join(
-                c for c in (title or channel) if c not in '\\/:*?"<>|').strip()
-            folder_dest = root / (safe or "channel")
-        # N-01：父目录可进入但子目录不可写时 mkdir 会抛 PermissionError，
-        # 这里与 _resolve_runtime_folder 同语义收敛为业务错误（不再冒到
-        # /rpc 变 HTTP 500）。
-        try:
-            folder_dest.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            return {"ok": False,
-                    "error": f"目录不可用：{type(e).__name__}: {e}"}
-
-        task_items = [core.make_task_item(r) for r in todo]
-        task_params = {
-            "parallel": max(1, min(int(parallel), 8)),
-            "query": str(query or ""),
-            "name_wide": str(name_wide or ""),
-        }
-        if scan:
-            params_in.pop("scan_token", None)
-            for key in self._scan_param_whitelist():
-                if key in params_in:
-                    task_params[key] = params_in[key]
-            task_params["parallel"] = max(1, min(int(parallel), 8))
-        tasks = core.build_task_dicts(
-            channel, title, task_params, str(folder_dest), task_items,
-        )
-        if scan:
-            max_mid = max(
-                [int(rec["msg"].id) for rec in todo
-                 if rec.get("src", core.SRC_CHANNEL) == core.SRC_CHANNEL],
-                default=0,
-            )
-            for task in tasks:
-                if max_mid > 0:
-                    task["last_msg_id"] = max_mid
-        created_tasks = []
-        for t in tasks:
-            if not core.create_task(t):
-                for created_task in created_tasks:
-                    core.delete_task(created_task)
-                return {"ok": False,
-                        "error": "任务 ID 冲突或任务清单无法安全创建，请重试"}
-            created_tasks.append(t)
-        n_split = len(tasks)
-
-        # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
-        # 由用户按需点"继续下载"，避免同时建立过多连接
-        first = tasks[0]
-        first_ids = {it["msg"] for it in first["items"]}
-        first_todo = [r for r in todo if r["msg"].id in first_ids]
-
-        # T49：同步段（选记录/makedirs/save_task 先落盘）全部完成后才
-        # 建 download 作业（占位-实例 1:1）——open 纯内存动作即刻注册，
-        # 点"开始"后轮询立刻可见 preparing。
-        try:
-            planned = core.build_planned(first, first_todo, None)
-        except Exception as e:
-            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-        # T50 反向防线：目录搬运中禁开下载（拆分任务通常新 id 不会命中，
-        # 属防御性检查；与 resume_task/open_download_session 同源）
-        if core.is_task_moving(first["id"]):
-            return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
-        job_id, cancel_event = self.jobs.create("download")
-        self.jobs.update(job_id, force=True, state="running",
-                         phase="preparing",
-                         phase_detail=core.phase_text("preparing"),
-                         total=len(first["items"]))
-        cb = self._make_dl_phase_cb(first["id"])
-        try:
-            fut = asyncio.run_coroutine_threadsafe(
-                core.open_download_session(
-                    self.client, first, planned,
-                    first["params"]["parallel"], gui={},
-                    lazy_statuses=None, phase_cb=cb,
-                    pool=self._pool, event_cb=self._acct_sink),
-                self.engine.loop)
-            sess = fut.result()
-        except Exception as e:
-            info = _friendly_error(e, scope="download")
-            self.jobs.update(job_id, state="error", phase="error",
-                             phase_detail=core.phase_text("error"),
-                             error=info["message"])
-            return {"ok": False, "error": info["message"]}
-        if sess is None:
-            self.jobs.update(job_id, state="error", phase="error",
-                             phase_detail=core.phase_text("error"),
-                             error="该任务已在下载中，请勿重复开始")
-            return {"ok": False, "error": "该任务已在下载中，请勿重复开始"}
-        sess.queue_source = first_todo   # 非 lazy 模式 run 入队用
-        with self._dl_lock:
-            self._dl_jobs[job_id] = first["id"]
-            self._dl_tasks[first["id"]] = job_id
-        threading.Thread(
-            target=self._dl_worker,
-            args=(job_id, cancel_event, first["id"], first, sess,
-                  None),
-            daemon=True, name="dl-" + job_id,
-        ).start()
-        self._start_dl_cancel_watcher(job_id, cancel_event, first["id"])
-        result = {"ok": True, "task_id": first["id"], "split": n_split,
-                  "job_id": job_id}
-        if scan:
-            result["skipped_in_task"] = skipped_in_task
-        return result
+    def _start_download_impl(self, channel, title, keys, parallel, folder="", job_id="", query="", name_wide="", scan=None):
+        return job_application.start_download_impl(
+            channel, title, keys, parallel, folder=folder, job_id=job_id, query=query, name_wide=name_wide, scan=scan, deps=self._job_dependencies())
 
     # ---------- 实时状态 ----------
     def active_states(self):
@@ -2237,105 +2072,8 @@ class Api:
         return task_application.delete_task(task_id, deps=self._task_dependencies())
 
     def resume_task(self, task_id, only_failed=False, only_skipped=False):
-        """T57 C8：新增 only_skipped（与 only_failed 同构、互斥、bool
-        校验）——True 时仅恢复 skipped 条目（"继续下载"仍负责
-        pending/failed）。默认 False 行为与旧版逐字节一致；任务
-        JSON 零新增字段，白名单 45 零改（kwargs/位置传参同通路）。"""
-        # 入参硬校验（仿 t45_demo_job：类型先行，互斥同真返回参数错误）
-        if (not isinstance(only_failed, bool)
-                or not isinstance(only_skipped, bool)):
-            return {"ok": False,
-                    "error": "only_failed/only_skipped 必须为布尔值"}
-        if only_failed and only_skipped:
-            return {"ok": False,
-                    "error": "only_failed 与 only_skipped 不能同时开启"}
-        if self.client is None:
-            print("[GUI] need_login: resume_task")
-            return {"ok": False, "need_login": True}
-        # T49：按 id 直读单个任务（core.load_task），不再 load_tasks()
-        # 全目录解析——多任务目录下那是 preparing 占位 ≤200ms 的主要
-        # 耗时（Defender 扫描下实测 p50 117ms）；语义与逐条过滤一致。
-        t = core.load_task(task_id)
-        if t is None or t.get("id") != task_id:
-            return {"ok": False, "error": "任务不存在"}
-        task_folder, folder_error = self._resolve_runtime_folder(
-            t.get("folder"), create=True
-        )
-        if folder_error:
-            return {"ok": False, "error": folder_error}
-        t["folder"] = str(task_folder)
-        if core.is_task_active(task_id):
-            return {"ok": False, "error": "该任务已在下载中，请勿重复开始"}
-        # T50 反向防线：目录搬运中禁开下载（补 worker 已建作业、会话
-        # 未注册的窗口；open_download_session 内另有同源兜底）
-        if core.is_task_moving(task_id):
-            return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
-        # T23：会话启动前对账（FR-10）——与 run_download_session d 段
-        # 同的对账内核。此处先行的原因是：本方法后续的 n 计数与
-        # build_planned 都基于清单 status，必须在磁盘事实重建后取值。
-        r = core.reconcile_task(t)
-        if r["changed"]:
-            core.save_task(t, force=True)
-        # T57：only_skipped 只拉 skipped（C10：语义单一，不兼带
-        # pending/failed）；pull_records 的 make 确认消息后自动重置
-        # pending 清错，全链复用既有 statuses 通路，零分支新增
-        if only_skipped:
-            statuses = ("skipped",)
-        elif only_failed:
-            statuses = ("failed",)
-        else:
-            statuses = ("pending", "failed")
-        n = sum(1 for ti in t["items"] if ti["status"] in statuses)
-        if not n:
-            return {"ok": False, "error": "没有需要下载的视频"}
-        parallel = int(t.get("params", {}).get("parallel") or 1)
-
-        # T49：全部同步校验之后才建 download 作业（占位-实例 1:1；
-        # 游客/无条目/重复/任务不存在均不挂空作业）。open 纯内存动作
-        # 即刻注册 ACTIVE_SESSIONS（preparing 立即可轮询可见）。
-        try:
-            planned = core.build_planned(t, [], statuses)
-        except Exception as e:
-            return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-        job_id, cancel_event = self.jobs.create("download")
-        self.jobs.update(job_id, force=True, state="running",
-                         phase="preparing",
-                         phase_detail=core.phase_text("preparing"),
-                         total=n)
-        cb = self._make_dl_phase_cb(task_id)
-        try:
-            fut = asyncio.run_coroutine_threadsafe(
-                core.open_download_session(
-                    self.client, t, planned, parallel, gui={},
-                    lazy_statuses=statuses, phase_cb=cb,
-                    pool=self._pool, event_cb=self._acct_sink),
-                self.engine.loop)
-            sess = fut.result()
-        except Exception as e:
-            info = _friendly_error(e, scope="download")
-            self.jobs.update(job_id, state="error", phase="error",
-                             phase_detail=core.phase_text("error"),
-                             error=info["message"])
-            return {"ok": False, "error": info["message"]}
-        if sess is None:
-            # open 重复守卫命中（同步检查与 open 之间的竞态窗口）
-            self.jobs.update(job_id, state="error", phase="error",
-                             phase_detail=core.phase_text("error"),
-                             error="该任务已在下载中，请勿重复开始")
-            return {"ok": False,
-                    "error": "该任务已在下载中，请勿重复开始"}
-        with self._dl_lock:
-            self._dl_jobs[job_id] = task_id
-            self._dl_tasks[task_id] = job_id
-        # 边读边下：会话已建立，消息分批补取（大清单读取阶段有反馈）
-        threading.Thread(
-            target=self._dl_worker,
-            args=(job_id, cancel_event, task_id, t, sess,
-                  statuses),
-            daemon=True, name="dl-" + job_id,
-        ).start()
-        self._start_dl_cancel_watcher(job_id, cancel_event, task_id)
-        return {"ok": True, "job_id": job_id}
+        return job_application.resume_task(
+            task_id, only_failed=only_failed, only_skipped=only_skipped, deps=self._job_dependencies())
 
     # ---------- 任务编辑 ----------
     def _job_dependencies(self):
@@ -2382,6 +2120,26 @@ class Api:
             flood_error=FloodWaitError,
             friendly_error=_friendly_error,
             logger=_job_log,
+            validate_scan_token=self._validate_scan_token,
+            config=lambda: self.cfg,
+            resolve_runtime_folder=self._resolve_runtime_folder,
+            scan_param_whitelist=self._scan_param_whitelist,
+            make_dl_phase_cb=self._make_dl_phase_cb,
+            pool=lambda: self._pool,
+            account_sink=self._acct_sink,
+            dl_worker=self._dl_worker,
+            start_dl_cancel_watcher=self._start_dl_cancel_watcher,
+            scan_group_info=core.scan_group_info,
+            default_download_root=core.DEFAULT_DOWNLOAD_ROOT,
+            make_task_item=core.make_task_item,
+            build_task_dicts=core.build_task_dicts,
+            create_task=core.create_task,
+            delete_task=core.delete_task,
+            build_planned=core.build_planned,
+            is_task_moving=core.is_task_moving,
+            open_download_session=core.open_download_session,
+            is_task_active=core.is_task_active,
+            reconcile_task=core.reconcile_task,
         )
 
     def _task_dependencies(self):
