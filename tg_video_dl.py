@@ -3117,6 +3117,8 @@ async def download_one(client, item, target, ctl, state=None):
         pause_error=PauseFile,
         remove_error=RemoveFile,
         skip_error=SkipFile,
+        flood_error=FloodWaitError,
+        reference_error=FileReferenceExpiredError,
     )
     return await download_orchestration.download_one(
         client, item, target, ctl, state, policy=policy, hooks=hooks)
