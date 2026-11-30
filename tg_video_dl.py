@@ -62,6 +62,7 @@ import tvd_storage as task_storage
 import tvd_reconcile as reconcile_service
 import tvd_files as file_service
 import tvd_config as config_service
+import tvd_task_application as task_application
 import tvd_application as application_service
 import tvd_persistence as persistence_service
 import tvd_download_ui as download_ui
@@ -4589,11 +4590,10 @@ async def preview_records(client, entity, title, params, auto_all):
 
 async def append_flow(client, task):
     """同频道按新条件搜索并追加条目（自动去重）。"""
-    entity = await client.get_entity(task["channel"])
     params = gather_search_params()
-    records, _meta = await search_videos(client, entity, params)
-    added = append_records(task, records)
-    dup = len(records) - added
+    added, dup = await task_application.append_from_channel(
+        client, task, params, search_videos=search_videos,
+        append_records=append_records)
     print(paint(f" 已追加 {added} 个新视频（{dup} 个已在清单中）", GREEN))
     pause()
 
@@ -4642,18 +4642,11 @@ async def new_task_flow(client, args=None, pool=None):
         return
 
     parallel = ask_int("同时下载几路（1-8）", 1, 1, 8)
-    folder = get_download_root(load_config()) / safe_name(title, channel_name)
-    folder.mkdir(parents=True, exist_ok=True)
-
-    # 建立任务清单并立即落盘：之后哪怕立刻关机，任务也已可继续。
-    # 符合规则的大任务自动按 200GB/999 条拆分为多个任务。
-    items = [make_task_item(it) for it in todo]
-    tasks = build_task_dicts(
-        channel_name, title, dict(params, parallel=parallel),
-        str(folder), items,
-    )
-    for t in tasks:
-        save_task(t, force=True)
+    tasks, first_todo = task_application.prepare_terminal_tasks(
+        channel_name, title, params, todo, parallel,
+        root=get_download_root(load_config()), safe_name=safe_name,
+        make_task_item=make_task_item, build_task_dicts=build_task_dicts,
+        save_task=save_task)
     # T51：账号偏好问在任务落盘前（params 已并入首个任务 dict 时写键）；
     # 仅当已配置 alt 才问，无小号不问不写
     _ask_acct_pref(pool, tasks[0])
@@ -4662,8 +4655,6 @@ async def new_task_flow(client, args=None, pool=None):
                     f"（每个约 200GB、不超过 999 条），先下载第 1 个，"
                     f"其余在任务库中可随时继续。", YELLOW))
     first = tasks[0]
-    first_ids = {it["msg"] for it in first["items"]}
-    first_todo = [r for r in todo if r["msg"].id in first_ids]
     result = await execute_downloads(client, first, first_todo, parallel,
                                      pool=pool,
                                      event_cb=(_tui_acct_cb()
