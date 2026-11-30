@@ -188,7 +188,8 @@ def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask
         "items": items[:EXPORT_LIMIT_ITEMS],
     }
 
-def build_bundle(tasks, root, *, keep_status=True):
+def build_bundle(tasks: list[Task], root, *,
+                 keep_status: bool = True) -> TaskBundle:
     return {
         "format": "tgvd-task-bundle",
         "version": BUNDLE_VERSION,
@@ -399,12 +400,12 @@ def materialize(parsed: list[TaskBundleTask], root, *,
         out.append(materialized)
     return out
 
-def safe_bundle_filename(stamp=None):
+def safe_bundle_filename(stamp: str | None = None) -> str:
     s = stamp or time.strftime("%Y%m%d-%H%M%S")
     return f"tgvd-tasks-{s}.json"
 
 
-def write_bundle(path, bundle):
+def write_bundle(path: str | pathlib.Path, bundle: TaskBundle) -> str | pathlib.Path:
     pathlib.Path(path).write_text(
         json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8"
     )
