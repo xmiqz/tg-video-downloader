@@ -280,6 +280,12 @@ export function mountJobDock() {
   if (!host) return;
   mounted = true;
   window.addEventListener("tg:job_update", function (ev) { renderJob(ev.detail); });
+  window.addEventListener("tg:state_snapshot", function (ev) {
+    const snapshot = ev && ev.detail;
+    if (snapshot && Array.isArray(snapshot.jobs)) {
+      snapshot.jobs.forEach(renderJob);
+    }
+  });
   // host 高度变化（建卡/多行/折叠/移除）→ 避让变量重写（2.1 T57 C4）
   if (typeof ResizeObserver !== "undefined") {
     dockRO = new ResizeObserver(updateDockHeight);
