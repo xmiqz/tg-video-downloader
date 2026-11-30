@@ -119,11 +119,25 @@ def relative_folder(folder, root):
 
 
 def resolve_folder(rel, root):
-    """Re-anchor an exported relative folder under this instance's root."""
+    """Re-anchor an exported relative folder under this instance's root.
+
+    Existing symlink/reparse-point components are rejected, and the final
+    resolved directory must remain beneath the canonical download root.
+    """
     root_p = pathlib.Path(str(root or "")).resolve()
     rel = _norm(rel).lstrip("/")
     parts = [p for p in rel.split("/") if p and p not in (".", "..")]
-    return root_p.joinpath(*parts) if parts else root_p
+    candidate = root_p
+    for part in parts:
+        candidate = candidate / part
+        if is_reparse_point(candidate):
+            raise ValueError("导入目录不能经过符号链接或重解析点")
+    resolved = candidate.resolve(strict=False)
+    try:
+        resolved.relative_to(root_p)
+    except ValueError as exc:
+        raise ValueError("导入目录最终路径越出下载根目录") from exc
+    return resolved
 
 
 def export_task(task, root, *, keep_status=True):
