@@ -3883,7 +3883,7 @@ def new_task_id():
             issued_key = (root_key, candidate)
             if issued_key in _TASK_IDS_ISSUED:
                 continue
-            if task_file_path({"id": candidate}).exists():
+            if os.path.lexists(task_file_path({"id": candidate})):
                 continue
             _TASK_IDS_ISSUED.add(issued_key)
             return candidate
@@ -4118,7 +4118,7 @@ def _persist_write_one(task, force, *, create_only=False):
             except OSError as e:
                 _persist_log(f"write_error id={tid} force={1 if force else 0} "
                              f"attempt=1 exc={type(e).__name__} msg={e}")
-                return False
+                return None if create_only else False
             return True
 
         try:
