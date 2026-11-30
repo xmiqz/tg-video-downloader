@@ -91,3 +91,33 @@ def test_clear_search_state_clears_resync_and_legacy_preview_maps():
     assert api._search_previews == {}
     assert api._search_event_state == {}
     assert api._last_search_job_id == ""
+
+
+def test_search_snapshot_retention_keeps_all_active_and_latest_completed():
+    api = _api_with_search_state()
+    api._search_event_state = {
+        **{
+            f"completed-{i}": {
+                "channel": f"@completed{i}", "title": "", "params": {},
+                "items": [], "meta": {}, "final": True,
+            }
+            for i in range(10)
+        },
+        **{
+            f"active-{i}": {
+                "channel": f"@active{i}", "title": "", "params": {},
+                "items": [], "meta": {}, "final": False,
+            }
+            for i in range(10)
+        },
+    }
+
+    with api._preview_lock:
+        api._prune_search_event_state_locked({
+            f"active-{i}" for i in range(10)
+        })
+
+    assert set(api._search_event_state) == {
+        *(f"completed-{i}" for i in range(2, 10)),
+        *(f"active-{i}" for i in range(10)),
+    }
