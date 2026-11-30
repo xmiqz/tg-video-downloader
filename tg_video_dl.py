@@ -38,6 +38,8 @@ import threading
 import time
 import unicodedata
 
+from taskport import validate_media_target
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
@@ -3543,6 +3545,13 @@ async def refresh_record(client, sess, item):
 
 
 async def download_one(client, item, target, ctl, state=None):
+    # Revalidate at the last core boundary, not only when a task bundle is
+    # parsed: persisted/legacy tasks and direct callers may bypass import.
+    try:
+        target = str(validate_media_target(
+            pathlib.Path(target).parent, pathlib.Path(target).name))
+    except (TypeError, ValueError, OSError) as exc:
+        raise ValueError(f"拒绝不安全的媒体目标路径：{exc}") from exc
     """返回 ok / skipped / skip-exists / paused / removed / ('fail', reason)
 
     T22 重试分类（§2 行为契约，入口/返回词表与现状一致）：
