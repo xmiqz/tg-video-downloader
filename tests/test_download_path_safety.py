@@ -256,6 +256,6 @@ def test_download_one_revalidates_before_postprocessing(
         object(), item, str(target), _ctl(), _state(root)))
 
     assert result[0] == "fail"
-    assert "符号链接或重解析点" in result[1]
+    assert "符号链接或重解析点" in result[2]["technical"]
     assert not postprocess_called
     assert outside.read_bytes() == b"do-not-touch"
