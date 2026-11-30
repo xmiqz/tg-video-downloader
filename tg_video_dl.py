@@ -36,7 +36,6 @@ import struct
 import subprocess
 import sys
 import threading
-import tempfile
 import time
 import unicodedata
 import uuid
@@ -3477,10 +3476,18 @@ def _publish_no_replace(source, target):
 
 def _new_simple_download_temp(target):
     parent = pathlib.Path(target).parent
-    fd, name = tempfile.mkstemp(
-        prefix=".tgvd-download-", suffix=".part", dir=str(parent))
-    os.close(fd)
-    return name
+    for _attempt in range(10):
+        path = parent / f".tgvd-download-{uuid.uuid4().hex}.part"
+        try:
+            # O_EXCL reserves a unique same-directory temporary file while
+            # preserving the platform's normal 0o666/umask creation mode.
+            fd = os.open(
+                str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return str(path)
+    raise OSError("无法分配唯一下载临时文件")
 
 
 async def _existing_download_matches(target, item, state):
