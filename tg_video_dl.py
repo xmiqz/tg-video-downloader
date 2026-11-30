@@ -4634,7 +4634,7 @@ def chunk_task_items(items):
 
 
 def build_task_dicts(channel, title, params, folder, items, stamp=None):
-    """生成一个或按规则拆分后的多个任务字典；调用方负责 save_task。
+    """生成一个或按规则拆分后的多个任务字典；调用方负责 create_task。
     items 为已构造好的任务条目（make_task_item 的产物）。"""
     chunks = chunk_task_items(items) if task_should_split(items) else [items]
     total = len(chunks)
