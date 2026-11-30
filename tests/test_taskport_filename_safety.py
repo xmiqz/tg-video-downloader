@@ -90,3 +90,17 @@ def test_validate_media_target_rejects_parent_traversal(tmp_path):
     folder = tmp_path / "safe" / ".." / "outside"
     with pytest.raises(ValueError, match="父级路径跳转"):
         taskport.validate_media_target(folder, "video.mp4")
+
+
+
+def test_validate_media_target_rejection_does_not_touch_symlink_target(tmp_path):
+    real = tmp_path / "real.mp4"
+    real.write_bytes(b"keep-this-content")
+    link = tmp_path / "video.mp4"
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+    with pytest.raises(ValueError):
+        taskport.validate_media_target(tmp_path, "video.mp4")
+    assert real.read_bytes() == b"keep-this-content"
