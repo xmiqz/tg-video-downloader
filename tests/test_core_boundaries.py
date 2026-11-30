@@ -1020,3 +1020,30 @@ def test_storage_create_rejects_unsafe_id_and_malformed_header(tmp_path):
         root=root, exists=exists, log=logs.append,
     )
     assert not root.exists()
+
+
+
+def test_download_persist_ignores_stale_completion_after_manual_skip():
+    from types import SimpleNamespace
+    from tvd_application import persist_download_item
+
+    item = {
+        "msg": 1, "name": "one.mp4", "size": 1, "status": "skipped",
+    }
+    task = {"id": "one", "items": [item]}
+    saved = []
+    renamed = []
+    logs = []
+    deps = SimpleNamespace(
+        find_item=lambda _task, _key: item,
+        retry_log=logs.append,
+        apply_pending_rename=lambda *_args: renamed.append(True),
+        save_task=lambda *_args, **_kwargs: saved.append(True),
+        force_statuses=frozenset({"done", "exists", "failed", "skipped"}),
+    )
+
+    assert not persist_download_item(
+        task, ("channel", 1), "done", deps=deps)
+    assert item["status"] == "skipped"
+    assert saved == [] and renamed == []
+    assert logs and "status_transition_rejected" in logs[0]
