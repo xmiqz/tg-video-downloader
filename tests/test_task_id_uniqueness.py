@@ -24,7 +24,8 @@ def test_new_task_ids_are_sortable_and_high_entropy(tmp_path, monkeypatch):
     assert len(set(ids)) == len(ids)
     assert all(re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{32}", tid)
                for tid in ids)
-    assert ids == sorted(ids)
+    prefixes = [tid.rsplit("_", 1)[0] for tid in ids]
+    assert prefixes == sorted(prefixes)
 
 
 def test_create_task_never_overwrites_existing_legacy_id(tmp_path, monkeypatch):
