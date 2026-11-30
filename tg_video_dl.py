@@ -89,7 +89,9 @@ CONCURRENT = 4             # 并行连接数
 RETRIES = 3                # 单视频重试次数
 STALL_SECS = 90            # 停滞判定秒数
 # ---- T24 断网感知与停滞分片重置（FR-11 / AC-9）----
-SHARD_RESET_MAX = 3        # 单分片停滞重置上限（首取 +3 次重置 = 至多 4 个迭代器）
+SHARD_RESET_MAX = 3        # 单分片累计停滞重置上限；收到新字节不补充预算
+SHARD_MAX_DURATION_SECS = 1800  # 单分片总墙钟上限，包含退避与断网等待
+_SHARD_CLOCK = time.monotonic   # 可替换时钟，便于确定性测试
 SHARD_STALL_BACKOFF = (1.0, 3.0, 6.0)   # 每次停滞重置前的退避基准（±15% jitter）
 NET_POLL_SECS = 2.0        # 断网轮询间隔（生产 2s；测试 monkeypatch 即退）
 SIMPLE_TIMEOUT_SECS = 1800 # simple_download 总超时（断网期间暂停计时）
@@ -266,9 +268,17 @@ def describe_exception(exc, *, scope="item", attempt=0, max_attempts=0,
             f"Telegram 服务端暂时不稳定，已自动重试 {effective} 次"
             + keep_progress,
         )
-    elif isinstance(exc, ShardResetExhausted) or name == "ShardResetExhausted":
+    elif isinstance(exc, ShardDeadlineExceeded) or name == "ShardDeadlineExceeded":
         code, message = (
-            "network_stalled", "网络停滞，已自动重置 3 次；已下载进度保留")
+            "network_timeout",
+            f"单分片下载超过最长持续时间 {SHARD_MAX_DURATION_SECS}s；"
+            "已下载进度保留")
+    elif isinstance(exc, ShardResetExhausted) or name == "ShardResetExhausted":
+        count = int(getattr(exc, "reset_count", SHARD_RESET_MAX + 1))
+        code, message = (
+            "network_stalled",
+            f"分片停滞重置预算耗尽（触发 {count} 次超时，上限 "
+            f"{SHARD_RESET_MAX} 次重置）；已下载进度保留")
     elif name == "FloodWaitError" or isinstance(exc, FloodWaitError):
         code, message = (
             "flood_wait", "Telegram 请求过于频繁，请稍候" + keep_progress)
@@ -3317,24 +3327,28 @@ async def parallel_download(client, item, target, ctl, state=None):
         if idx in completed_parts:
             return
         got = 0
-        reset = 0               # T24 停滞重置计数（每代新迭代器超时 +1）
-        net_down = False        # T24 断网等待态（局部标志去重，每事件一行）
-        net_rounds = 0          # T24 断网轮询轮数（recover wait= 换算）
+        reset = 0               # 单分片累计停滞重置预算；新字节不会清零
+        net_down = False        # 断网等待态（局部标志去重，每事件一行）
+        net_rounds = 0          # 当前断网事件的轮询轮数（仅用于日志）
         async with sem:
             tripped = _ctl_or_abort(ctl, state)
             if tripped:
                 raise tripped
+            deadline = _SHARD_CLOCK() + SHARD_MAX_DURATION_SECS
             while True:
+                remaining = deadline - _SHARD_CLOCK()
+                if remaining <= 0:
+                    raise ShardDeadlineExceeded(msg.id, idx)
                 if net_down:
-                    # 断网等待：暂停一切计时；每轮先过 ctl（暂停/取消/
-                    # 跳过同样一个轮询周期内生效，无不可取消阻塞），
-                    # 再按 _NET_SLEEP 轮询；恢复后丢弃旧迭代器从 off
-                    # 重下——不消耗分片重置次数、不消耗 T22 重试预算。
+                    # 断网等待不消耗停滞重置预算，但计入总墙钟 deadline；
+                    # 每轮先过 ctl，避免 pause/skip/abort 被轮询等待吞掉。
                     tripped = _ctl_or_abort(ctl, state)
                     if tripped:
                         raise tripped
-                    await _NET_SLEEP(NET_POLL_SECS)
+                    await _NET_SLEEP(min(NET_POLL_SECS, remaining))
                     net_rounds += 1
+                    if _SHARD_CLOCK() >= deadline:
+                        raise ShardDeadlineExceeded(msg.id, idx)
                     if not _net_is_connected(client):
                         continue
                     net_down = False
@@ -3361,9 +3375,13 @@ async def parallel_download(client, item, target, ctl, state=None):
                         tripped = _ctl_or_abort(ctl, state)
                         if tripped:
                             raise tripped
+                        remaining = deadline - _SHARD_CLOCK()
+                        if remaining <= 0:
+                            raise ShardDeadlineExceeded(msg.id, idx)
                         try:
                             chunk = await _SHARD_WAIT_FOR(
-                                it.__anext__(), timeout=STALL_SECS
+                                it.__anext__(),
+                                timeout=min(STALL_SECS, remaining)
                             )
                         except StopAsyncIteration:
                             if got < ln:
@@ -3371,6 +3389,9 @@ async def parallel_download(client, item, target, ctl, state=None):
                             complete = True
                             break
                         except asyncio.TimeoutError:
+                            # 区分单次停滞超时与整个分片 deadline。
+                            if _SHARD_CLOCK() >= deadline:
+                                raise ShardDeadlineExceeded(msg.id, idx)
                             # T24 超时分流：先探测连通性；FloodWait 路径
                             # 不在此（T22 原链，互不交叉）
                             if not _net_is_connected(client):
@@ -3403,18 +3424,20 @@ async def parallel_download(client, item, target, ctl, state=None):
                                 f"id={msg.id} part={idx} "
                                 f"reset={reset}/{SHARD_RESET_MAX} "
                                 f"reason=stall wait={wait:.3f}")
-                            await _SHARD_SLEEP(wait)
+                            await _SHARD_SLEEP(
+                                min(wait, max(0.0, deadline - _SHARD_CLOCK())))
                             tripped = _ctl_or_abort(ctl, state)
                             if tripped:
                                 raise tripped
                             break
+                        if _SHARD_CLOCK() >= deadline:
+                            raise ShardDeadlineExceeded(msg.id, idx)
                         take = min(len(chunk), ln - got)
                         if take > 0:
                             f.write(chunk[:take])
                             got += take
-                            # 本分片收到任何新字节：此前停滞累计清零，
-                            # 避免“下到一半又被累计成超限”。
-                            reset = 0
+                            # 新字节只重置本次读操作的 STALL_SECS 计时；
+                            # 累计重置预算保持不变。
                             if mon:
                                 await mon.set_part_progress(
                                     key, progress_generation, idx, got)
@@ -3811,14 +3834,24 @@ def _net_is_connected(client) -> bool:
 
 
 class ShardResetExhausted(Exception):
-    """T24 分片停滞重置超限：同一分片 3 次重置（共 4 个迭代器）仍无
-    字节进账。带 msg/part 信息；经 classify_download_error 未知兜底落
-    transient（不得加入确定性集合），升级为条目级 3/6/12 重试。"""
+    """单分片累计停滞重置预算耗尽；新字节不会补充重置预算。"""
+
+    def __init__(self, mid, part, reset_count=SHARD_RESET_MAX + 1):
+        self.mid = mid
+        self.part = part
+        self.reset_count = int(reset_count)
+        super().__init__(
+            f"分片 {part} 停滞重置预算耗尽（{self.reset_count} 次超时）")
+
+
+class ShardDeadlineExceeded(Exception):
+    """单分片超过最大墙钟持续时间（包含退避与断网等待）。"""
 
     def __init__(self, mid, part):
         self.mid = mid
         self.part = part
-        super().__init__(f"分片 {part} 停滞重置超限（3/3）")
+        super().__init__(
+            f"分片 {part} 超过最长持续时间 {SHARD_MAX_DURATION_SECS}s")
 
 
 def _net_log(line):
