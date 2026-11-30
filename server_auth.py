@@ -33,14 +33,16 @@ MAX_BLOCK_SECS = 900
 # the TTL from 30 days to 7 days; the prefix bump to "r2." forces every
 # pre-release "r1.*" token to re-login.
 REMEMBER_DAYS = 7
-REMEMBER_PREFIX = "r2."
+REMEMBER_PREFIX = "r3."
+LEGACY_REMEMBER_PREFIX = "r2."
+REMEMBER_JTI_BYTES = 32
 REMEMBER_KEY_BYTES = 32
 
 
 def _ua_fingerprint(user_agent):
     """First 8 hex chars of sha256(user agent); an empty UA hashes '-'.
 
-    Every r2 remember token embeds this fingerprint so a leaked cookie
+    Every r2/r3 remember token embeds this fingerprint so a leaked cookie
     cannot be replayed from a different browser. Rules:
 
     * ``""`` / ``None`` (a missing header) hash the literal "-" for both
@@ -50,9 +52,7 @@ def _ua_fingerprint(user_agent):
       returns ``None``, which matches NOTHING. Callers treat ``None`` as
       "cannot validate", keeping every entry point exception-free.
 
-    Deterministic caveat: two logins from the same UA in the same second
-    mint the identical token - harmless, since they are indistinguishable
-    sessions anyway (the revocation list keys on that same value).
+    New r3 tokens also include a random per-login identifier.
     """
     if user_agent is None:
         raw = "-"
@@ -326,62 +326,67 @@ class AuthManager:
         return bytes.fromhex(value)
 
     def _new_remember_session(self, user_agent=""):
-        """Mint a stateless ``r2.<expires_at>.<ua8>.<hmac>`` long-lived token.
+        """Mint a stateless r3.<expiry>.<ua8>.<jti>.<hmac> token.
 
-        ``ua8`` is the sha256 fingerprint of the issuing browser's
-        User-Agent, embedded in both the token payload and the HMAC
-        (signed over ``r2.<expires_at>.<ua8>``), so the cookie only
-        validates from the browser it was minted for. The token is never
-        stored server-side; validity is recomputed from the persisted
-        ``session_key`` plus the revocation list, so it survives service
-        restarts.
+        Each login gets an independent cryptographically random jti.
+        All fields are authenticated by HMAC. Only the hash of the full
+        token (including jti) is stored when revoked; no bearer credential
+        is persisted. Existing r2 tokens remain valid until their original
+        expiration or revocation; only r3 tokens are issued from now on.
         """
         expires_at = int(self._clock() + self.remember_seconds)
-        # A malformed UA at mint time falls back to the empty-UA "-"
-        # fingerprint, so minting itself can never fail.
         ua8 = _ua_fingerprint(user_agent) or "-"
+        jti = secrets.token_urlsafe(REMEMBER_JTI_BYTES)
+        payload = f"{REMEMBER_PREFIX}{expires_at}.{ua8}.{jti}"
         signature = hmac.new(
-            self._session_key_bytes(),
-            f"{REMEMBER_PREFIX}{expires_at}.{ua8}".encode("utf-8"),
-            hashlib.sha256,
+            self._session_key_bytes(), payload.encode("ascii"), hashlib.sha256
         ).hexdigest()
-        token = f"{REMEMBER_PREFIX}{expires_at}.{ua8}.{signature}"
-        return LoginResult(True, session_token=token, expires_at=expires_at)
+        return LoginResult(True, session_token=f"{payload}.{signature}",
+                           expires_at=expires_at)
 
     def _remember_signed(self, token):
-        """Return (expires_at, ua8) when the r2 signature verifies, else None.
+        """Verify canonical r3 or legacy r2 token, returning (expiry, ua8).
 
-        Signature/format only - no UA binding. Logout uses this so that a
-        legitimate session can always be revoked, even from a browser whose
-        User-Agent changed after the cookie was minted (宽进严出).
+        Logout deliberately verifies signature without enforcing UA binding.
+        Canonical formatting also prevents alternate encodings of an expiry
+        from bypassing the persisted full-token revocation hash.
         """
-        if not isinstance(token, str) or not token.startswith(REMEMBER_PREFIX):
+        if not isinstance(token, str) or len(token) > 256 or not token.isascii():
             return None
         parts = token.split(".")
-        if len(parts) != 4 or parts[0] != "r2":
+        if token.startswith(REMEMBER_PREFIX) and len(parts) == 5:
+            _, expires_raw, ua8, jti, signature = parts
+            if (len(jti) != 43 or
+                    any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in jti)):
+                return None
+        elif token.startswith(LEGACY_REMEMBER_PREFIX) and len(parts) == 4:
+            _, expires_raw, ua8, signature = parts
+        else:
             return None
-        _, expires_raw, ua8, signature = parts
-        try:
-            expires_at = int(expires_raw)
-        except ValueError:
+        if (not expires_raw.isdecimal() or len(expires_raw) > 20
+                or (len(expires_raw) > 1 and expires_raw.startswith("0"))):
+            return None
+        expires_at = int(expires_raw)
+        if ua8 != "-" and (len(ua8) != 8 or any(c not in "0123456789abcdef" for c in ua8)):
+            return None
+        if len(signature) != 64 or any(c not in "0123456789abcdef" for c in signature):
             return None
         key = self._session_key_bytes()
         if not key:
             return None
         expected = hmac.new(
-            key, f"{REMEMBER_PREFIX}{expires_at}.{ua8}".encode("utf-8"),
-            hashlib.sha256,
+            key, ".".join(parts[:-1]).encode("ascii"), hashlib.sha256
         ).hexdigest()
         if not tokens_equal(signature, expected):
             return None
         return expires_at, ua8
 
     def _remember_parts(self, token, user_agent=""):
-        """Return (expires_at, ua8, signature) for a valid r2 token, else None.
+        """Return (expires_at, ua8, signature) for a valid r2/r3 token, else None.
 
         The embedded ``ua8`` must match the fingerprint recomputed from the
         CURRENT request UA, and the HMAC-SHA256 signature over
-        ``r2.<expires_at>.<ua8>`` must verify. Legacy ``r1.*`` tokens,
+        the complete versioned payload must verify. Legacy ``r1.*`` tokens,
         malformed / overlong / non-ASCII input, tampered values and UA
         mismatches all resolve to None; this helper never raises.
         """
@@ -426,7 +431,7 @@ class AuthManager:
         return revoked
 
     def _revoke_remember(self, token):
-        """Persist the revocation of a well-formed r2 token (id only).
+        """Persist the revocation of a well-formed r2/r3 token (hash only).
 
         Signature-only check (no UA binding): a session that is valid for
         some browser must always be revocable by its owner, even if the
@@ -438,6 +443,9 @@ class AuthManager:
             return
         expires_at = signed[0]
         now = int(self._clock())
+        if expires_at <= now:
+            return
+        # Hash includes the signed r3 jti; legacy r2 hashes stay compatible.
         token_id = hashlib.sha256(token.encode("utf-8")).hexdigest()
         record = self._record
         entries = []
@@ -476,10 +484,10 @@ class AuthManager:
                 self._sessions.pop(token, None)
 
     def session_valid(self, token, user_agent=""):
-        """Accept an in-memory session or a UA-bound r2 remember token.
+        """Accept an in-memory session or a UA-bound r2/r3 remember token.
 
         In-memory tokens (setup / remember=false logins) are exact-match
-        keys and are not UA-bound. r2 remember tokens additionally require
+        keys and are not UA-bound. r2/r3 remember tokens additionally require
         the current request UA to recompute to the same fingerprint.
         Any malformed input (None, numbers, containers, non-ASCII) resolves
         to False without raising.
@@ -494,7 +502,7 @@ class AuthManager:
             return self._remember_token_valid(token, user_agent)
 
     def logout(self, token, user_agent=""):
-        """Drop the in-memory session and revoke the r2 token (if any).
+        """Drop the in-memory session and revoke the remember token (if any).
 
         ``user_agent`` is accepted for call-site compatibility but is
         deliberately NOT used here: revocation is 宽进严出, signature-only.
