@@ -1721,7 +1721,7 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
         job_id, cancel_event = self.jobs.create("search")
-        # 只保留当前搜索的 WS 可恢复视图；原始记录仍由
+        # 保存最近搜索的 WS 可恢复视图；原始记录仍由
         # _search_previews 按 job_id 保留，供已取消搜索继续建任务。
         safe_params = {
             key: value for key, value in params.items()
