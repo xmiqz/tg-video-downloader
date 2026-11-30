@@ -142,3 +142,109 @@ def test_parse_rejects_non_object():
 
 def test_filename_is_json():
     assert taskport.safe_bundle_filename("20261027-101010").endswith(".json")
+
+
+# ---------------------------------------------------------- media path safety
+@pytest.mark.parametrize("name", [
+    "",
+    ".",
+    "..",
+    "../escape.mp4",
+    "/tmp/escape.mp4",
+    "C:\\temp\\escape.mp4",
+    "C:escape.mp4",
+    "\\\\server\\share\\escape.mp4",
+    "folder/escape.mp4",
+    "folder\\escape.mp4",
+    "bad" + chr(0) + ".mp4",
+    "CON",
+    "NUL.mp4",
+    "COM1.txt",
+    "LPT9",
+    "file?.mp4",
+    "file.mp4.",
+    "file.mp4 ",
+])
+def test_parse_rejects_unsafe_media_filenames(name):
+    payload = {
+        "format": "tgvd-task-bundle", "version": 1,
+        "tasks": [{
+            "channel": "c", "folder_rel": "safe",
+            "items": [{"msg": 1, "name": name, "size": 8}],
+        }],
+    }
+    with pytest.raises(ValueError):
+        taskport.parse_bundle(payload)
+
+
+def test_materialize_revalidates_names_even_without_parse_bundle():
+    parsed = [{
+        "channel": "c", "folder_rel": "safe",
+        "items": [{"msg": 1, "name": "..\\\\escape.mp4", "size": 8}],
+    }]
+    with pytest.raises(ValueError):
+        taskport.materialize(
+            parsed, "/safe/root", new_task_id=lambda: "N")
+
+
+def test_resolve_item_path_returns_only_a_direct_child(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = taskport.resolve_item_path(root, "video.mp4")
+    assert target == root.resolve() / "video.mp4"
+    assert target.parent == root.resolve()
+
+
+def test_resolve_item_path_rejects_symlink_to_outside(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"secret")
+    link = root / "video.mp4"
+    try:
+        link.symlink_to(outside)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
+
+    with pytest.raises(ValueError, match="符号链接或重解析点"):
+        taskport.resolve_item_path(root, "video.mp4")
+    assert outside.read_bytes() == b"secret"
+
+
+def test_resolve_folder_rejects_symlink_component(tmp_path):
+    root = tmp_path / "downloads"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    link = root / "linked"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"directory symlink creation unavailable: {exc}")
+
+    with pytest.raises(ValueError, match="符号链接或重解析点"):
+        taskport.resolve_folder("linked/subfolder", root)
+
+
+def test_reparse_point_attribute_is_detected_without_following(
+    monkeypatch, tmp_path
+):
+    import pathlib
+    import stat as stat_module
+    from types import SimpleNamespace
+
+    path = tmp_path / "junction-like"
+    path.write_text("placeholder", encoding="utf-8")
+    real_lstat = pathlib.Path.lstat
+
+    def fake_lstat(self):
+        info = real_lstat(self)
+        if self == path:
+            return SimpleNamespace(
+                st_mode=stat_module.S_IFREG,
+                st_file_attributes=0x400,
+            )
+        return info
+
+    monkeypatch.setattr(pathlib.Path, "lstat", fake_lstat)
+    assert taskport.is_reparse_point(path)
