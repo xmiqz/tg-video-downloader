@@ -4771,8 +4771,10 @@ def plan_move_files(task, new_path):
                 if d_ok:
                     if fn.endswith((".meta", ".done")):
                         try:
-                            same = pathlib.Path(src).read_bytes() == \\
-                                pathlib.Path(dst).read_bytes()
+                            same = (
+                                pathlib.Path(src).read_bytes()
+                                == pathlib.Path(dst).read_bytes()
+                            )
                         except OSError:
                             same = False
                     else:
