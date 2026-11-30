@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import unicodedata
+import uuid
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -3858,8 +3859,23 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
                "failed": "✗", "skipped": "→"}
 
 
+def task_id_exists(task_id):
+    """Return whether a task ID is already occupied on disk."""
+    value = str(task_id or "")
+    if (not value or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value)):
+        return True
+    path = TASK_ROOT / f"{value}.json"
+    return path.exists() or path.is_symlink()
+
+
 def new_task_id():
-    return time.strftime("%Y%m%d_%H%M%S")
+    """Sortable, high-entropy ID; old timestamp-only IDs remain readable."""
+    for _attempt in range(100):
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        candidate = f"{stamp}_{uuid.uuid4().hex}"
+        if not task_id_exists(candidate):
+            return candidate
+    raise RuntimeError("无法生成唯一任务 ID")
 
 
 def task_file_path(task):
@@ -4086,6 +4102,63 @@ def _persist_write_one(task, force):
     global _PERSIST_REPLACE_COUNT
     _PERSIST_REPLACE_COUNT += 1
     return ok
+
+
+def create_task(task):
+    """Create a task file exactly once; never replace an existing task ID.
+
+    The complete JSON is fsynced to a unique same-directory temporary file.
+    os.link then publishes that already-complete inode under the final name
+    atomically and fails if another process has claimed the ID. This is
+    deliberately separate from save_task(), which remains the update path.
+    """
+    tmp = None
+    tid = str((task or {}).get("id") or "")
+    if task_id_exists(tid):
+        return False
+    path = TASK_ROOT / f"{tid}.json"
+    try:
+        data = json.dumps(task, ensure_ascii=False, indent=2)
+        TASK_ROOT.mkdir(parents=True, exist_ok=True)
+        tmp = TASK_ROOT / f".{tid}.{uuid.uuid4().hex}.tmp"
+        with open(tmp, "x", encoding="utf-8") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Hard-link creation is atomic and, unlike os.replace, never
+        # overwrites a concurrently-created destination. Some Windows
+        # removable filesystems do not support hard links; os.rename on
+        # Windows is also atomic and refuses an existing destination.
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            if os.name != "nt":
+                raise
+            os.rename(tmp, path)
+        if os.name != "nt":
+            try:
+                fd = os.open(str(TASK_ROOT), os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            except OSError:
+                pass
+        return True
+    except FileExistsError:
+        return False
+    except (OSError, TypeError, ValueError, RecursionError) as exc:
+        _persist_log(
+            f"create_error id={tid} exc={type(exc).__name__} msg={exc}")
+        return False
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def reset_persistence():
@@ -4570,11 +4643,24 @@ def chunk_task_items(items):
 
 
 def build_task_dicts(channel, title, params, folder, items, stamp=None):
-    """生成一个或按规则拆分后的多个任务字典；调用方负责 save_task。
+    """生成一个或按规则拆分后的多个任务字典；调用方负责 create_task。
     items 为已构造好的任务条目（make_task_item 的产物）。"""
-    stamp = stamp or new_task_id()
     chunks = chunk_task_items(items) if task_should_split(items) else [items]
     total = len(chunks)
+    if stamp is None:
+        stamp = new_task_id()
+    # A split task reserves the whole ID family, not just its unsuffixed base.
+    # If a caller supplied a stale stamp, fall back to a fresh generated one.
+    for _attempt in range(100):
+        candidate_ids = [
+            stamp if total == 1 else f"{stamp}_{n}"
+            for n in range(1, total + 1)
+        ]
+        if not any(task_id_exists(tid) for tid in candidate_ids):
+            break
+        stamp = new_task_id()
+    else:
+        raise RuntimeError("无法为拆分任务分配不冲突的 ID")
     out = []
     for n, chunk in enumerate(chunks, 1):
         out.append({
