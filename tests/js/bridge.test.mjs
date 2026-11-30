@@ -418,6 +418,32 @@ test("TR1-B4 RPC 调用方 AbortSignal 取消立即中止 fetch", async () => {
   eq(error.method, "slow_operation", "错误携带 RPC 方法名");
 });
 
+
+test("TR1-B5 RPC 超时覆盖响应体读取阶段", async () => {
+  const h = makeHarness({
+    hash: "#/tasks&t=body-timeout-token",
+    fetchImpl: async (_url, init) => ({
+      ok: true,
+      status: 200,
+      text: () => new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("body read aborted");
+          error.name = "AbortError";
+          reject(error);
+        }, { once: true });
+      }),
+    }),
+  });
+  await h.settle();
+  const request = h.win.pywebview.api.slow_body();
+  await h.settle();
+  eq(h.peek(), 30000, "收到响应头后超时计时仍然有效");
+  h.flush();
+  const error = await request.catch((e) => e);
+  eq(error.name, "RpcTimeoutError", "响应体读取挂起也归类为超时");
+  eq(error.code, "timeout", "响应体读取超时使用稳定错误码");
+});
+
 // ---------------------------------------------------------------- D. WS
 test("TR1-E WS 鉴权首帧语义", async () => {
   const h = makeHarness({ hash: "#/tasks&t=ws-tok" });
