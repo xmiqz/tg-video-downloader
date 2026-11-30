@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -338,3 +339,71 @@ def test_parallel_download_faststarts_staging_file_before_no_replace_publish(
             FakeClient(), item, str(target), _ctl(), _state(root)))
 
     assert target.read_bytes() == original
+
+
+def test_simple_download_faststart_runs_off_loop_and_drains_before_cleanup(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    worker_thread_ids = []
+    temp_paths = []
+
+    class FakeClient:
+        def is_connected(self):
+            return True
+
+        async def download_media(self, msg, *, file, progress_callback):
+            path = Path(file)
+            path.write_bytes(b"NEWFILE!")
+            temp_paths.append(path)
+
+    def blocking_faststart(path):
+        worker_thread_ids.append(threading.get_ident())
+        started.set()
+        if not release.wait(5):
+            raise AssertionError("test did not release faststart worker")
+        finished.set()
+        return False
+
+    monkeypatch.setattr(core, "faststart_mp4", blocking_faststart)
+
+    async def run():
+        download = asyncio.create_task(core.simple_download(
+            FakeClient(), _item(), str(target), _ctl(), _state(root)))
+
+        # Wait cooperatively so this test also proves the event loop remains
+        # responsive while the synchronous rewrite is blocked in its worker.
+        for _ in range(200):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set()
+        assert worker_thread_ids[0] != threading.get_ident()
+        temp = temp_paths[0]
+        assert temp.exists()
+
+        loop_responsive = asyncio.Event()
+        asyncio.get_running_loop().call_soon(loop_responsive.set)
+        await asyncio.wait_for(loop_responsive.wait(), timeout=1)
+
+        # Cancellation must wait for the non-cancellable thread before the
+        # simple-download finally block removes its staging file.
+        download.cancel()
+        await asyncio.sleep(0)
+        assert not download.done()
+        assert temp.exists()
+
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await download
+
+        assert finished.is_set()
+        assert not temp.exists()
+        assert not target.exists()
+
+    asyncio.run(run())
