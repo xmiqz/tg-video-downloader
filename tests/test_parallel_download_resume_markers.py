@@ -292,7 +292,10 @@ def test_reconcile_purges_markers_when_temp_file_is_missing(tmp_path):
     assert not meta.exists()
 
 
-def test_reconcile_keeps_only_markers_matching_the_manifest(tmp_path):
+def test_reconcile_keeps_only_markers_matching_the_manifest(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(core, "PART", 4)
     folder = tmp_path
     item = {
         "msg": 101, "src": core.SRC_CHANNEL, "name": "video.mp4",
