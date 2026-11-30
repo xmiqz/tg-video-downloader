@@ -3046,7 +3046,7 @@ def _prepare_resume_state(work, ranges, identity, size):
             manifest, identity, size, PART, part_count):
         # Old zero-byte markers, markers from another media item, and markers
         # from a previous .dl incarnation are never trusted in a new generation.
-        for old_mark in glob.glob(work + ".part*.done"):
+        for old_mark in glob.glob(glob.escape(work) + ".part*.done"):
             if taskport.is_reparse_point(old_mark):
                 raise DeterministicDownloadError(
                     "分片标记不能是符号链接或重解析点")
@@ -3090,7 +3090,7 @@ async def parallel_download(client, item, target, ctl, state=None):
     completed_parts = set()
     already = 0
     marker_prefix = work + ".part"
-    for mark in glob.glob(work + ".part*.done"):
+    for mark in glob.glob(glob.escape(work) + ".part*.done"):
         if taskport.is_reparse_point(mark):
             raise DeterministicDownloadError(
                 "分片标记不能是符号链接或重解析点")
@@ -3358,9 +3358,13 @@ def _validate_download_target(target, item, state=None):
         folder = task["folder"]
     else:
         folder = pathlib.Path(os.fspath(target)).parent
-    name = (item.get("name") if isinstance(item, dict) else None)
-    if not name:
+    if isinstance(item, dict):
+        name = item.get("name")
+    else:
         name = pathlib.Path(os.fspath(target)).name
+    if not isinstance(name, str) or not name:
+        raise DeterministicDownloadError(
+            "任务条目缺少有效媒体文件名，已拒绝下载")
     try:
         safe = taskport.resolve_item_path(folder, name)
         supplied = pathlib.Path(target).resolve(strict=False)
@@ -3662,6 +3666,9 @@ async def download_one(client, item, target, ctl, state=None):
                 await parallel_download(client, item, target, ctl, state)
             else:
                 await simple_download(client, item, target, ctl, state)
+            # Revalidate before post-processing too; do not open a path
+            # that changed to a symlink/reparse point during the download.
+            target = _validate_download_target(target, item, state)
             # 无损把 moov 移到文件开头，兼容所有播放器（不重编码）
             try:
                 faststart_mp4(target)
@@ -3680,7 +3687,7 @@ async def download_one(client, item, target, ctl, state=None):
             return "paused"
         except RemoveFile:
             # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
-            for p in glob.glob(target + ".dl*"):
+            for p in glob.glob(glob.escape(target) + ".dl*"):
                 try:
                     os.remove(p)
                 except OSError:
@@ -3688,7 +3695,7 @@ async def download_one(client, item, target, ctl, state=None):
             return "removed"
         except SkipFile:
             # 用户主动跳过：清理 .dl 临时文件与完成标记，不保留
-            for p in glob.glob(target + ".dl*"):
+            for p in glob.glob(glob.escape(target) + ".dl*"):
                 try:
                     os.remove(p)
                 except OSError:
@@ -3785,7 +3792,7 @@ async def download_one(client, item, target, ctl, state=None):
                             pass
                     return "paused"
                 except (RemoveFile, SkipFile) as ce:
-                    for p in glob.glob(target + ".dl*"):
+                    for p in glob.glob(glob.escape(target) + ".dl*"):
                         try:
                             os.remove(p)
                         except OSError:
@@ -4279,7 +4286,7 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
     work = folder / (name + ".dl")
     meta = folder / (name + ".dl.meta")
     prefix = name + ".dl.part"
-    found = sorted(folder.glob(name + ".dl.part*.done"))
+    found = sorted(folder.glob(glob.escape(name) + ".dl.part*.done"))
     purged = trimmed = kept = work_removed = 0
 
     def _safe_remove(p):
