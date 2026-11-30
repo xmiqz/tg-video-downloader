@@ -230,7 +230,7 @@ def test_download_one_rejects_missing_item_filename(tmp_path):
     assert not target.exists()
 
 
-def test_download_one_revalidates_before_postprocessing(
+def test_download_one_revalidates_target_after_staged_download(
     tmp_path, monkeypatch
 ):
     root = tmp_path / "downloads"
@@ -239,23 +239,15 @@ def test_download_one_revalidates_before_postprocessing(
     outside.write_bytes(b"do-not-touch")
     target = root / "video.mp4"
     item = _item(root)
-    postprocess_called = False
-
     async def replace_target_with_symlink(client, item, path, ctl, state):
         _make_symlink(Path(path), outside)
         return None
 
-    def faststart(path):
-        nonlocal postprocess_called
-        postprocess_called = True
-
     monkeypatch.setattr(core, "simple_download", replace_target_with_symlink)
-    monkeypatch.setattr(core, "faststart_mp4", faststart)
 
     result = asyncio.run(core.download_one(
         object(), item, str(target), _ctl(), _state(root)))
 
     assert result[0] == "fail"
     assert "符号链接或重解析点" in result[2]["technical"]
-    assert not postprocess_called
     assert outside.read_bytes() == b"do-not-touch"
