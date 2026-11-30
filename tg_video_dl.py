@@ -3009,6 +3009,9 @@ def _read_resume_json(path):
 
 def _write_resume_json(path, payload):
     """Write a small resume record durably; partial JSON is rejected on read."""
+    if taskport.is_reparse_point(path):
+        raise DeterministicDownloadError(
+            "续传标记不能写入符号链接或重解析点")
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, ensure_ascii=False, sort_keys=True,
                   separators=(",", ":"))
@@ -3027,6 +3030,12 @@ def _remove_resume_file(path):
 def _prepare_resume_state(work, ranges, identity, size):
     """Validate the .dl generation or start a fresh generation safely."""
     meta_path = work + ".meta"
+    if taskport.is_reparse_point(work):
+        raise DeterministicDownloadError(
+            "临时下载文件不能是符号链接或重解析点")
+    if taskport.is_reparse_point(meta_path):
+        raise DeterministicDownloadError(
+            "续传 manifest 不能是符号链接或重解析点")
     part_count = len(ranges)
     try:
         work_ok = os.path.isfile(work) and os.path.getsize(work) == size
@@ -3038,6 +3047,9 @@ def _prepare_resume_state(work, ranges, identity, size):
         # Old zero-byte markers, markers from another media item, and markers
         # from a previous .dl incarnation are never trusted in a new generation.
         for old_mark in glob.glob(work + ".part*.done"):
+            if taskport.is_reparse_point(old_mark):
+                raise DeterministicDownloadError(
+                    "分片标记不能是符号链接或重解析点")
             _remove_resume_file(old_mark)
         if not work_ok:
             _remove_resume_file(meta_path)
@@ -3079,6 +3091,9 @@ async def parallel_download(client, item, target, ctl, state=None):
     already = 0
     marker_prefix = work + ".part"
     for mark in glob.glob(work + ".part*.done"):
+        if taskport.is_reparse_point(mark):
+            raise DeterministicDownloadError(
+                "分片标记不能是符号链接或重解析点")
         token = mark[len(marker_prefix):-len(".done")]
         if (not token.isdigit() or str(int(token)) != token
                 or int(token) >= len(ranges)):
