@@ -3481,6 +3481,27 @@ def _application_dependencies():
     )
 
 
+def get_active_session(task_id):
+    """Compatibility service lookup for a live session."""
+    return ACTIVE_SESSIONS.get(task_id)
+
+
+def is_task_active(task_id):
+    return task_id in ACTIVE_SESSIONS
+
+
+def is_task_moving(task_id):
+    return task_id in MOVING_TASKS
+
+
+def any_task_moving():
+    return bool(MOVING_TASKS)
+
+
+def get_session_tombstone(task_id):
+    return SESSION_TOMBSTONES.get(task_id)
+
+
 def active_states():
     return application_service.active_states(deps=_application_dependencies())
 
