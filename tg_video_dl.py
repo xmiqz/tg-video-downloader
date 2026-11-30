@@ -8898,8 +8898,17 @@ async def new_task_flow(client, args=None, pool=None):
         channel_name, title, dict(params, parallel=parallel),
         str(folder), items,
     )
+    created_tasks = []
     for t in tasks:
-        save_task(t, force=True)
+        if not save_task(t, force=True, create_only=True):
+            # A failed batch must not leave a misleading partial task set.
+            for created in created_tasks:
+                with contextlib.suppress(OSError):
+                    task_file_path(created).unlink()
+            print(paint("任务 ID 冲突或任务清单保存失败，已停止创建。", RED))
+            pause()
+            return
+        created_tasks.append(t)
     # T51：账号偏好问在任务落盘前（params 已并入首个任务 dict 时写键）；
     # 仅当已配置 alt 才问，无小号不问不写
     _ask_acct_pref(pool, tasks[0])
