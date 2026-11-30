@@ -109,9 +109,10 @@ class _TaskBundleTaskRequired(TypedDict):
 class TaskBundleTask(_TaskBundleTaskRequired, total=False):
     id: str
     created: str
-    channel: str
+    channel: str | int
     channel_title: str
     params: dict[str, Any]
+    item_count: int
 
 
 class TaskBundle(TypedDict):

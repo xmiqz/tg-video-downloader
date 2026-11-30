@@ -95,7 +95,7 @@ def test_bundle_roundtrip_keeps_ref_text():
     assert out[0]["items"][0]["ref_text"] == "引用片段"
 
 
-def test_export_clips_ref_text_to_120():
+def test_export_preserves_existing_ref_text_without_additional_truncation():
     task = {
         "id": "T1", "created": "", "channel": "c", "channel_title": "t",
         "params": {}, "folder": "/d",
@@ -103,4 +103,7 @@ def test_export_clips_ref_text_to_120():
                    "ref_text": "乙" * 200}],
     }
     item = taskport.export_task(task, "/d")["items"][0]
-    assert len(item["ref_text"]) == 120
+    assert item["ref_text"] == "乙" * 200
+    bundle = taskport.build_bundle([task], "/d")
+    parsed = taskport.parse_bundle(json.loads(json.dumps(bundle, ensure_ascii=False)))
+    assert parsed[0]["items"][0]["ref_text"] == "乙" * 200
