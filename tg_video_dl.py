@@ -60,6 +60,7 @@ import tvd_search as search_service
 import tvd_messages as message_service
 import tvd_storage as task_storage
 import tvd_reconcile as reconcile_service
+import tvd_files as file_service
 from tvd_accounts import AccountUnavailable, AccountBusy, AccountDenied
 from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
 from tvd_integrity import (
@@ -3067,370 +3068,44 @@ def smart_name_for(text, query, orig_name="", ref_text=None, wide=False):
 
 
 def _rename_on_disk(folder, cur, want):
-    """folder 内把 cur 改名为 want（重名自动 ' (N)' 后缀）。
-    返回 (最终名, 错误串)；错误时最终名为 None。want 需已含扩展名。"""
-    try:
-        cur = taskport.validate_media_name(cur)
-        want = taskport.validate_media_name(want)
-        src_path = taskport.resolve_item_path(folder, cur)
-    except ValueError as exc:
-        return None, f"文件路径不安全：{exc}"
-    stem, ext = _split_name_stem(want)
-    if not stem:
-        return None, "新名为空"
-    if len(stem) > NAME_MAX_LEN:
-        stem = stem[:NAME_MAX_LEN]
-    n = 1
-    while True:
-        suffix = f" ({n})" if n > 1 else ""
-        cut = NAME_MAX_TOTAL - len(ext) - len(suffix)
-        cand = stem[:cut] + suffix + ext
-        try:
-            cand = taskport.validate_media_name(cand)
-            dst_path = taskport.resolve_item_path(folder, cand)
-        except ValueError as exc:
-            return None, f"新文件路径不安全：{exc}"
-        if cand == cur:
-            return cur, ""
-        if not dst_path.exists():
-            try:
-                os.rename(src_path, dst_path)
-            except OSError as e:
-                return None, f"{type(e).__name__}: {e}"
-            return cand, ""
-        n += 1
+    return file_service.rename_on_disk(
+        folder, cur, want, split_name_stem=_split_name_stem,
+        max_len=NAME_MAX_LEN, max_total=NAME_MAX_TOTAL)
 
 
 def apply_item_rename(task, ti, new_name=None):
-    """执行单条目改名（新建任务下载完成命名 / 任务库确认改名共用）。
-
-    - 文件已落盘：os.rename（重名 ' (N)' 后缀），orig_name 记首次
-      原名（还原目标），name/rename 同步为最终名；
-    - 文件未落盘（未下载）：只登记 ti["rename"]（拟用新名），待下载
-      完成由 apply_pending_rename 收口。
-    返回 {"ok","renamed","name","error"}（不 print，P5）。"""
-    want = (new_name if new_name is not None else ti.get("rename", "")) or ""
-    want = safe_name(str(want).strip(), "").strip()
-    if not want:
-        return {"ok": False, "renamed": False, "name": ti["name"],
-                "error": "新名为空"}
-    cur = ti["name"]
-    try:
-        cur = taskport.validate_media_name(cur)
-        _ws, wext = _split_name_stem(want)
-        if not wext:
-            _os, oext = _split_name_stem(cur)
-            want = want + oext
-        want = taskport.validate_media_name(want)
-        cur_path = taskport.resolve_item_path(task["folder"], cur)
-    except ValueError as exc:
-        return {"ok": False, "renamed": False, "name": cur,
-                "error": f"文件路径不安全：{exc}"}
-    folder = pathlib.Path(task["folder"])
-    if not cur_path.exists():
-        if ti.get("status") in DONE_STATUSES:
-            return {"ok": False, "renamed": False, "name": cur,
-                    "error": "原文件不存在，无法改名"}
-        ti["rename"] = want
-        return {"ok": True, "renamed": False, "name": cur, "error": ""}
-    final, err = _rename_on_disk(folder, cur, want)
-    if err:
-        return {"ok": False, "renamed": False, "name": cur, "error": err}
-    if final != cur:
-        ti.setdefault("orig_name", cur)   # 只记首次原名（还原目标）
-        ti["name"] = final
-    ti["rename"] = final
-    return {"ok": True, "renamed": final != cur, "name": final, "error": ""}
+    return file_service.apply_item_rename(
+        task, ti, new_name, safe_name=safe_name, split_name_stem=_split_name_stem,
+        done_statuses=DONE_STATUSES, rename_on_disk=_rename_on_disk)
 
 
 def apply_pending_rename(task, ti):
-    """下载完成收口：登记过拟用新名且与现名不同 → 落盘改名。
-    返回是否实际改名；失败静默保留现名（P5：不 print）。"""
-    want = ti.get("rename") or ""
-    if not want or want == ti["name"]:
-        return False
-    return apply_item_rename(task, ti)["renamed"]
+    return file_service.apply_pending_rename(
+        task, ti, apply_item_rename=apply_item_rename)
 
 
 def restore_item_names(task, keys):
-    """还原命名（支持多选）：已改名条目回到 orig_name（重名自动
-    ' (N)' 后缀；文件缺失时仅复位 name 记录）。返回
-    {"ok","restored","skipped","errors"}（不 print，P5）。"""
-    folder = pathlib.Path(task["folder"])
-    out = {"ok": True, "restored": 0, "skipped": 0, "errors": []}
-    for key in keys:
-        ti = find_item(task, (key[0], key[1]))
-        if ti is None or not ti.get("orig_name"):
-            out["skipped"] += 1
-            continue
-        cur, orig = ti["name"], ti["orig_name"]
-        try:
-            cur = taskport.validate_media_name(cur)
-            orig = taskport.validate_media_name(orig)
-            cur_path = taskport.resolve_item_path(folder, cur)
-        except ValueError as exc:
-            out["errors"].append(f"#{ti['msg']} 文件路径不安全：{exc}")
-            continue
-        if cur_path.exists():
-            final, err = _rename_on_disk(folder, cur, orig)
-            if err:
-                out["errors"].append(f"#{ti['msg']} {err}")
-                continue
-            ti["name"] = final
-        else:
-            ti["name"] = orig
-        ti.pop("orig_name", None)
-        out["restored"] += 1
-    return out
+    return file_service.restore_item_names(
+        task, keys, find_item=find_item, rename_on_disk=_rename_on_disk)
 
 
-def _norm_dir(p):
-    """目录路径规范化（T50）：expanduser + abspath（normpath 语义，
-    折叠分隔符/相对段，不改动盘符大小写）。"""
-    return os.path.abspath(os.path.expanduser(str(p).strip()))
+_norm_dir = file_service._norm_dir
 
 
 def plan_move_files(task, new_path):
-    """T50 搬运规划（单一来源，GUI 首帧估算与 change_folder 共用）：
-    对每个 item 枚举成品 / .dl / .dl.meta / .dl.partN.done 四类候选，按判定表定
-    处置。媒体大文件只做 stat；小型 resume sidecar 逐字节比较，避免同大小
-    的不同代次被误判为同一工件。不做任何搬运动作——"动手前一次性规划，
-    禁边搬边 glob"即本函数。
-
-    返回 (plan, total_bytes)：
-      plan 条目 {"name", "src", "dst", "size", "action"}，按处理顺序：
-        move     src 在、dst 不在 → 执行搬运（同卷 rename/跨卷分块拷贝）
-        skip     src 不在、dst 在且同大小（上次已完成）→ 自动跳过
-        clean    src/dst 同在且同大小（上次跨卷拷贝完成但漏删 src）→
-                 删 src，计入 moved
-        conflict src/dst 同在但大小不同 → 确定性失败，立即停（两文件不动）
-      两边都不存在的候选不进 plan、不计 total。
-      size 一律取"目标尺寸"（dst 存在用 dst，否则 src）；
-      total_bytes 为全部入 plan 候选的目标尺寸之和（skipped 按其大小
-      计入，保证重跑时百分比连续）。
-
-    分片标记 glob 用真实写出名 {name}.dl.part*.done（T50 修正：旧实现
-    模式 {name}.part*.done 与下载管线实际写出的 {name}.dl.part{idx}.done
-    前缀不符，永远匹配不到，跨目录移动从不搬续传标记）。"""
-    old = _norm_dir(task["folder"])
-    new = _norm_dir(new_path)
-    plan, total_bytes = [], 0
-    for ti in task["items"]:
-        name = taskport.validate_media_name(ti["name"])
-        cands = [name, name + ".dl", name + ".dl.meta"]
-        marker_prefix = name + ".dl.part"
-        try:
-            with os.scandir(old) as entries:
-                cands += sorted(
-                    entry.name for entry in entries
-                    if entry.name.startswith(marker_prefix)
-                    and entry.name.endswith(".done")
-                )
-        except OSError:
-            pass
-        for fn in cands:
-            src = os.path.join(old, fn)
-            dst = os.path.join(new, fn)
-            try:
-                if (taskport.is_reparse_point(src)
-                        or taskport.is_reparse_point(dst)):
-                    plan.append({"name": fn, "src": src, "dst": dst,
-                                 "size": 0, "action": "conflict"})
-                    continue
-            except ValueError:
-                plan.append({"name": fn, "src": src, "dst": dst,
-                             "size": 0, "action": "conflict"})
-                continue
-            s_ok, d_ok = os.path.exists(src), os.path.exists(dst)
-            if not s_ok and not d_ok:
-                continue                       # 两边都不在：不属于本批
-            if not s_ok:
-                action, size = "skip", os.path.getsize(dst)
-            else:
-                ssize = os.path.getsize(src)
-                size = os.path.getsize(dst) if d_ok else ssize
-                if d_ok:
-                    if fn.endswith((".meta", ".done")):
-                        try:
-                            same = (
-                                pathlib.Path(src).read_bytes()
-                                == pathlib.Path(dst).read_bytes()
-                            )
-                        except OSError:
-                            same = False
-                    else:
-                        same = size == ssize
-                    action = "clean" if same else "conflict"
-                else:
-                    action = "move"
-            plan.append({"name": fn, "src": src, "dst": dst,
-                         "size": size, "action": action})
-            total_bytes += size
-    return plan, total_bytes
+    return file_service.plan_move_files(task, new_path, norm_dir=_norm_dir)
 
 
 def _copy_file_chunked(src, dst_tmp, on_bytes):
-    """跨卷分块拷贝（T50）：以 MOVE_CHUNK 循环读 src 写到 dst_tmp，
-    每块 flush（不要求 fsync），每块回调 on_bytes(本文件已拷字节)。
-    读到 EOF 结束。测试缝：TR harness 可包本函数注入慢盘节拍/计数器。"""
-    got = 0
-    with open(src, "rb") as f, open(dst_tmp, "wb") as g:
-        while True:
-            block = f.read(MOVE_CHUNK)
-            if not block:
-                break
-            g.write(block)
-            g.flush()
-            got += len(block)
-            on_bytes(got)
-    return got
+    return file_service.copy_file_chunked(
+        src, dst_tmp, on_bytes, chunk_size=MOVE_CHUNK)
 
 
 def change_folder(task, new_path, move_files=False, progress=None):
-    """修改任务保存目录（T50 重写，清除 P0-1 半截指向）。
-
-    返回 dict（不再返回元组；两个调用点 gui.edit_task / TUI task_edit_flow
-    均按此契约使用）：
-      成功/无变化：{"ok": True, "unchanged": bool, "moved": [名...],
-                    "skipped": [名...], "pending": [], "error": ""}
-      失败（单文件失败即停）：{"ok": False, "unchanged": False,
-                    "moved": [...], "skipped": [...], "pending": [...],
-                    "error": "文件名: ErrorType: msg"}
-    清单元素一律用 basename（ti 文件名本身，含 .dl/.partN.done 后缀）。
-
-    P0-1 语义：task["folder"] 仅在全部文件确认到目标后一次性更新落盘；
-    单文件失败即停、不再动后续文件，folder 仍指旧路径——可再次发起，
-    已在目标且同大小的文件自动跳过（幂等判定只认 os.path.getsize 大小
-    相等：下载管线自身对 .dl 完成度的既有判据即"存在且大小==目标尺寸"，
-    成品经原子 rename 产生；同大小即内容完整，重哈希大文件代价不可接受，
-    mtime 在 copy/rename 后不可靠）。
-
-    progress：可调用 progress(done, total, bytes_done, bytes_total, name)。
-    帧序：开工一次 (0, n, 0, total_bytes, "")；每文件开始
-    (i-1, n, 累计, total_bytes, name) 与搬完 (i, n, 累计, total_bytes,
-    name)（skipped/clean 同样两帧、无 IO）；跨卷分块期间每块追加
-    (i-1, n, 此前累计+本文件已拷, total_bytes, name)。done/bytes_done
-    全程非递减，末帧即 (n, n, total_bytes, total_bytes)（最后文件的
-    完成帧）。name 为 basename、超长截断 80 字符；回调异常 try 吞掉。"""
-    new_path = _norm_dir(new_path)
-    os.makedirs(new_path, exist_ok=True)
-    old = _norm_dir(task["folder"])
-    if new_path == old:
-        return {"ok": True, "unchanged": True, "moved": [], "skipped": [],
-                "pending": [], "error": ""}
-
-    def _emit(done, total, bd, bt, name):
-        if progress is None:
-            return
-        try:
-            progress(done, total, bd, bt, name)
-        except Exception:
-            pass
-
-    if not move_files:
-        # 纯路径修改：不搬任何文件，一次 save_task（行为与旧版一致）
-        task["folder"] = new_path
-        save_task(task, force=True)
-        return {"ok": True, "unchanged": False, "moved": [], "skipped": [],
-                "pending": [], "error": ""}
-
-    # ---- 搬运：进入进程级移动表（防同任务并发两个搬运，TUI/GUI 共用）----
-    tid = task["id"]
-    with _move_lock:
-        if tid in MOVING_TASKS:
-            return {"ok": False, "unchanged": False, "moved": [],
-                    "skipped": [], "pending": [],
-                    "error": "目录正在移动中，请勿重复提交"}
-        MOVING_TASKS.add(tid)
-    try:
-        plan, total_bytes = plan_move_files(task, new_path)
-        conflicts = [c for c in plan if c["action"] == "conflict"]
-        if conflicts:
-            # 大小冲突：确定性失败，立即停（两文件都不动，不写盘）
-            c = conflicts[0]
-            ssize = os.path.getsize(c["src"])
-            return {"ok": False, "unchanged": False, "moved": [],
-                    "skipped": [p["name"] for p in plan
-                                if p["action"] == "skip"],
-                    "pending": [p["name"] for p in plan
-                                if p["action"] != "skip"],
-                    "error": (f"{c['name']}: 目标已存在但大小不一致"
-                              f"（src {ssize} 字节/dst {c['size']} 字节），"
-                              f"为避免覆盖已停止")}
-        # 同卷判定（测试缝：TG_T50_FORCE_COPY=1 强制走分块拷贝分支，
-        # 供单卷机器覆盖真实跨卷代码；生产禁设）
-        force_copy = os.environ.get("TG_T50_FORCE_COPY") == "1"
-        same_volume = (not force_copy
-                       and os.stat(old).st_dev == os.stat(new_path).st_dev)
-        # 测试缝：TG_T50_FAIL_AT=k 时第 k 个（1-based）实际搬运动作
-        # （同卷 rename / 跨卷拷贝）开始处抛 OSError，供半截故障注入；
-        # 生产禁设。skip/clean 不计动作序号。
-        fail_at = None
-        if (os.environ.get("TG_T50_FAIL_AT", "").strip().lstrip("-")
-                .isdigit()):
-            fail_at = int(os.environ["TG_T50_FAIL_AT"])
-        n = len(plan)
-        moved, skipped, action_no = [], [], 0
-        done = 0
-        bytes_done = 0
-        _emit(0, n, 0, total_bytes, "")
-        for idx, ent in enumerate(plan):
-            fn, act, size = ent["name"], ent["action"], ent["size"]
-            disp = fn[:80]
-            _emit(done, n, bytes_done, total_bytes, disp)   # 文件开始帧
-            try:
-                if act == "skip":
-                    skipped.append(fn)
-                elif act == "clean":
-                    # 上次拷贝已完成但漏删 src：删 src 即完成，计入 moved
-                    os.remove(ent["src"])
-                    moved.append(fn)
-                else:                                      # move
-                    action_no += 1
-                    if fail_at is not None and action_no == fail_at:
-                        raise OSError("[T50 fault injection]")
-                    if same_volume:
-                        os.rename(ent["src"], ent["dst"])
-                    else:
-                        tmp = ent["dst"] + ".t50tmp"
-                        try:
-                            os.remove(tmp)          # best-effort 清残留
-                        except OSError:
-                            pass
-                        base = bytes_done
-                        _copy_file_chunked(
-                            ent["src"], tmp,
-                            lambda got, _b=base, _d=done, _nm=disp:
-                                _emit(_d, n, _b + got, total_bytes, _nm))
-                        os.replace(tmp, ent["dst"])
-                        os.remove(ent["src"])
-                    moved.append(fn)
-            except Exception as e:
-                # 单文件失败即停：best-effort 清理该文件临时副本，不再
-                # 动后续文件；不写 folder、不 save_task
-                tmp = ent["dst"] + ".t50tmp"
-                try:
-                    if os.path.exists(tmp):
-                        os.remove(tmp)
-                except OSError:
-                    pass
-                msg = str(e)[:200]
-                pending = [fn] + [p["name"] for p in plan[idx + 1:]
-                                  if p["action"] != "skip"]
-                return {"ok": False, "unchanged": False, "moved": moved,
-                        "skipped": skipped, "pending": pending,
-                        "error": f"{fn}: {type(e).__name__}: {msg}"}
-            done += 1
-            bytes_done += size
-            _emit(done, n, bytes_done, total_bytes, disp)  # 文件完成帧
-        # 全部确认到目标：folder 一次性更新落盘（仍在 MOVING_TASKS 内）
-        task["folder"] = new_path
-        save_task(task, force=True)
-        return {"ok": True, "unchanged": False, "moved": moved,
-                "skipped": skipped, "pending": [], "error": ""}
-    finally:
-        with _move_lock:
-            MOVING_TASKS.discard(tid)
+    return file_service.change_folder(
+        task, new_path, move_files, progress, norm_dir=_norm_dir,
+        save_task=save_task, move_lock=_move_lock, moving_tasks=MOVING_TASKS,
+        plan_move_files=plan_move_files, copy_file_chunked=_copy_file_chunked)
 
 
 def set_item_status(task, key, status):
