@@ -3287,8 +3287,11 @@ async def simple_download(client, item, target, ctl, state=None):
             asyncio.run_coroutine_threadsafe(mon.add(key, delta), loop)
 
     async def pump():
+        # Revalidate immediately before handing the path to Telethon.
+        safe_target = _validate_download_target(target, item, state)
         task = asyncio.create_task(
-            client.download_media(msg, file=target, progress_callback=prog)
+            client.download_media(msg, file=safe_target,
+                                  progress_callback=prog)
         )
         # T24：硬 wait_for(1800) 替换为基于循环时间的 deadline；断网期
         # 每轮轮询给 deadline 顺延一个轮询周期时长（等价暂停计时，
@@ -3652,6 +3655,9 @@ async def download_one(client, item, target, ctl, state=None):
         if mon:
             await mon.error(key, "")
         try:
+            # Each retry revalidates the final target, not just the import-time
+            # name, so a changed symlink/reparse point cannot be followed.
+            target = _validate_download_target(target, item, state)
             if size > 4 * 1024 * 1024:
                 await parallel_download(client, item, target, ctl, state)
             else:
