@@ -56,8 +56,8 @@ def test_new_task_id_is_unique_across_processes(tmp_path):
     ids = [task_id for batch in batches for task_id in batch]
     assert len(ids) == 200
     assert len(set(ids)) == 200
-    assert all((len(task_id) == 48 and task_id[:15] == "20261130_") is False
-               or len(task_id) == 48 for task_id in ids)
+    assert all(len(task_id) == 48
+               and core._TASK_ID_RE.fullmatch(task_id) for task_id in ids)
     assert all(not (tmp_path / f"{task_id}.json").exists()
                for task_id in ids)
 
