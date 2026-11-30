@@ -40,6 +40,8 @@ class DownloadHooks:
     pause_error: type[Exception]
     remove_error: type[Exception]
     skip_error: type[Exception]
+    flood_error: type[Exception] = FloodWaitError
+    reference_error: type[Exception] = FileReferenceExpiredError
 
 
 async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
@@ -166,7 +168,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 except OSError:
                     pass
             return "skipped"
-        except FileReferenceExpiredError:
+        except hooks.reference_error:
             # 文件引用过期（T49 刷新 + T22 独立预算）：成功刷新→重下
             # 不占任何预算；上限后→确定性失败（reason 含刷新上限）；
             # 刷新异常按分类落入 deterministic（立即失败）/transient
@@ -233,7 +235,7 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
             if mon:
                 await mon.set_phase("downloading", "引用已刷新")
             # 刷新成功：重下不占任何预算
-        except FloodWaitError as e:
+        except hooks.flood_error as e:
             # T22：等待不消耗任何重试预算，等待后原 attempt 重新执行。
             hooks.retry_log(f"kind=flood id={mid} "
                        f"seconds={getattr(e, 'seconds', '?')}")
