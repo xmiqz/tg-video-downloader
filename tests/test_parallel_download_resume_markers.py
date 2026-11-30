@@ -17,12 +17,13 @@ def _configure(monkeypatch):
     monkeypatch.setattr(core, "_SHARD_WAIT_FOR", asyncio.wait_for)
 
 
-def _item(msg_id=101):
+def _item(msg_id=101, name="video.mp4"):
     return {
         "msg": SimpleNamespace(
             id=msg_id,
             media=SimpleNamespace(document=SimpleNamespace(id=9001)),
         ),
+        "name": name,
         "size": 8,
         "src": core.SRC_CHANNEL,
     }
@@ -398,7 +399,7 @@ def test_recreated_bracket_filename_invalidates_old_markers(
 ):
     _configure(monkeypatch)
     target = tmp_path / "video[1].mp4"
-    item = _item()
+    item = _item(name="video[1].mp4")
     task = _task()
     work, meta, marker0, _ = _write_resume_fixture(target, item, task)
     work.write_bytes(b"short")
