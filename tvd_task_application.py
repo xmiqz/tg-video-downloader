@@ -278,10 +278,18 @@ def export_tasks(ids: list[str] | None, keep_status: bool = True, *,
     root = deps.download_root()
     picked = [t for t in deps.load_tasks()
               if str(t.get("id")) in wanted]
-    if not picked:
-        return {"ok": False, "error": "所选任务不存在"}
-    bundle = taskport.build_bundle(picked, root,
-                                   keep_status=bool(keep_status))
+    if {str(t["id"]) for t in picked} != set(wanted):
+        return {"ok": False, "error": "部分或全部所选任务不存在或无法读取；未导出任何任务"}
+    try:
+        bundle = taskport.build_bundle(picked, root,
+                                       keep_status=bool(keep_status))
+        # The emitted bundle must pass the same validation as an import.
+        taskport.parse_bundle(bundle)
+        for task in bundle["tasks"]:
+            taskport.resolve_folder(task["folder_rel"], root)
+        taskport.validate_import_rpc_size(bundle)
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error": f"任务导出失败：{exc}"}
     return {"ok": True, "bundle": bundle,
             "filename": taskport.safe_bundle_filename(),
             "count": len(bundle["tasks"])}
@@ -338,11 +346,15 @@ def import_tasks(bundle: TaskBundle | dict[str, Any], *,
             "error": message,
         }
 
-    for t in tasks:
+    for raw_task, t in zip(parsed, tasks):
         try:
-            pathlib.Path(t["folder"]).mkdir(
-                parents=True, exist_ok=True)
-        except OSError as exc:
+            safe_folder = taskport.resolve_folder(raw_task["folder_rel"], root)
+            if pathlib.Path(t["folder"]) != safe_folder:
+                raise ValueError("导入目录在校验后发生变化")
+            for item in t["items"]:
+                taskport.resolve_item_path(safe_folder, item["name"])
+            safe_folder.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError) as exc:
             return _failure(
                 t, "folder",
                 "导入目录创建失败（"
