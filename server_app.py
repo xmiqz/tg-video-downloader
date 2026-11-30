@@ -793,7 +793,7 @@ def create_app(config, *, engine, api, token="", auth=None):
 async def _read_limited_body(
         request, max_bytes, semaphore=None, *,
         too_large_message="请求体过大",
-        total_timeout=BODY_READ_TOTAL_TIMEOUT_SECS):
+        total_timeout=None):
     """Read an ASGI body incrementally with byte, time, and concurrency caps."""
     declared = request.headers.get("content-length")
     declared_len = None
@@ -816,6 +816,8 @@ async def _read_limited_body(
             acquired = True
 
         loop = asyncio.get_running_loop()
+        if total_timeout is None:
+            total_timeout = BODY_READ_TOTAL_TIMEOUT_SECS
         deadline = loop.time() + total_timeout
         iterator = request.stream().__aiter__()
         body = bytearray()
