@@ -12,6 +12,7 @@ import tvd_transfer as transfer
 import tvd_download as download
 import tvd_session as session
 import tvd_scheduler as scheduler
+import tvd_accounts as accounts
 from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
@@ -321,4 +322,62 @@ def test_scheduler_priority_and_abort_drain():
         assert stopped.is_set()
         assert list(sess.queue) == ["waiting"]
         assert all(t.done() for t in sess.tasks.values())
+    asyncio.run(run())
+
+
+def test_account_service_selection_and_client_view_independent(tmp_path):
+    from dataclasses import fields
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected dependency")
+
+    deps = {f.name: unused for f in fields(accounts.AccountDependencies)}
+    deps.update(
+        load_policy=lambda: {"slow_bps": 100},
+        alt_configured=lambda: False,
+        load_config=lambda: {},
+        hint_min_interval=lambda: 0,
+    )
+    pool = accounts.AccountPool(deps=accounts.AccountDependencies(**deps))
+    task = {"id": "t", "channel": "example"}
+    main, alt = accounts.ACCT_MAIN, accounts.ACCT_ALT
+    pool.adopt_main(object())
+    assert pool.select(task, ("频道", 1)) == main
+    pool.clients[alt] = object()
+    pool.state[alt] = "ready"
+    pool.note_flood(main, 60)
+    assert pool.select(task, ("频道", 2)) == alt
+    pool.note_deny(alt, "example")
+    assert pool.select(task, ("频道", 3)) == main
+
+    class FakeFlood(Exception):
+        seconds = 30
+
+    class ChannelPrivateError(Exception):
+        pass
+
+    class Client:
+        async def get_messages(self, ent, ids=None):
+            if ent == "flood":
+                raise FakeFlood()
+            raise ChannelPrivateError()
+
+    view = accounts._ClientView(
+        Client(), pool, alt, deny_convert=True,
+        flood_error=lambda: FakeFlood,
+        private_names=lambda: {"ChannelPrivateError"})
+
+    async def run():
+        with pytest.raises(FakeFlood):
+            await view.get_messages("flood")
+        assert pool.flood_until[alt] > 0
+        with pytest.raises(accounts.AccountDenied):
+            await view.get_messages("private")
+        main_view = accounts._ClientView(
+            Client(), pool, main, deny_convert=False,
+            flood_error=lambda: FakeFlood,
+            private_names=lambda: {"ChannelPrivateError"})
+        with pytest.raises(ChannelPrivateError):
+            await main_view.get_messages("private")
+
     asyncio.run(run())
