@@ -4301,14 +4301,16 @@ def load_task(task_id):
     实时扫描下全目录扫描实测 p50 117ms/p90 140ms，会把 preparing
     占位推出 ≤200ms 预算。坏文件/不存在返回 None（与 load_tasks
     跳过坏文件一致）；basename 约束防 id 穿越目录。"""
-    if not task_id or pathlib.Path(task_id).name != str(task_id):
+    tid = str(task_id or "")
+    try:
+        path = task_file_path({"id": tid})
+    except ValueError:
         return None
-    path = TASK_ROOT / f"{task_id}.json"
     try:
         t = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if t.get("id") and isinstance(t.get("items"), list):
+    if t.get("id") == tid and isinstance(t.get("items"), list):
         return t
     return None
 
@@ -4316,7 +4318,7 @@ def load_task(task_id):
 def delete_task(task):
     try:
         os.remove(task_file_path(task))
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 
