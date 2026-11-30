@@ -337,12 +337,12 @@ test("TR1-B2 RPC 默认/按方法/按调用覆盖超时，并区分 timeout", as
 
   const methodOverride = h.win.pywebview.api.choose_folder();
   await h.settle();
-  eq(h.peek(), 600000, "choose_folder 有较长的原生对话框超时");
+  eq(h.peek(), 660000, "choose_folder 超时略长于后端原生对话框上限");
   const methodController = new AbortController();
   const callerOverride = h.win.pywebview.rpc(
     "long_call", [], { timeoutMs: 1234, signal: methodController.signal });
   await h.settle();
-  eq(h.peek(), 600000, "并行请求仍保留各自的计时器");
+  eq(h.peek(), 660000, "并行请求仍保留各自的计时器");
   ok(h.timers.some((item) => item.ms === 1234), "调用方可覆盖方法默认超时");
   methodController.abort();
   const cancelledOverride = await callerOverride.catch((error) => error);
