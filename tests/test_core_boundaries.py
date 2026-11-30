@@ -937,3 +937,108 @@ def test_typed_phase_table_rejects_terminal_and_unknown_edges():
     assert not phase_transition_ok("done", "downloading")
     assert not phase_transition_ok("preparing", "done")
     assert not phase_transition_ok("invalid", "downloading")
+
+
+def test_source_aware_item_transition_graph_rejects_illegal_edges():
+    from tvd_models import transition_item
+
+    item = {"msg": 1, "name": "a.mp4", "size": 1, "status": "pending"}
+    transition_item(item, "done", cause="download")
+    assert item["status"] == "done"
+    with pytest.raises(ValueError, match="invalid item transition"):
+        transition_item(item, "failed", cause="download")
+    assert item["status"] == "done"
+
+    transition_item(item, "pending", cause="manual")
+    transition_item(item, "failed", cause="fetch")
+    transition_item(item, "pending", cause="fetch")
+    transition_item(item, "exists", cause="reconcile")
+    assert item["status"] == "exists"
+    with pytest.raises(ValueError, match="invalid item transition"):
+        transition_item(item, "done", cause="fetch")
+    transition_item(item, "skipped", cause="manual")
+    with pytest.raises(ValueError, match="invalid item transition"):
+        transition_item(item, "exists", cause="reconcile")
+    assert item["status"] == "skipped"
+
+
+def test_typed_task_header_and_storage_write_boundaries(tmp_path):
+    import copy
+    import json
+
+    root = tmp_path / "tasks"
+    logs = []
+    path_for = lambda task: root / f"{task['id']}.json"
+    exists = lambda tid: storage.task_id_exists(tid, root=root)
+    valid = {
+        "id": "legacy_v1",
+        "items": [{
+            "msg": 1, "name": "a.mp4", "size": 4, "status": "pending",
+        }],
+        "unknown_extension": {"kept": True},
+    }
+    assert storage.create_task(valid, root=root, exists=exists, log=logs.append)
+    path = path_for(valid)
+    original = path.read_bytes()
+    assert b"schema_version" not in original
+
+    malformed = copy.deepcopy(valid)
+    malformed["params"] = []
+    assert not storage.write_task(
+        malformed, True, root=root, path_for=path_for,
+        log=logs.append, rotate=storage._bak_rotate)
+    assert path.read_bytes() == original
+    assert not list(root.glob("legacy_v1.json.bak*"))
+
+    malformed_header = copy.deepcopy(valid)
+    malformed_header["last_msg_id"] = True
+    assert not storage.create_task(
+        malformed_header, root=root, exists=exists, log=logs.append)
+    assert not (root / "legacy_v1_2.json").exists()
+    assert any(line.startswith("validation_error") for line in logs)
+
+    bad_path = root / "bad_header.json"
+    bad_header = {"id": "bad_header", "items": [], "channel_title": 42}
+    bad_path.write_text(json.dumps(bad_header), encoding="utf-8")
+    result = storage._read_task_payload(
+        bad_path, "bad_header", schema_version=1)
+    assert result[0] is None and result[1] == "invalid_header"
+    assert "channel_title" in result[2]
+
+
+def test_task_rpc_dto_is_detached_from_persisted_task():
+    import tvd_task_application as task_app
+
+    task = {
+        "id": "dto_task",
+        "channel": "channel",
+        "channel_title": "标题",
+        "folder": "/downloads",
+        "params": {"parallel": 2, "nested": {"value": 1}},
+        "items": [{
+            "msg": 1, "name": "a.mp4", "size": 4, "status": "pending",
+            "text": "正文",
+        }],
+    }
+    counts = {
+        "total": 1, "done": 0, "exists": 0, "pending": 1,
+        "failed": 0, "skipped": 0, "total_bytes": 4,
+        "done_bytes": 0, "finished": 0, "unfinished": 1,
+    }
+    deps = SimpleNamespace(
+        load_task=lambda task_id: task,
+        load_tasks=lambda: [task],
+        task_counts=lambda current: dict(counts),
+    )
+    response = task_app.get_task("dto_task", deps=deps)
+    assert response["ok"] is True
+    response["task"]["items"][0]["name"] = "changed.mp4"
+    response["task"]["params"]["nested"]["value"] = 99
+    response["counts"]["pending"] = 0
+    assert task["items"][0]["name"] == "a.mp4"
+    assert task["params"]["nested"]["value"] == 1
+    assert counts["pending"] == 1
+
+    summaries = task_app.list_tasks(deps=deps)
+    assert summaries[0]["id"] == "dto_task"
+    assert summaries[0]["pending"] == 1
