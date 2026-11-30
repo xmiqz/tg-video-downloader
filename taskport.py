@@ -37,7 +37,7 @@ def validate_media_filename(name):
     """
     if not isinstance(name, str) or not name:
         raise ValueError("媒体文件名不能为空")
-    if name in (".", "..") or "\\x00" in name:
+    if name in (".", "..") or "\x00" in name:
         raise ValueError("媒体文件名无效")
     if name[-1] in (" ", "."):
         raise ValueError("媒体文件名不能以空格或句点结尾")
