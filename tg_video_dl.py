@@ -4126,8 +4126,17 @@ def create_task(task):
             stream.flush()
             os.fsync(stream.fileno())
         # Hard-link creation is atomic and, unlike os.replace, never
-        # overwrites a concurrently-created destination.
-        os.link(tmp, path)
+        # overwrites a concurrently-created destination. Some Windows
+        # removable filesystems do not support hard links; os.rename on
+        # Windows is also atomic and refuses an existing destination.
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            raise
+        except OSError:
+            if os.name != "nt":
+                raise
+            os.rename(tmp, path)
         if os.name != "nt":
             try:
                 fd = os.open(str(TASK_ROOT), os.O_RDONLY)
