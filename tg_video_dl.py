@@ -3367,7 +3367,7 @@ def _validate_download_target(target, item, state=None):
         if supplied != safe:
             raise ValueError("调用方目标路径与任务文件名不一致")
         return str(safe)
-    except ValueError as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         raise DeterministicDownloadError(
             f"目标路径不安全，已拒绝下载：{exc}") from exc
 
