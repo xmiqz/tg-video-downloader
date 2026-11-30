@@ -327,6 +327,63 @@ def test_event_hub_resync_flags_newer_events_it_cannot_buffer():
         loop.close()
 
 
+def test_event_hub_sequence_is_monotonic_even_without_connected_clients():
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        hub = server_app._EventHub(loop)
+        assert hub.push("one", [1]) == 1
+        assert hub.push("two", [2]) == 2
+        assert hub.current_sequence() == 2
+    finally:
+        loop.close()
+
+
+def test_event_hub_does_not_coalesce_append_only_search_frames():
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        queue = asyncio.Queue(maxsize=2)
+        hub = server_app._EventHub(loop)
+        hub.bind(queue)
+        first = {
+            "seq": 1, "event": "search_items",
+            "params": [{"job_id": "s1", "data": {"items": [{"mid": 1}]}}],
+        }
+        second = {
+            "seq": 2, "event": "search_items",
+            "params": [{"job_id": "s1", "data": {"items": [{"mid": 2}]}}],
+        }
+        third = {
+            "seq": 3, "event": "search_items",
+            "params": [{"job_id": "s1", "data": {"items": [{"mid": 3}]}}],
+        }
+        server_app._EventHub._fanout([queue], first)
+        server_app._EventHub._fanout([queue], second)
+        server_app._EventHub._fanout([queue], third)
+
+        messages = [queue.get_nowait(), queue.get_nowait()]
+        assert [item["seq"] for item in messages] == [2, 3]
+        assert all(item["event"] == "search_items" for item in messages)
+        # seq=1 was evicted only under bounded-queue pressure; the client
+        # detects the gap and the subsequent snapshot restores item 1 too.
+        assert hub.enqueue_snapshot(queue, 3, {
+            "search": {
+                "job_id": "s1",
+                "items": [{"mid": 1}, {"mid": 2}, {"mid": 3}],
+            },
+        }) is True
+        snapshot = queue.get_nowait()
+        assert snapshot["type"] == "state_snapshot"
+        assert snapshot["snapshot"]["search"]["items"] == [
+            {"mid": 1}, {"mid": 2}, {"mid": 3},
+        ]
+    finally:
+        loop.close()
+
+
 def test_event_hub_shutdown_wakes_full_queue():
     import asyncio
 
