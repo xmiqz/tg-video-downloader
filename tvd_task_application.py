@@ -129,7 +129,10 @@ def get_task(task_id, *, deps):
 def delete_task(task_id, *, deps):
     for t in deps.load_tasks():
         if t["id"] == task_id:
-            deps.delete_task(t)
+            if deps.active_session(task_id) is not None:
+                return {"ok": False, "error": "请先停止下载再删除任务"}
+            if not deps.delete_task(t):
+                return {"ok": False, "error": "任务记录删除失败，请检查权限后重试"}
             return {"ok": True}
     return {"ok": False, "error": "任务不存在"}
 
@@ -492,20 +495,39 @@ async def append_from_channel(client, task, params, *, search_videos,
     return added, len(records) - added
 
 
+def create_task_group(tasks, *, create_task, delete_task):
+    """Compensating rollback, not a crash-atomic multi-file transaction."""
+    created = []
+    for task in tasks:
+        if not create_task(task):
+            remaining = []
+            for prior in reversed(created):
+                if not delete_task(prior):
+                    remaining.append(prior["id"])
+            return {
+                "ok": False, "partial": bool(remaining),
+                "remaining_task_ids": list(reversed(remaining)),
+                "failed_task_id": task["id"],
+                "error": ("任务清单创建失败；部分已创建记录无法回滚，请检查任务库"
+                          if remaining else "任务 ID 冲突或任务清单无法安全创建，请重试"),
+            }
+        created.append(task)
+    return {"ok": True}
+
+
 def prepare_terminal_tasks(channel, title, params, todo, parallel, *,
                            root, safe_name, make_task_item, build_task_dicts,
-                           save_task):
-    """Prepare and persist the terminal task group, return first work batch.
-
-    Keep the existing terminal save contract; transactional creation and
-    rollback improvements are tracked separately in #43.
-    """
+                           create_task, delete_task):
+    """Create the task group without overwriting existing records."""
     folder = root / safe_name(title, channel)
     folder.mkdir(parents=True, exist_ok=True)
     items = [make_task_item(it) for it in todo]
     tasks = build_task_dicts(channel, title, dict(params, parallel=parallel),
                              str(folder), items)
-    for task in tasks:
-        save_task(task, force=True)
+    result = create_task_group(tasks, create_task=create_task,
+                               delete_task=delete_task)
+    if not result["ok"]:
+        detail = ", ".join(result["remaining_task_ids"])
+        raise RuntimeError(result["error"] + (f"：{detail}" if detail else ""))
     first_ids = {it["msg"] for it in tasks[0]["items"]}
     return tasks, [r for r in todo if r["msg"].id in first_ids]
