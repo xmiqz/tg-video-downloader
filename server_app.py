@@ -157,6 +157,13 @@ class _EventHub:
                         self._fanout, queues, message)
             return self._seq
 
+    def close_all(self):
+        with self._lock:
+            queues = list(self._queues)
+            self._queues.clear()
+        with contextlib.suppress(RuntimeError):
+            self._loop.call_soon_threadsafe(self._put_sentinels, queues)
+
     def enqueue_snapshot(self, queue, seq, snapshot):
         """Put a consistent resync marker before events newer than seq.
 
