@@ -50,6 +50,14 @@ from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
 import taskport
 from tvd_download_errors import DeterministicDownloadError
+import tvd_retry as retry_policy
+from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
+from tvd_integrity import (
+    DOWNLOAD_META_DIR, DOWNLOAD_META_VERSION, _validate_download_target,
+    download_identity, _download_meta_paths, _sha256_file, _read_download_metadata,
+    _publish_no_replace, _new_simple_download_temp, existing_download_matches,
+    write_download_metadata,
+)
 from tvd_media import (
     _scan_boxes_file, _copy_range, _patch_chunk_offsets, faststart_mp4,
 )
@@ -235,95 +243,17 @@ _SHARD_WAIT_FOR = asyncio.wait_for
 _BREAKER_SLEEP = asyncio.sleep
 
 
-def _technical_text(exc) -> str:
-    """技术信息只保留类型名与异常文本，截到 240 字符。"""
-    text = str(exc) if exc is not None else ""
-    return f"{type(exc).__name__}: {text}"[:240]
-
-
 def shard_stall_delay(reset, *, jitter=None) -> float:
-    """分片停滞重置基准退避：reset 从 1 起，1/3/6 秒，越界取 6 秒。"""
-    try:
-        n = int(reset)
-    except (TypeError, ValueError):
-        n = 1
-    base = SHARD_STALL_BACKOFF[n - 1] if 1 <= n <= len(SHARD_STALL_BACKOFF) \
-        else SHARD_STALL_BACKOFF[-1]
-    if jitter is None:
-        jitter = random.uniform(-0.15, 0.15)
-    return max(0.0, base * (1.0 + float(jitter)))
+    return retry_policy.shard_stall_delay(
+        reset, jitter=jitter, backoff=SHARD_STALL_BACKOFF)
 
 
 def describe_exception(exc, *, scope="item", attempt=0, max_attempts=0,
                        retry_after=None) -> dict:
-    """统一错误描述（core 公共面；gui 可经 core 调用）。
-
-    返回键固定为 code/message/retryable/retry_after/scope/action/technical；
-    technical 绝不进默认 message。旧客户端把真实 RPC 错误吞成
-    ``Request was unsuccessful N time(s)`` ValueError 的识别保留。
-    """
-    text = str(exc) if exc is not None else ""
-    name = type(exc).__name__
-    if scope in ("item", "download"):
-        keep_progress = "；已下载进度保留"
-    elif scope in ("scan", "search", "fetch"):
-        keep_progress = "；已保留已有结果"
-    else:
-        keep_progress = "；请稍后重试"
-    unstable_match = re.search(
-        r"Request was unsuccessful (\d+) time\(s\)", text)
-    if ((unstable_match and
-         (isinstance(exc, ValueError) or name == "ValueError"))
-            or name in TELEGRAM_UNSTABLE_ERROR_NAMES):
-        times = int(unstable_match.group(1)) if unstable_match else 6
-        effective = int(max_attempts) if max_attempts else times
-        code, message = (
-            "telegram_unstable",
-            f"Telegram 服务端暂时不稳定，已自动重试 {effective} 次"
-            + keep_progress,
-        )
-    elif isinstance(exc, ShardResetExhausted) or name == "ShardResetExhausted":
-        code, message = (
-            "network_stalled", "网络停滞，已自动重置 3 次；已下载进度保留")
-    elif name == "FloodWaitError" or isinstance(exc, FloodWaitError):
-        code, message = (
-            "flood_wait", "Telegram 请求过于频繁，请稍候" + keep_progress)
-    elif (isinstance(exc, DeterministicDownloadError)
-          or name in DETERMINISTIC_ERROR_NAMES):
-        code, message = "message_unavailable", "消息已删除或无权访问"
-    elif (isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError))
-          or name in ("ConnectionError", "TimeoutError")):
-        code, message = (
-            "network_timeout", "网络连接超时或已断开，请检查网络"
-            + keep_progress)
-    elif isinstance(exc, EOFError):
-        code, message = "input_required", "没有收到输入，操作已取消"
-    else:
-        if scope in ("item", "download"):
-            code, message = (
-                "download_failed", "下载暂时中断，已保留已下载进度")
-        elif scope in ("scan", "search", "fetch"):
-            code, message = (
-                "scan_failed", "扫描暂时中断，请稍后重试；已保留已有结果")
-        else:
-            code, message = "operation_failed", "操作暂时中断，请稍后重试"
-    info = {
-        "code": code,
-        "message": message,
-        "retryable": code not in ("message_unavailable", "input_required"),
-        "retry_after": retry_after,
-        "scope": scope,
-        "action": ("none" if code in ("message_unavailable", "input_required")
-                   else "wait" if code in ("flood_wait", "network_timeout")
-                   else "retry"),
-        "technical": _technical_text(exc),
-    }
-    if code == "flood_wait":
-        seconds = retry_after
-        if seconds is None:
-            seconds = getattr(exc, "seconds", None)
-        info["retry_after"] = seconds
-    return info
+    return retry_policy.describe_exception(
+        exc, scope=scope, attempt=attempt, max_attempts=max_attempts,
+        retry_after=retry_after, unstable_names=TELEGRAM_UNSTABLE_ERROR_NAMES,
+        deterministic_names=DETERMINISTIC_ERROR_NAMES)
 
 
 # ---------------- 配置与登录 ----------------
@@ -3265,182 +3195,22 @@ async def simple_download(client, item, target, ctl, state=None):
 
 # ============ T22 重试分类公共件（FR-9 / AC-6，refresh/download 邻域） ============
 
-def _validate_download_target(target, item, state=None):
-    """Revalidate the final filename and canonical path immediately pre-I/O."""
-    session = (state or {}).get("session")
-    task = getattr(session, "task", None)
-    if isinstance(task, dict) and task.get("folder"):
-        folder = task["folder"]
-    else:
-        folder = pathlib.Path(os.fspath(target)).parent
-    if isinstance(item, dict):
-        name = item.get("name")
-    else:
-        name = pathlib.Path(os.fspath(target)).name
-    if not isinstance(name, str) or not name:
-        raise DeterministicDownloadError(
-            "任务条目缺少有效媒体文件名，已拒绝下载")
-    try:
-        safe = taskport.resolve_item_path(folder, name)
-        supplied = pathlib.Path(target).resolve(strict=False)
-        if supplied != safe:
-            raise ValueError("调用方目标路径与任务文件名不一致")
-        return str(safe)
-    except (ValueError, OSError, RuntimeError) as exc:
-        raise DeterministicDownloadError(
-            f"目标路径不安全，已拒绝下载：{exc}") from exc
-
-
-DOWNLOAD_META_DIR = ".tgvd-meta"
-DOWNLOAD_META_VERSION = 1
-
-
 def _download_identity(item, state, target):
-    """Stable Telegram media identity stored beside a completed local file."""
-    msg = item["msg"]
-    session = (state or {}).get("session")
-    task = getattr(session, "task", None)
-    document = getattr(msg, "document", None)
-    try:
-        message_id = int(msg.id)
-    except (TypeError, ValueError):
-        message_id = str(msg.id)
-    return {
-        "channel": str(task.get("channel") or "")
-        if isinstance(task, dict) else "",
-        "source": str(item.get("src", SRC_CHANNEL) or SRC_CHANNEL),
-        "message_id": message_id,
-        "document_id": str(getattr(document, "id", "") or ""),
-        "size": int(item.get("size") or 0),
-        "name": pathlib.Path(target).name,
-    }
-
-
-def _download_meta_paths(target):
-    name = pathlib.Path(target).name
-    key = hashlib.sha256(name.encode("utf-8")).hexdigest()
-    directory = pathlib.Path(target).parent / DOWNLOAD_META_DIR
-    return directory, directory / f"{key}.json"
-
-
-def _sha256_file(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _read_download_metadata(path):
-    if taskport.is_reparse_point(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as stream:
-            value = json.load(stream)
-        if (not isinstance(value, dict)
-                or value.get("version") != DOWNLOAD_META_VERSION
-                or not isinstance(value.get("identity"), dict)
-                or not isinstance(value.get("sha256"), str)
-                or not re.fullmatch(r"[0-9a-f]{64}", value["sha256"])):
-            return None
-        return value
-    except (OSError, ValueError, TypeError, UnicodeError):
-        return None
-
-
-def _publish_no_replace(source, target):
-    """Atomically publish a completed same-volume file without clobbering."""
-    try:
-        os.link(source, target)
-    except FileExistsError:
-        return False
-    except OSError:
-        if os.name != "nt":
-            raise
-        try:
-            # Windows rename refuses an existing destination; unlike replace,
-            # it preserves an unrelated file created after the preflight check.
-            os.rename(source, target)
-        except FileExistsError:
-            return False
-    else:
-        try:
-            os.unlink(source)
-        except OSError:
-            pass
-    return True
-
-
-def _new_simple_download_temp(target):
-    parent = pathlib.Path(target).parent
-    for _attempt in range(10):
-        path = parent / f".tgvd-download-{uuid.uuid4().hex}.part"
-        try:
-            # O_EXCL reserves a unique same-directory temporary file while
-            # preserving the platform's normal 0o666/umask creation mode.
-            fd = os.open(
-                str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
-        except FileExistsError:
-            continue
-        os.close(fd)
-        return str(path)
-    raise OSError("无法分配唯一下载临时文件")
+    return download_identity(item, state, target, default_source=SRC_CHANNEL)
 
 
 async def _existing_download_matches(target, item, state):
-    """Only skip an existing file when its identity and content hash verify."""
-    meta_dir, meta_path = _download_meta_paths(target)
-    if taskport.is_reparse_point(meta_dir):
-        return False
-    if not meta_path.is_file() or taskport.is_reparse_point(meta_path):
-        return False
-    metadata = _read_download_metadata(meta_path)
-    if metadata is None:
-        return False
-    identity = _download_identity(item, state, target)
-    if metadata.get("identity") != identity:
-        return False
-    expected_size = identity["size"]
-    try:
-        if expected_size and pathlib.Path(target).stat().st_size != expected_size:
-            return False
-        actual_hash = await asyncio.to_thread(_sha256_file, target)
-    except OSError:
-        return False
-    return actual_hash == metadata["sha256"]
+    return await existing_download_matches(
+        target, item, state, identity_for=_download_identity,
+        hash_file=_sha256_file, metadata_paths=_download_meta_paths,
+        read_metadata=_read_download_metadata)
 
 
 def _write_download_metadata(target, identity, digest):
-    """Create an identity record atomically; never replace another record."""
-    meta_dir, meta_path = _download_meta_paths(target)
-    if taskport.is_reparse_point(meta_dir):
-        raise OSError("下载身份目录是符号链接或重解析点")
-    meta_dir.mkdir(parents=True, exist_ok=True)
-    if taskport.is_reparse_point(meta_dir) or not meta_dir.is_dir():
-        raise OSError("下载身份目录不可用")
-    payload = {
-        "version": DOWNLOAD_META_VERSION,
-        "identity": identity,
-        "sha256": digest,
-    }
-    if meta_path.exists():
-        return _read_download_metadata(meta_path) == payload
-    if taskport.is_reparse_point(meta_path):
-        raise OSError("下载身份文件是符号链接或重解析点")
-    tmp = meta_dir / f".{meta_path.name}.{uuid.uuid4().hex}.tmp"
-    try:
-        with open(tmp, "x", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.flush()
-            os.fsync(stream.fileno())
-        if _publish_no_replace(tmp, meta_path):
-            return True
-        return _read_download_metadata(meta_path) == payload
-    finally:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+    return write_download_metadata(
+        target, identity, digest, publish=_publish_no_replace,
+        metadata_paths=_download_meta_paths, read_metadata=_read_download_metadata,
+        version=DOWNLOAD_META_VERSION)
 
 
 # 测试缝（照 _CLIENT_FACTORY 注释风格）：模块级可覆盖 sleep 句柄。
@@ -3485,17 +3255,6 @@ def _net_is_connected(client) -> bool:
         return True
 
 
-class ShardResetExhausted(Exception):
-    """T24 分片累计停滞重置超限：单次 parallel_download 中最多重建 3 次
-    迭代器（首取 + 3 次重建，共 4 代）；新字节不会补充该预算。超限后
-    由 download_one 的有界 T22 条目级重试决定是否再试。"""
-
-    def __init__(self, mid, part):
-        self.mid = mid
-        self.part = part
-        super().__init__(f"分片 {part} 累计停滞重置超限（3/3）")
-
-
 def _net_log(line):
     """T24 机读日志：[net] 前缀，一行一条，字段稳定可 grep；
     只含 msg id/分片号/秒数，禁带文件名/手机号/密钥/会话串。"""
@@ -3534,67 +3293,19 @@ def _yield_log(line):
 
 
 def classify_download_error(exc) -> str:
-    """T22 五档分类：control | flood | reference | deterministic | transient。
-    - control（PauseFile/RemoveFile/SkipFile/AccountDenied/CancelledError，
-      名字+isinstance 双保险）；AccountDenied/CancelledError 为
-      BaseException 本就穿出 except Exception——分类器只归档不截留。
-    - flood（FloodWaitError）/ reference（FileReferenceExpiredError）：
-      名字判定优先，兜底真类 isinstance。
-    - deterministic：DeterministicDownloadError，或名字命中
-      DETERMINISTIC_ERROR_NAMES（三件均已在 telethon 1.45.0 验证存在，
-      见常量区注释；T22/1.45+ 若更名按报告铁则剔除并记录）。
-    - 其余（TimeoutError/ConnectionError/OSError/asyncio.TimeoutError/
-      5xx/未知）一律 transient（保守，维持现行重试行为）。"""
-    name = type(exc).__name__
-    if (name in CONTROL_ERROR_NAMES
-            or isinstance(exc, (PauseFile, RemoveFile, SkipFile,
-                                AccountDenied))
-            or isinstance(exc, asyncio.CancelledError)):
-        return "control"
-    if name == "FloodWaitError" or isinstance(exc, FloodWaitError):
-        return "flood"
-    if (name == "FileReferenceExpiredError"
-            or isinstance(exc, FileReferenceExpiredError)):
-        return "reference"
-    if isinstance(exc, DeterministicDownloadError):
-        return "deterministic"
-    if name in DETERMINISTIC_ERROR_NAMES:
-        return "deterministic"
-    return "transient"
+    return retry_policy.classify_download_error(
+        exc, control_types=(PauseFile, RemoveFile, SkipFile, AccountDenied),
+        control_names=CONTROL_ERROR_NAMES,
+        deterministic_names=DETERMINISTIC_ERROR_NAMES)
 
 
 def _valid_retries(v):
-    """retries 合法值：0..8 整数（bool 排除；float/str/越界均非法）。"""
-    return (isinstance(v, int) and not isinstance(v, bool)
-            and RETRIES_MIN <= v <= RETRIES_MAX)
-
-
-def _exec_cap(tries) -> int:
-    """retries 配置值 → 总尝试次数上限（§2/TR-22.5 联合锁定）：
-    0→1（不重试即仅 1 次尝试）；1→2（允许一次退避重试）；
-    >=2→retries 自身（2→2，默认 3→3，8→8）。由任务书 TR-22.5
-    （0→1 次尝试、1→2 次尝试）与 TR-22.2（默认 3 次执行、5 次执行）、
-    TR-22.5（cfg=2→2 次尝试）四点共同钉死，唯一自洽公式。"""
-    if tries <= 0:
-        return 1
-    return max(2, tries)
+    return retry_policy.valid_retries(v, minimum=RETRIES_MIN, maximum=RETRIES_MAX)
 
 
 def resolve_retries(task, cfg=None) -> int:
-    """T22 有效重试次数（总尝试次数上限；0=仅 1 次尝试由 download_one
-    兑现）：params.retries 合法→其值；否则 cfg['retries']（tg_config
-    可选键，仅读取无写入口）合法→其值；否则模块常量 RETRIES(=3)。
-    非法值一律回落不抛（核心侧读到无效值忽略回默认——§2）。"""
-    params = task.get("params") if isinstance(task, dict) else None
-    if isinstance(params, dict):
-        v = params.get("retries")
-        if _valid_retries(v):
-            return v
-    if isinstance(cfg, dict):
-        v2 = cfg.get("retries")
-        if _valid_retries(v2):
-            return v2
-    return RETRIES
+    return retry_policy.resolve_retries(task, cfg, valid=_valid_retries,
+                                        default=RETRIES)
 
 
 async def refresh_record(client, sess, item):
