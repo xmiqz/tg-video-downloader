@@ -3264,7 +3264,9 @@ async def parallel_download(client, item, target, ctl, state=None):
         raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
-    os.replace(work, target)   # 原子改名，成品落位
+    if not _publish_no_replace(work, target):
+        raise DeterministicDownloadError(
+            "下载期间目标文件被其他操作创建，未覆盖原文件")
     for i in range(len(ranges)):
         _remove_resume_file(f"{work}.part{i}.done")
     _remove_resume_file(work + ".meta")
