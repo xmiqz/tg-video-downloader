@@ -19,8 +19,8 @@ class _GateSleep:
         await self.release[name].wait()
 
 
-def _monitor():
-    return core.Monitor([], 2, "FloodWait isolation", vt=False)
+def _monitor(planned=()):
+    return core.Monitor(list(planned), 2, "FloodWait isolation", vt=False)
 
 
 async def _set_downloading(mon):
@@ -161,7 +161,9 @@ def test_download_one_passes_its_own_control_probe_to_flood_wait(
     async def run():
         root = tmp_path / "downloads"
         root.mkdir()
-        mon = _monitor()
+        mon = _monitor([
+            {"mid": 101, "src": "channel", "size": 8, "name": "video.mp4"},
+        ])
         await _set_downloading(mon)
         ctl = core.ItemCtl(("channel", 101))
         abort = asyncio.Event()
