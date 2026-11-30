@@ -478,3 +478,31 @@ def edit_task_fields(task_id, fields, t, *, deps):
         deps.sync_live_items(task_id, t, rkeys)
         return out
     return None
+
+
+async def append_from_channel(client, task, params, *, search_videos,
+                              append_records):
+    """Search the task's channel and append only new records."""
+    entity = await client.get_entity(task["channel"])
+    records, _meta = await search_videos(client, entity, params)
+    added = append_records(task, records)
+    return added, len(records) - added
+
+
+def prepare_terminal_tasks(channel, title, params, todo, parallel, *,
+                           root, safe_name, make_task_item, build_task_dicts,
+                           save_task):
+    """Prepare and persist the terminal task group, return first work batch.
+
+    Keep the existing terminal save contract; transactional creation and
+    rollback improvements are tracked separately in #43.
+    """
+    folder = root / safe_name(title, channel)
+    folder.mkdir(parents=True, exist_ok=True)
+    items = [make_task_item(it) for it in todo]
+    tasks = build_task_dicts(channel, title, dict(params, parallel=parallel),
+                             str(folder), items)
+    for task in tasks:
+        save_task(task, force=True)
+    first_ids = {it["msg"] for it in tasks[0]["items"]}
+    return tasks, [r for r in todo if r["msg"].id in first_ids]
