@@ -327,13 +327,19 @@ def load_task_path(path, expected_id, *, read_payload, recover, log):
     if not path.exists():
         return None
     task, reason, detail, _raw = read_payload(path, expected_id)
+    if task is None:
+        log(
+            f"load_invalid id={expected_id} reason={reason} "
+            f"detail={detail or '-'}")
+        task = recover(path, expected_id, reason, detail)
     if task is not None:
-        return task
-    log(
-        f"load_invalid id={expected_id} reason={reason} "
-        f"detail={detail or '-'}")
-    return recover(
-        path, expected_id, reason, detail)
+        for item in task["items"]:
+            # Historical imports emitted an explicit empty source. Normalize
+            # only the in-memory view; a normal save can later persist it.
+            if item.get("src") == "":
+                item["src"] = taskport.DEFAULT_SOURCE
+                log(f"legacy_source_default id={expected_id} msg={item['msg']}")
+    return task
 
 
 def load_tasks(*, root, load_path):

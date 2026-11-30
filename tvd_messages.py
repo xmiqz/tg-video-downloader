@@ -24,7 +24,9 @@ async def refresh_record(client, sess, item, *, hooks, src_channel, src_comment,
     T22：消息已删除/无文档/评论组不可用按确定性错误抛
     DeterministicDownloadError（原 RuntimeError，消息文本保留）。返回新 msg。"""
     task = sess.task
-    src = item.get("src", src_channel)
+    src = item.get("src") or src_channel
+    if src not in (src_channel, src_comment):
+        raise DeterministicDownloadError("未知消息来源，无法安全刷新引用")
     key = (src, item["msg"].id)
     raw_client = getattr(client, "_client", client)
     ent_key = (id(raw_client), src)
@@ -81,7 +83,9 @@ async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, fl
     entity = await client.get_entity(task["channel"])
     groups = {src_channel: [], src_comment: []}
     for ti in task["items"]:
-        groups.setdefault(ti.get("src", src_channel), []).append(ti)
+        src = ti.get("src") or src_channel
+        if src in groups:
+            groups[src].append(ti)
     remote = {}
 
     async def pull(ent, items, src):
@@ -101,7 +105,7 @@ async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, fl
 
     changed = False
     for ti in task["items"]:
-        m = remote.get((ti.get("src", src_channel), ti["msg"]))
+        m = remote.get((ti.get("src") or src_channel, ti["msg"]))
         if m is None:
             continue
         if not ti.get("text"):
@@ -133,8 +137,24 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
     wanted = [ti for ti in task["items"] if ti["status"] in statuses]
 
     groups = {src_channel: [], src_comment: []}
+    rejected = 0
     for ti in wanted:
-        groups[ti.get("src", src_channel)].append(ti)
+        src = ti.get("src") or src_channel
+        if src not in groups:
+            # Keep the original source for inspection. Never guess a peer
+            # for an unknown source, or abort unrelated valid items.
+            if ti["status"] in ("pending", "failed", "skipped"):
+                transition_item(ti, "failed", cause="fetch")
+            ti["error"] = "未知消息来源，无法安全下载；请检查原任务 JSON"
+            rejected += 1
+            continue
+        if ti.get("src") == "":
+            ti["src"] = src
+        groups[src].append(ti)
+    if rejected:
+        hooks.save_task(task, force=True)
+        if progress:
+            progress(rejected, len(wanted), "已拒绝未知消息来源条目")
     discuss = None
     if groups[src_comment]:
         discuss = await hooks.get_discuss_entity(client, entity)
@@ -179,7 +199,7 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
             "src": src,
         }
 
-    done = 0
+    done = rejected
     for src, ent, items in (
         (src_channel, entity, groups[src_channel]),
         (src_comment, discuss, groups[src_comment]),
