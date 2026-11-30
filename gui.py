@@ -912,8 +912,7 @@ class Api:
         if self.guest:
             print("[GUI] guest=False（logout promote）")
         self.guest = False
-        self._preview = {}
-        self._search_previews = {}
+        self._clear_search_state()
         # 进程内重建连接（不重启进程）：SESSION_PATH 已是提升后会话
         new_client = self._new_client()
         ready = False
@@ -2379,7 +2378,8 @@ class Api:
     def _clear_search_state(self):
         """Clear both legacy and resync search state after logout/session swap."""
         with self._preview_lock:
-            self._clear_search_state()
+            self._preview = {}
+            self._search_previews = {}
             self._search_event_state = {}
             self._last_search_job_id = ""
 
