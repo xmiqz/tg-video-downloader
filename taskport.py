@@ -125,7 +125,12 @@ def resolve_folder(rel, root):
     resolved directory must remain beneath the canonical download root.
     """
     root_p = pathlib.Path(str(root or "")).resolve()
-    rel = _norm(rel).lstrip("/")
+    raw_rel = str(rel or "")
+    win_rel = pathlib.PureWindowsPath(raw_rel)
+    posix_rel = pathlib.PurePosixPath(raw_rel)
+    if win_rel.drive or win_rel.root or posix_rel.is_absolute():
+        raise ValueError("导入目录必须是相对路径，不能包含盘符")
+    rel = raw_rel.replace(chr(92), "/")
     parts = [p for p in rel.split("/") if p and p not in (".", "..")]
     candidate = root_p
     for part in parts:
