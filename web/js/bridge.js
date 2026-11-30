@@ -164,6 +164,7 @@ function boot() {
         body: JSON.stringify({ method: name, params: Array.from(args || []) }),
         signal: request.controller.signal,
       });
+      if (resp.status === 401 && !token) location.replace("/login");
 
       let raw;
       try {
@@ -175,7 +176,6 @@ function boot() {
           "读取服务端响应失败", { status: resp.status, method: name }, e);
       }
 
-      if (resp.status === 401 && !token) location.replace("/login");
       const empty = typeof raw !== "string" || raw.trim() === "";
       if (empty) {
         if (resp.status === 204) return null;
@@ -242,6 +242,9 @@ function boot() {
     }
   }
 
+  // AbortSignal cancels the HTTP request only. Once the server has accepted
+  // a background job (preview/start_download), use preview_cancel/job_cancel
+  // to stop that server-side work as well.
   function rpcWithOptions(method, params, options) {
     if (!Array.isArray(params)) {
       throw new TypeError("params 必须是数组");
