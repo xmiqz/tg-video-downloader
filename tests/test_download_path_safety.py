@@ -175,3 +175,41 @@ def test_reconcile_does_not_promote_symlinked_final_file(tmp_path):
     assert item["status"] == "pending"
     assert stats["reset"] == 1
     assert outside.read_bytes() == b"12345678"
+
+
+def test_plan_move_files_conflicts_on_symlinked_artifact(tmp_path):
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    outside = tmp_path / "outside.dl"
+    outside.write_bytes(b"do-not-touch")
+    task = {
+        "folder": str(old),
+        "items": [{
+            "msg": 101, "src": core.SRC_CHANNEL,
+            "name": "video.mp4", "size": 8, "status": "pending",
+        }],
+    }
+    _make_symlink(old / "video.mp4.dl", outside)
+
+    plan, _ = core.plan_move_files(task, new)
+    entry = next(x for x in plan if x["name"] == "video.mp4.dl")
+    assert entry["action"] == "conflict"
+    assert outside.read_bytes() == b"do-not-touch"
+
+
+def test_item_rename_rejects_symlink_source(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"do-not-touch")
+    _make_symlink(root / "video.mp4", outside)
+    task = {"folder": str(root)}
+    item = {"msg": 101, "name": "video.mp4", "status": "done"}
+
+    result = core.apply_item_rename(task, item, "renamed.mp4")
+
+    assert result["ok"] is False
+    assert "文件路径不安全" in result["error"]
+    assert outside.read_bytes() == b"do-not-touch"
