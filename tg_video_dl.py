@@ -4649,7 +4649,7 @@ def _read_task_payload(path, expected_id):
     try:
         raw = pathlib.Path(path).read_bytes()
         task = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         return None, "parse_error", type(exc).__name__, None
     if (not isinstance(task, dict) or not task.get("id")
             or not isinstance(task.get("items"), list)):
