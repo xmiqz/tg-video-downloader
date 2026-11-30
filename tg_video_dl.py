@@ -3917,7 +3917,7 @@ import copy as _copy
 import atexit as _atexit
 
 _PERSIST_LOCK = threading.Lock()        # 保护下方全部 _PERSIST_* 状态
-_PERSIST_PENDING = {}                  # task_id -> (snapshot, seq, force)
+_PERSIST_PENDING = {}                  # task_id -> (snapshot, seq, force, create_only)
 _PERSIST_WINDOW = {}                   # task_id -> 合并窗口截止（monotonic）
 _PERSIST_WRITTEN = {}                  # task_id -> 已写 seq（同步等待用）
 _PERSIST_WRITTEN_OK = {}               # task_id -> 该次写是否成功
@@ -3951,41 +3951,43 @@ def _persist_ensure_writer():
             _PERSIST_THREAD.start()
 
 
-def _persist_coalesce(task):
+def _persist_coalesce(task, create_only=False):
     """非 force 默认合卷。冷启动（窗口已关）本次同步 durable 落盘；
     窗口内只合并最新值不阻塞。返回 None。"""
     global _PERSIST_SEQ
-    tid = task["id"]
+    tid = _validate_task_id(task["id"])
     snap = _persist_snapshot(task)
     _persist_ensure_writer()
     with _PERSIST_LOCK:
+        pending = _PERSIST_PENDING.get(tid)
+        create_only = bool(create_only or (pending and pending[3]))
         _PERSIST_SEQ += 1
         seq = _PERSIST_SEQ
         now = time.monotonic()
         if now < _PERSIST_WINDOW.get(tid, 0):
-            # 窗口内：只更新最新值，不阻塞调用方
-            _PERSIST_PENDING[tid] = (snap, seq, False)
+            _PERSIST_PENDING[tid] = (snap, seq, False, create_only)
             _PERSIST_COND.notify_all()
             return None
-        # 冷启动：开本轮窗口，本次同步写（durable）
         _PERSIST_WINDOW[tid] = now + PERSIST_DEBOUNCE_SECS
-        _PERSIST_PENDING[tid] = (snap, seq, True)
+        _PERSIST_PENDING[tid] = (snap, seq, True, create_only)
         _PERSIST_COND.notify_all()
     _persist_wait_seq(tid, seq)
     return None
 
 
-def _persist_force(task):
+def _persist_force(task, create_only=False):
     """force 同步落盘：走同一通道并等待该 seq 真正写出。"""
     global _PERSIST_SEQ
-    tid = task["id"]
+    tid = _validate_task_id(task["id"])
     snap = _persist_snapshot(task)
     _persist_ensure_writer()
     with _PERSIST_LOCK:
+        pending = _PERSIST_PENDING.get(tid)
+        create_only = bool(create_only or (pending and pending[3]))
         _PERSIST_SEQ += 1
         seq = _PERSIST_SEQ
-        _PERSIST_PENDING[tid] = (snap, seq, True)
-        _PERSIST_WINDOW[tid] = time.monotonic()   # 重开窗口：下一次视为冷
+        _PERSIST_PENDING[tid] = (snap, seq, True, create_only)
+        _PERSIST_WINDOW[tid] = time.monotonic()
         _PERSIST_COND.notify_all()
     return _persist_wait_seq(tid, seq)
 
@@ -4008,7 +4010,7 @@ def _persist_writer_main():
         with _PERSIST_COND:
             while True:
                 now = time.monotonic()
-                ready = [tid for tid, (_snap, _sq, force)
+                ready = [tid for tid, (_snap, _sq, force, _create_only)
                          in _PERSIST_PENDING.items()
                          if force or now >= _PERSIST_WINDOW.get(tid, 0)]
                 if ready or _PERSIST_STOP.is_set():
@@ -4019,20 +4021,22 @@ def _persist_writer_main():
             if not ready:
                 continue
             batch = [(tid, _PERSIST_PENDING.pop(tid)) for tid in ready]
-        # 锁外逐个写；失败保留最新快照（以非 force 重新入队、重开窗口）
-        for tid, (snap, seq, force) in batch:
-            ok = _persist_write_one(snap, force)
+        for tid, (snap, seq, force, create_only) in batch:
+            result = _persist_write_one(
+                snap, force, create_only=create_only)
+            ok = bool(result)
+            fatal = result is None  # ID 已被占用：不得重试成普通覆盖写
             with _PERSIST_LOCK:
                 _PERSIST_WRITTEN[tid] = seq
                 _PERSIST_WRITTEN_OK[tid] = ok
-                if not ok:
+                if not ok and not fatal:
                     cur = _PERSIST_PENDING.get(tid)
                     if cur is None or cur[1] <= seq:
-                        _PERSIST_PENDING[tid] = (snap, seq, False)
-                        _PERSIST_WINDOW[tid] = (time.monotonic()
-                                                 + PERSIST_DEBOUNCE_SECS)
+                        _PERSIST_PENDING[tid] = (
+                            snap, seq, False, create_only)
+                        _PERSIST_WINDOW[tid] = (
+                            time.monotonic() + PERSIST_DEBOUNCE_SECS)
                 _PERSIST_COND.notify_all()
-
 
 def _bak_rotate(path, tid):
     """best-effort 3 份 .bak 轮转：replace 成功后把上一版正式内容滚入
@@ -4052,15 +4056,18 @@ def _bak_rotate(path, tid):
         shutil.copyfile(path, b1)
 
 
-def _persist_write_one(task, force):
-    """单任务原子落盘：json.dumps 预检 → 写 .tmp(flush+fsync) →
-    os.replace 12×25ms → replace 成功后再轮转备份。返回是否成功。"""
-    path = task_file_path(task)
-    tid = task["id"]
+def _persist_write_one(task, force, *, create_only=False):
+    """Write a task atomically; create-only publication never replaces a file.
+
+    A unique same-directory temporary file is fsynced first. New task files are
+    published with os.link (atomic and fail-if-exists); existing task updates
+    retain the previous replace + backup-rotation behavior.
+    """
+    tid = task.get("id")
     try:
+        path = task_file_path(task)
         data = json.dumps(task, ensure_ascii=False, indent=2)
     except (TypeError, ValueError, RecursionError) as e:
-        # 不可序列化：丢弃该次脏值，正式与 bak 一律不动，不阻塞后续好写
         _persist_log(f"serialize_error id={tid} "
                      f"force={1 if force else 0} "
                      f"exc={type(e).__name__} msg={e}")
@@ -4071,45 +4078,71 @@ def _persist_write_one(task, force):
         _persist_log(f"write_error id={tid} force={1 if force else 0} "
                      f"attempt=0 exc={type(e).__name__} msg={e}")
         return False
-    tmp = str(path) + ".tmp"
+
+    if create_only and path.exists():
+        _persist_log(f"create_conflict id={tid} reason=already_exists")
+        return None
+
+    tmp = None
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
+        fd, tmp = tempfile.mkstemp(
+            prefix=f".{tid}.", suffix=".tmp", dir=str(TASK_ROOT))
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
     except OSError as e:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
         _persist_log(f"write_error id={tid} force={1 if force else 0} "
                      f"attempt=0 exc={type(e).__name__} msg={e}")
         return False
-    ok = False
-    # 先轮转（把 replace 前正式内容滚入 bak1，bak1→bak2→bak3，绝不碰正式）
-    try:
-        _bak_rotate(path, tid)
-    except OSError as e:
-        _persist_log(f"rotate_error id={tid} exc={type(e).__name__} "
-                     f"msg={e}")
-    for attempt in range(12):
-        try:
-            os.replace(tmp, path)
-            ok = True
-            break
-        except PermissionError:
-            if attempt == 11:
-                _persist_log(
-                    f"write_error id={tid} force={1 if force else 0} "
-                    f"attempt={attempt + 1} exc=PermissionError "
-                    f"msg=replace 12 次仍被占用")
-                return False
-            time.sleep(0.025)
-        except OSError as e:
-            _persist_log(f"write_error id={tid} force={1 if force else 0} "
-                         f"attempt={attempt + 1} exc={type(e).__name__} "
-                         f"msg={e}")
-            return False
-    global _PERSIST_REPLACE_COUNT
-    _PERSIST_REPLACE_COUNT += 1
-    return ok
 
+    try:
+        # New IDs (and any missing task file) are atomically created without
+        # replacing a path that another process may have created meanwhile.
+        if create_only or not path.exists():
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                _persist_log(f"create_conflict id={tid} reason=concurrent_create")
+                return None
+            except OSError as e:
+                _persist_log(f"write_error id={tid} force={1 if force else 0} "
+                             f"attempt=1 exc={type(e).__name__} msg={e}")
+                return False
+            return True
+
+        try:
+            _bak_rotate(path, tid)
+        except OSError as e:
+            _persist_log(f"rotate_error id={tid} exc={type(e).__name__} "
+                         f"msg={e}")
+        for attempt in range(12):
+            try:
+                os.replace(tmp, path)
+                global _PERSIST_REPLACE_COUNT
+                _PERSIST_REPLACE_COUNT += 1
+                return True
+            except PermissionError:
+                if attempt == 11:
+                    _persist_log(
+                        f"write_error id={tid} force={1 if force else 0} "
+                        f"attempt={attempt + 1} exc=PermissionError "
+                        f"msg=replace 12 次仍被占用")
+                    return False
+                time.sleep(0.025)
+            except OSError as e:
+                _persist_log(f"write_error id={tid} force={1 if force else 0} "
+                             f"attempt={attempt + 1} exc={type(e).__name__} "
+                             f"msg={e}")
+                return False
+        return False
+    finally:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
 
 def reset_persistence():
     """测试复位钩子：停 writer、清待写、join、复位状态（生产代码不调用）。"""
