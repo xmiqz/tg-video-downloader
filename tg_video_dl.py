@@ -46,6 +46,7 @@ except Exception:
 from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
+import taskport
 
 # 程序所在目录：打包后是 exe 目录，开发态是脚本目录
 if getattr(sys, "frozen", False):
@@ -3057,6 +3058,7 @@ async def parallel_download(client, item, target, ctl, state=None):
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
     state：{'monitor': Monitor}，进度/速度全部上报到统一面板。
     """
+    target = _validate_download_target(target, item, state)
     msg, size = item["msg"], item["size"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
@@ -3252,6 +3254,7 @@ async def parallel_download(client, item, target, ctl, state=None):
 
 async def simple_download(client, item, target, ctl, state=None):
     """小文件/未知大小：普通下载 + 停滞/控制轮询，进度上报统一面板"""
+    target = _validate_download_target(target, item, state)
     msg = item["msg"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
@@ -3327,6 +3330,28 @@ async def simple_download(client, item, target, ctl, state=None):
 class DeterministicDownloadError(Exception):
     """永久无效下载错误（消息已删除/无文档/评论组不可用）：
     重试无意义，download_one 收到即零 sleep 快失败（§2 契约）。"""
+
+
+def _validate_download_target(target, item, state=None):
+    """Revalidate the final filename and canonical path immediately pre-I/O."""
+    session = (state or {}).get("session")
+    task = getattr(session, "task", None)
+    if isinstance(task, dict) and task.get("folder"):
+        folder = task["folder"]
+    else:
+        folder = pathlib.Path(os.fspath(target)).parent
+    name = (item.get("name") if isinstance(item, dict) else None)
+    if not name:
+        name = pathlib.Path(os.fspath(target)).name
+    try:
+        safe = taskport.resolve_item_path(folder, name)
+        supplied = pathlib.Path(target).resolve(strict=False)
+        if supplied != safe:
+            raise ValueError("调用方目标路径与任务文件名不一致")
+        return str(safe)
+    except ValueError as exc:
+        raise DeterministicDownloadError(
+            f"目标路径不安全，已拒绝下载：{exc}") from exc
 
 
 # 测试缝（照 _CLIENT_FACTORY 注释风格）：模块级可覆盖 sleep 句柄。
@@ -3559,6 +3584,10 @@ async def download_one(client, item, target, ctl, state=None):
     机读日志前缀 [retry]（一行一条，仅 msg id/异常类名/秒数）。"""
     size = item["size"]
     mon = state["monitor"] if state else None
+    try:
+        target = _validate_download_target(target, item, state)
+    except DeterministicDownloadError as exc:
+        return "fail", str(exc)
     key = (item.get("src", SRC_CHANNEL), item["msg"].id)
     mid = item["msg"].id
     sess = (state or {}).get("session")
