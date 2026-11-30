@@ -72,35 +72,188 @@ function boot() {
   const baseUrl = location.origin; // 页面与服务同源
 
   // ---------- ② RPC：fetch POST /rpc ----------
-  async function rpc(method, args) {
-    let resp;
+  const RPC_TIMEOUT_DEFAULT_MS = 30000;
+  const RPC_TIMEOUTS_MS = Object.freeze({
+    connect: 60000,
+    send_code: 60000,
+    verify_code: 60000,
+    verify_password: 60000,
+    qr_login_start: 60000,
+    qr_login_password: 60000,
+    account_add_start: 60000,
+    account_verify_code: 60000,
+    account_verify_password: 60000,
+    account_add_qr_start: 60000,
+    account_add_qr_password: 60000,
+    import_tasks: 120000,
+    export_tasks: 120000,
+    wallpaper_refresh: 90000,
+    choose_folder: 600000,
+  });
+  const activeRpcRequests = new Set();
+  let rpcPageHidden = false;
+
+  function makeRpcError(name, code, message, details, cause) {
+    const error = new Error(message);
+    error.name = name;
+    error.code = code;
+    error.isTvgRpcError = true;
+    if (details && typeof details === "object") {
+      Object.keys(details).forEach((key) => { error[key] = details[key]; });
+    }
+    if (cause !== undefined) error.cause = cause;
+    return error;
+  }
+
+  function abortActiveRpcRequests(reason) {
+    activeRpcRequests.forEach((request) => {
+      if (request.abortKind) return;
+      request.abortKind = reason;
+      try { request.controller.abort(); } catch (e) {}
+    });
+  }
+
+  async function rpc(method, args, options) {
+    const name = String(method);
+    const opts = options && typeof options === "object" ? options : {};
+    const timeoutMs = opts.timeoutMs === undefined
+      ? (RPC_TIMEOUTS_MS[name] || RPC_TIMEOUT_DEFAULT_MS)
+      : Number(opts.timeoutMs);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new TypeError("timeoutMs 必须是正数");
+    }
+    const signal = opts.signal || null;
+    if (signal && typeof signal.addEventListener !== "function") {
+      throw new TypeError("signal 必须是 AbortSignal");
+    }
+    if (rpcPageHidden) {
+      throw makeRpcError(
+        "RpcAbortError", "page_unload", "页面已离开，请求已取消",
+        { method: name });
+    }
+    if (signal && signal.aborted) {
+      throw makeRpcError(
+        "RpcAbortError", "cancelled", "请求已取消", { method: name });
+    }
+    if (typeof AbortController !== "function") {
+      throw makeRpcError(
+        "RpcUnsupportedError", "abort_unsupported",
+        "当前环境不支持请求超时与取消", { method: name });
+    }
+
+    const request = {
+      controller: new AbortController(),
+      abortKind: "",
+    };
+    activeRpcRequests.add(request);
+    const abortFromCaller = () => {
+      if (!request.abortKind) {
+        request.abortKind = "cancelled";
+        request.controller.abort();
+      }
+    };
+    if (signal) signal.addEventListener("abort", abortFromCaller, { once: true });
+    const timeoutId = setTimeout(() => {
+      if (!request.abortKind) {
+        request.abortKind = "timeout";
+        request.controller.abort();
+      }
+    }, timeoutMs);
+
     try {
       const headers = { "Content-Type": "application/json" };
       if (token) headers.Authorization = "Bearer " + token;
-      resp = await fetch(baseUrl + "/rpc", {
+      const resp = await fetch(baseUrl + "/rpc", {
         method: "POST",
         headers: headers,
         credentials: "same-origin",
-        body: JSON.stringify({ method: String(method), params: Array.from(args) }),
+        body: JSON.stringify({ method: name, params: Array.from(args || []) }),
+        signal: request.controller.signal,
       });
-    } catch (e) {
-      // 网络层错误（含服务端已终止）：必须 reject，不得悬挂
-      throw new Error("网络错误：" + (e && e.message ? e.message : e));
-    }
 
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch (e) {
-      data = null;
-    }
+      let raw;
+      try {
+        raw = await resp.text();
+      } catch (e) {
+        if (request.abortKind) throw e;
+        throw makeRpcError(
+          "RpcResponseError", "response_read_error",
+          "读取服务端响应失败", { status: resp.status, method: name }, e);
+      }
 
-    if (resp.ok) return data; // 200：体即方法原返回值
-    if (resp.status === 401 && !token) {
-      location.replace("/login");
+      if (resp.status === 401 && !token) location.replace("/login");
+      const empty = typeof raw !== "string" || raw.trim() === "";
+      if (empty) {
+        if (resp.status === 204) return null;
+        if (resp.ok) {
+          throw makeRpcError(
+            "RpcResponseError", "empty_response",
+            "服务端返回空响应", { status: resp.status, method: name });
+        }
+        throw makeRpcError(
+          "RpcHttpError", "http_error", "HTTP " + resp.status,
+          { status: resp.status, method: name });
+      }
+
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch (e) {
+        if (resp.ok) {
+          throw makeRpcError(
+            "RpcResponseError", "invalid_response",
+            "服务端响应不是有效 JSON",
+            { status: resp.status, method: name }, e);
+        }
+        throw makeRpcError(
+          "RpcHttpError", "http_error",
+          "HTTP " + resp.status + "（非 JSON 响应）",
+          { status: resp.status, method: name }, e);
+      }
+
+      if (resp.ok) return data;
+      const detail = data && typeof data === "object" && data.error
+        ? String(data.error) : ("HTTP " + resp.status);
+      throw makeRpcError(
+        "RpcHttpError", "http_error", detail,
+        { status: resp.status, method: name, body: data });
+    } catch (e) {
+      if (request.abortKind === "timeout") {
+        throw makeRpcError(
+          "RpcTimeoutError", "timeout",
+          "请求超时（" + timeoutMs + "ms）",
+          { method: name, timeoutMs }, e);
+      }
+      if (request.abortKind === "cancelled") {
+        throw makeRpcError(
+          "RpcAbortError", "cancelled", "请求已取消", { method: name }, e);
+      }
+      if (request.abortKind === "page_unload") {
+        throw makeRpcError(
+          "RpcAbortError", "page_unload",
+          "页面已离开，请求已取消", { method: name }, e);
+      }
+      if (e && e.isTvgRpcError) throw e;
+      if (e && e.name === "AbortError") {
+        throw makeRpcError(
+          "RpcAbortError", "cancelled", "请求已取消", { method: name }, e);
+      }
+      throw makeRpcError(
+        "RpcNetworkError", "network_error",
+        "网络错误：" + (e && e.message ? e.message : e),
+        { method: name }, e);
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal) signal.removeEventListener("abort", abortFromCaller);
+      activeRpcRequests.delete(request);
     }
-    const detail = data && data.error ? data.error : ("HTTP " + resp.status);
-    throw new Error(detail);
+  }
+
+  function rpcWithOptions(method, params, options) {
+    if (!Array.isArray(params)) {
+      throw new TypeError("params 必须是数组");
+    }
+    return rpc(method, params, options);
   }
 
   // 任意属性访问 -> 返回把该属性名当方法名的 RPC 函数
@@ -112,7 +265,9 @@ function boot() {
   });
 
   // ---------- ③ 全局接缝 + pywebviewready ----------
-  window.pywebview = { api: proxy };
+  // Existing api.<method>(...args) calls keep their contract. Advanced
+  // callers use pywebview.rpc(method, params, {signal, timeoutMs}).
+  window.pywebview = { api: proxy, rpc: rpcWithOptions };
   window.dispatchEvent(new Event("pywebviewready"));
 
   // ---------- ④ WS：鉴权、白名单投递、断线指数退避重连 ----------
@@ -331,6 +486,8 @@ function boot() {
   }
 
   window.addEventListener("pagehide", () => {
+    rpcPageHidden = true;
+    abortActiveRpcRequests("page_unload");
     stopped = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
   });
