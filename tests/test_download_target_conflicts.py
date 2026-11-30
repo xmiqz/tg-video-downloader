@@ -154,8 +154,8 @@ def test_user_renaming_conflicting_file_allows_new_download(tmp_path):
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            Path(file).write_bytes(b"NEWFILE!")
+        async def iter_download(self, media, *, request_size, file_size):
+            yield b"NEWFILE!"
 
     result = asyncio.run(core.download_one(
         FakeClient(), item, str(target), _ctl(), _state(root)))
@@ -178,10 +178,10 @@ def test_simple_download_does_not_clobber_target_created_during_transfer(
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            Path(file).write_bytes(b"NEWFILE!")
+        async def iter_download(self, media, *, request_size, file_size):
             # Simulate another process creating the destination mid-transfer.
             target.write_bytes(original)
+            yield b"NEWFILE!"
 
     with pytest.raises(core.DeterministicDownloadError, match="未覆盖原文件"):
         asyncio.run(core.simple_download(
@@ -282,8 +282,8 @@ def test_simple_download_faststarts_staging_file_before_no_replace_publish(
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            Path(file).write_bytes(b"NEWFILE!")
+        async def iter_download(self, media, *, request_size, file_size):
+            yield b"NEWFILE!"
 
     def create_target_during_postprocess(path):
         assert Path(path) != target
@@ -357,14 +357,21 @@ def test_simple_download_faststart_runs_off_loop_and_drains_before_cleanup(
     worker_thread_ids = []
     temp_paths = []
 
+    new_temp = core._new_simple_download_temp
+
+    def capture_temp(path):
+        value = new_temp(path)
+        temp_paths.append(Path(value))
+        return value
+
+    monkeypatch.setattr(core, "_new_simple_download_temp", capture_temp)
+
     class FakeClient:
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            path = Path(file)
-            path.write_bytes(b"NEWFILE!")
-            temp_paths.append(path)
+        async def iter_download(self, media, *, request_size, file_size):
+            yield b"NEWFILE!"
 
     def blocking_faststart(path):
         worker_thread_ids.append(threading.get_ident())
@@ -425,8 +432,8 @@ def test_simple_download_partial_transfer_crash_never_publishes_target(tmp_path)
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            Path(file).write_bytes(b"PART")
+        async def iter_download(self, media, *, request_size, file_size):
+            yield b"PART"
             assert not target.exists()
             raise SimulatedCrash("injected interruption before publish")
 
@@ -438,7 +445,7 @@ def test_simple_download_partial_transfer_crash_never_publishes_target(tmp_path)
     assert not list(root.glob(".tgvd-download-*.part"))
 
 
-def test_simple_download_cancel_drains_child_before_temp_cleanup(tmp_path):
+def test_simple_download_cancel_drains_child_before_temp_cleanup(tmp_path, monkeypatch):
     root = tmp_path / "downloads"
     root.mkdir()
     target = root / "video.mp4"
@@ -448,14 +455,20 @@ def test_simple_download_cancel_drains_child_before_temp_cleanup(tmp_path):
     cleanup_finished = asyncio.Event()
     temp_paths = []
 
+    new_temp = core._new_simple_download_temp
+
+    def capture_temp(path):
+        value = new_temp(path)
+        temp_paths.append(Path(value))
+        return value
+
+    monkeypatch.setattr(core, "_new_simple_download_temp", capture_temp)
+
     class FakeClient:
         def is_connected(self):
             return True
 
-        async def download_media(self, msg, *, file, progress_callback):
-            path = Path(file)
-            path.write_bytes(b"PART")
-            temp_paths.append(path)
+        async def iter_download(self, media, *, request_size, file_size):
             started.set()
             try:
                 await asyncio.Event().wait()
@@ -463,6 +476,7 @@ def test_simple_download_cancel_drains_child_before_temp_cleanup(tmp_path):
                 cleanup_started.set()
                 await release_cleanup.wait()
                 cleanup_finished.set()
+            yield b"PART"
 
     async def run():
         download = asyncio.create_task(core.simple_download(
