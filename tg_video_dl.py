@@ -3956,7 +3956,10 @@ def _persist_coalesce(task, create_only=False):
     """非 force 默认合卷。冷启动（窗口已关）本次同步 durable 落盘；
     窗口内只合并最新值不阻塞。返回 None。"""
     global _PERSIST_SEQ
-    tid = _validate_task_id(task["id"])
+    try:
+        tid = _validate_task_id(task.get("id"))
+    except (AttributeError, ValueError):
+        return False
     snap = _persist_snapshot(task)
     _persist_ensure_writer()
     with _PERSIST_LOCK:
@@ -3979,7 +3982,10 @@ def _persist_coalesce(task, create_only=False):
 def _persist_force(task, create_only=False):
     """force 同步落盘：走同一通道并等待该 seq 真正写出。"""
     global _PERSIST_SEQ
-    tid = _validate_task_id(task["id"])
+    try:
+        tid = _validate_task_id(task.get("id"))
+    except (AttributeError, ValueError):
+        return False
     snap = _persist_snapshot(task)
     _persist_ensure_writer()
     with _PERSIST_LOCK:
