@@ -61,6 +61,7 @@ import tvd_messages as message_service
 import tvd_storage as task_storage
 import tvd_reconcile as reconcile_service
 import tvd_files as file_service
+import tvd_config as config_service
 import tvd_application as application_service
 import tvd_persistence as persistence_service
 import tvd_download_ui as download_ui
@@ -270,106 +271,27 @@ def describe_exception(exc, *, scope="item", attempt=0, max_attempts=0,
 # ---------------- 配置与登录 ----------------
 
 def load_config():
-    if CONFIG_PATH.exists():
-        try:
-            return json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {}
+    return config_service.load_config(config_path=CONFIG_PATH)
 
 
 def save_config(cfg):
-    # T56 Bug5：原子写（同目录 tmp + os.replace）——崩溃至多留 .tmp
-    # 残文件（由 ensure_dirs_and_migrate 启动清理），cfg 永远是旧值或
-    # 新值二选一，杜绝写一半的劈叉文件。同目录 rename 不跨卷。
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
-    tmp.write_text(
-        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    if os.name != "nt":
-        os.chmod(tmp, 0o600)
-    os.replace(tmp, CONFIG_PATH)
+    return config_service.save_config(cfg, data_dir=DATA_DIR, config_path=CONFIG_PATH)
 
 
 def get_download_root(cfg):
-    """下载根目录：配置中可自定义，默认数据目录下 downloads"""
-    raw = (cfg or {}).get("download_root")
-    root = pathlib.Path(raw) if raw else DEFAULT_DOWNLOAD_ROOT
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return config_service.get_download_root(cfg, default_root=DEFAULT_DOWNLOAD_ROOT)
 
 
 def relocate_imported_tasks():
-    """Repair task folders after a data directory is copied to another machine.
-
-    Task JSON stores absolute paths, so a copied ``tasks`` directory can point
-    at a path that only existed on the source machine (for example
-    ``C:\\Users\\old\\...\\TG视频下载器数据\\downloads``). For every task whose
-    folder is missing, re-anchor it under this instance's current download
-    root while preserving the trailing channel folder when possible.
-
-    This is intentionally startup-only, conservative, and idempotent:
-    existing folders are never rewritten, and a missing task folder with no
-    recognizable name falls back to the current root instead of creating a
-    path from another machine.
-    """
     if os.environ.get("TGDL_SCREENSHOT_MODE") == "1":
-        # Release screenshots use portable mock paths. Do not rewrite them to
-        # the capture runner's temporary directory.
         return []
     global _TASK_RELOCATION_DONE
     if _TASK_RELOCATION_DONE:
         return []
     _TASK_RELOCATION_DONE = True
-
-    cfg = load_config()
-    root = get_download_root(cfg)
-    changed = []
-    if not TASK_ROOT.exists():
-        return changed
-    for path in TASK_ROOT.glob("*.json"):
-        try:
-            task = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(task, dict) or not task.get("id"):
-            continue
-        raw = str(task.get("folder") or "").strip()
-        if not raw:
-            continue
-        old = pathlib.Path(raw).expanduser()
-        if old.exists():
-            continue
-        # Keep the last path component (usually the channel folder) when it
-        # is safe; otherwise use the current root. Parse both separators so a
-        # Windows task copied into a Linux/NAS data volume (and vice versa)
-        # does not turn the whole foreign path into one directory name.
-        leaf = raw.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-        if leaf and leaf not in (".", ".."):
-            target = root / leaf
-        else:
-            target = root
-        # If the copied task still has an old folder on this machine, the
-        # leaf may already be a valid but unrelated sibling. Do not overwrite
-        # it: leave that task untouched so the user can choose the correct
-        # destination explicitly in the editor.
-        if target.exists():
-            continue
-        try:
-            target.mkdir(parents=True, exist_ok=True)
-            task["folder"] = str(target)
-            # force=True bypasses the startup write coalescer. A plain
-            # save_task here could leave the repaired path only in memory
-            # until the process exits, so a copied-data user would see the
-            # same bad folder on the next launch.
-            if save_task(task, force=True):
-                changed.append((task["id"], raw, str(target)))
-        except OSError:
-            continue
-    if changed:
-        print(f"[task] 已自动重定位 {len(changed)} 个迁移任务的保存目录")
-    return changed
+    return config_service.relocate_imported_tasks(
+        task_root=TASK_ROOT, load_config=load_config,
+        get_download_root=get_download_root, save_task=save_task)
 
 
 def setup_console_utf8():
@@ -403,55 +325,12 @@ def enable_vt():
 
 
 def ensure_dirs_and_migrate():
-    """生成数据目录及子目录；旧版本（数据散在程序目录）配置自动迁入。"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    DEFAULT_DOWNLOAD_ROOT.mkdir(parents=True, exist_ok=True)
-    TASK_ROOT.mkdir(parents=True, exist_ok=True)
-
-    # 旧版布局：tg_config.json / tg_session.session 在程序目录
-    if not CONFIG_PATH.exists():
-        old_cfg = APP_DIR / "tg_config.json"
-        if old_cfg.exists():
-            try:
-                CONFIG_PATH.write_bytes(old_cfg.read_bytes())
-                old_sess = APP_DIR / "tg_session.session"
-                new_sess = DATA_DIR / "tg_session.session"
-                if old_sess.exists() and not new_sess.exists():
-                    new_sess.write_bytes(old_sess.read_bytes())
-                print(f"（已把原有配置和登录信息迁移到 {DATA_DIR_NAME}\\））")
-            except Exception:
-                pass
-
-    # T56 Bug5：原子写崩溃残留的 .tmp 清理（tmp 只可能来自 save_config
-    # 中途崩溃，此时 cfg 本体仍是完整旧值，残文件无保留意义）
-    tmp_cfg = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
-    if tmp_cfg.exists():
-        try:
-            tmp_cfg.unlink()
-            print("[acct] 已清理上次崩溃残留的配置临时文件")
-        except OSError:
-            pass
-
-    # T56 Bug5：提升流程中断对账（零网络；正常态零动作）
-    reconcile_session_promotion()
-
-    # T59：异常手机号启动对账（只标记不删除；零网络；正常态零写盘）
-    reconcile_phones(load_config())
-
-    # T21：tasks 目录原子写残留 .*.json.tmp 清理（只清 tmp，绝不碰 bak）
-    try:
-        for tmp_task in TASK_ROOT.glob("*.json.tmp"):
-            try:
-                tmp_task.unlink()
-            except OSError:
-                pass
-    except OSError:
-        pass
-
-    # Copied data directories retain absolute task folders from the source
-    # machine. Repair those once at startup so the task library/editor do not
-    # show unusable paths after moving the data directory between devices.
-    relocate_imported_tasks()
+    return config_service.ensure_dirs_and_migrate(
+        app_dir=APP_DIR, data_dir=DATA_DIR, data_dir_name=DATA_DIR_NAME,
+        config_path=CONFIG_PATH, default_root=DEFAULT_DOWNLOAD_ROOT,
+        task_root=TASK_ROOT, reconcile_session_promotion=reconcile_session_promotion,
+        reconcile_phones=reconcile_phones, load_config=load_config,
+        relocate_imported_tasks=relocate_imported_tasks)
 
 
 # 内置凭证：Telegram 官方桌面客户端公开使用的 api_id/api_hash，
