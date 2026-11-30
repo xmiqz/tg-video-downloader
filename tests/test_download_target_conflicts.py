@@ -49,20 +49,24 @@ def test_same_size_unknown_file_is_conflict_and_never_overwritten(tmp_path):
     original = b"ORIGINAL"
     target.write_bytes(original)
     item = _item()
-    called = []
 
-    async def fake_download(*args, **kwargs):
-        called.append(True)
+    class FakeClient:
+        called = False
+
+        async def download_media(self, *args, **kwargs):
+            self.called = True
+
+    client = FakeClient()
 
     async def run():
         result = await core.download_one(
-            SimpleNamespace(), item, str(target), _ctl(), _state(root))
+            client, item, str(target), _ctl(), _state(root))
         assert result[0] == "fail"
         assert "未覆盖或删除" in result[1]
 
     asyncio.run(run())
     assert target.read_bytes() == original
-    assert called == []
+    assert not client.called
 
 
 def test_existing_file_is_skipped_only_with_matching_identity_and_hash(
