@@ -722,3 +722,73 @@ def test_remove_task_media_only_selected_artifacts(tmp_path):
     assert calls == [{1}]
     assert all(not (tmp_path / name).exists() for name in selected)
     assert all((tmp_path / name).exists() for name in other)
+
+
+def test_scan_job_application_deduplicates_and_commits_before_terminal():
+    from dataclasses import fields
+    from threading import Event
+    import tvd_job_application as jobs
+
+    def unused(*args, **kwargs):
+        raise AssertionError("unexpected job dependency")
+
+    task = {"id": "t", "channel": "channel", "items": [
+        {"msg": 1, "src": "频道", "name": "old.mp4", "size": 3}]}
+    record = lambda mid, name: {
+        "msg": SimpleNamespace(id=mid), "src": "频道",
+        "name": name, "size": 3}
+    old, new, duplicate = (record(1, "old.mp4"),
+                           record(2, "new.mp4"), record(3, "new.mp4"))
+    events = []
+
+    class Registry:
+        def update(self, jid, **fields):
+            events.append(("job", fields))
+
+    class Client:
+        async def get_entity(self, channel):
+            assert channel == "channel"
+            return channel
+
+    async def stream(client, entity, params, cancel=None):
+        yield {"kind": "items", "items": [old, new, duplicate]}
+        yield {"kind": "done", "records": [old, new, duplicate], "meta": {}}
+
+    def append(t, records):
+        for r in records:
+            t["items"].append({"msg": r["msg"].id, "src": r["src"],
+                               "name": r["name"], "size": r["size"]})
+        events.append(("append", len(records)))
+        return len(records)
+
+    kwargs = {f.name: unused for f in fields(jobs.JobDependencies)}
+    kwargs.update(jobs=Registry(), client=lambda: Client(),
+                  load_task=lambda tid: task, search_videos_stream=stream,
+                  default_source="频道", item_key=lambda ti: (ti["src"], ti["msg"]),
+                  append_records=append,
+                  save_task=lambda t: events.append(("save", t["last_msg_id"])),
+                  search_push=lambda jid, data: events.append(("push", data)),
+                  first_items=1, first_secs=2, interval=0.5, delta_items=40)
+    deps = jobs.JobDependencies(**kwargs)
+    asyncio.run(jobs.scan_coro("j", Event(), "t", {}, deps=deps))
+    assert [ti["msg"] for ti in task["items"]] == [1, 2]
+    assert task["last_msg_id"] == 3
+    final = [data for kind, data in events
+             if kind == "push" and data.get("final")][0]
+    assert final["meta"]["added"] == 1
+    assert final["meta"]["skipped_dup"] == 2
+    assert events[-1][0] == "job" and events[-1][1]["state"] == "done"
+    assert events[-2][0] == "push" and events[-2][1]["final"]
+
+
+def test_search_job_flood_wait_cancel_without_ui():
+    from threading import Event
+    import tvd_job_application as jobs
+
+    ev = Event()
+    ev.set()
+    updates = []
+    deps = SimpleNamespace(jobs=SimpleNamespace(
+        update=lambda jid, **kw: updates.append((jid, kw))))
+    assert jobs.search_flood_wait("j", ev, 60, deps=deps) is False
+    assert updates == [("j", {"state": "cancelled"})]
