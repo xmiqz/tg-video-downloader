@@ -3,6 +3,8 @@
 UI, persistence, Telegram account and transfer dependencies are supplied by the
 composition root; this module does not import the legacy engine.
 """
+from tvd_models import Task, SessionSnapshot, transition_item
+
 import asyncio
 import collections
 import os
@@ -160,7 +162,7 @@ async def close_session(task_id, phase, detail, error="", *, deps):
         deps.save_task(sess.task, force=True)
 
 
-async def run_download_session(client, task, sess, *, gui=None,
+async def run_download_session(client, task: Task, sess, *, gui=None,
                                lazy_statuses=None, deps):
     """执行已 open 的下载会话（T49）。返回
     {"status": "done"|"aborted"|"error", "error": str, "counters": {...}}。
@@ -184,7 +186,7 @@ async def run_download_session(client, task, sess, *, gui=None,
         ti = deps.find_item(task, key)
         if ti is None:
             return
-        ti["status"] = status
+        transition_item(ti, status, cause="download")
         if error:
             ti["error"] = error
         else:
