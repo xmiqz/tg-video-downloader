@@ -402,6 +402,9 @@ class Api:
         # 作业 cancelled 后已到达部分仍可用其建任务（任务书 3.2）。
         self._search_previews = {}
         self._preview_lock = threading.Lock()
+        # 当前搜索的可序列化事件快照：用于 WebSocket 缺口后的完整重同步。
+        self._search_event_state = {}
+        self._last_search_job_id = ""
         # 宿主适配（main 启动时注入；离线/假宿主测试时可为 None）
         self.host = None
         # 进程内 HTTP/WS 连接信息（main 启动时从 server_app 句柄注入）
@@ -799,9 +802,7 @@ class Api:
         if self.guest:
             print("[GUI] guest=False（logout）")
         self.guest = False
-        self._preview = {}
-        # T48：同时清空搜索作业存储（内存态；作业表自身不持久化）
-        self._search_previews = {}
+        self._clear_search_state()
         self._remove_session_files()
         # 清掉已保存手机号，重新登录时从输入手机号开始。
         # T56：以盘上 cfg 为准重读再写（内存 self.cfg 可能已被提升
@@ -888,8 +889,7 @@ class Api:
             # 维持登出视图
             self.client = None
             self.guest = False
-            self._preview = {}
-            self._search_previews = {}
+            self._clear_search_state()
             return {"ok": False,
                     "error": "小号会话提升失败（会话文件被占用），"
                              "请重启应用后重试"}
@@ -1722,6 +1722,24 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
         job_id, cancel_event = self.jobs.create("search")
+        # 只保留当前搜索的 WS 可恢复视图；原始记录仍由
+        # _search_previews 按 job_id 保留，供已取消搜索继续建任务。
+        safe_params = {
+            key: value for key, value in params.items()
+            if key not in ("scan_token", "scan_group_info")
+        }
+        with self._preview_lock:
+            self._last_search_job_id = job_id
+            self._search_event_state = {
+                job_id: {
+                    "channel": str(params.get("channel") or ""),
+                    "title": str(params.get("channel") or ""),
+                    "params": safe_params,
+                    "items": [],
+                    "meta": {},
+                    "final": False,
+                }
+            }
         threading.Thread(
             target=self._search_worker,
             args=(job_id, cancel_event, channel_name, ref_mid, p),
@@ -1847,6 +1865,10 @@ class Api:
         job0 = self.jobs.snapshot(job_id) or {}
         t0 = float(job0.get("created_ts", time.time()))
         items_seq = []       # 已到达序列化 item（按到达序，键唯一）
+        with self._preview_lock:
+            state = self._search_event_state.get(job_id)
+            if state is not None:
+                state["items"] = items_seq
         pushed_n = 0         # 已 WS 下发条数（items_seq 前缀长度）
         last_push = 0.0
         first_sent = False
@@ -1864,9 +1886,13 @@ class Api:
                     store[key] = r
                     self._preview[key] = r
                     fresh.append(r)
-            for r in fresh:
-                items_seq.append(self._search_item_of(
-                    r, p.get("query", ""), name_wide, _in_task(r)))
+            fresh_items = [
+                self._search_item_of(
+                    r, p.get("query", ""), name_wide, _in_task(r))
+                for r in fresh
+            ]
+            with self._preview_lock:
+                items_seq.extend(fresh_items)
             return len(fresh)
 
         def _maybe_push():
@@ -1957,6 +1983,12 @@ class Api:
                 with self._preview_lock:
                     self._search_previews[job_id] = final_store
                     self._preview = dict(final_store)
+                    state = self._search_event_state.get(job_id)
+                    if state is not None:
+                        state["items"] = final_items
+                        state["meta"] = dict(meta)
+                        state["title"] = str(title)
+                        state["final"] = True
                 # 终帧必须先于 done 突变的 job_update（同一协程内顺序调用）
                 self._search_push(
                     job_id, {"items": final_items, "meta": meta,
@@ -2315,6 +2347,37 @@ class Api:
     def jobs_state(self):
         """全部作业全量快照（重连/刷新补全用）。"""
         return {"ok": True, "jobs": self.jobs.snapshots()}
+
+    def events_snapshot(self):
+        """WebSocket 缺口恢复用的完整、可 JSON 序列化状态快照。"""
+        jobs = self.jobs.snapshots()
+        active = self.active_states()
+        with self._preview_lock:
+            job_id = self._last_search_job_id
+            state = self._search_event_state.get(job_id)
+            if state is None:
+                search = None
+            else:
+                search = {
+                    "job_id": job_id,
+                    "channel": state.get("channel", ""),
+                    "title": state.get("title", ""),
+                    "params": dict(state.get("params") or {}),
+                    "items": [
+                        dict(item) for item in state.get("items") or []
+                        if isinstance(item, dict)
+                    ],
+                    "meta": dict(state.get("meta") or {}),
+                    "final": bool(state.get("final")),
+                }
+        return {"jobs": jobs, "active": active, "search": search}
+
+    def _clear_search_state(self):
+        """Clear both legacy and resync search state after logout/session swap."""
+        with self._preview_lock:
+            self._clear_search_state()
+            self._search_event_state = {}
+            self._last_search_job_id = ""
 
     def job_cancel(self, job_id):
         """取消作业：可取消且非终态 -> ok；否则 unsupported；未知 -> not_found。"""
