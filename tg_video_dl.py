@@ -63,6 +63,7 @@ import tvd_reconcile as reconcile_service
 import tvd_files as file_service
 import tvd_application as application_service
 import tvd_persistence as persistence_service
+import tvd_download_ui as download_ui
 from tvd_accounts import AccountUnavailable, AccountBusy, AccountDenied
 from tvd_retry import ShardResetExhausted, _technical_text, _exec_cap
 from tvd_integrity import (
@@ -3461,6 +3462,9 @@ def _application_dependencies():
         paint=paint,
         monitor=Monitor,
         session=DownloadSession,
+        schedule_queue=download_scheduler.schedule,
+        translate_keys=download_ui.translate_keys,
+        show_summary=download_ui.show_summary,
         force_statuses=PERSIST_FORCE_STATUSES,
         terminal_phases=PHASE_TERMINAL,
         red=RED,
