@@ -3537,7 +3537,14 @@ class Api:
         for t in tasks:
             with contextlib.suppress(OSError):
                 pathlib.Path(t["folder"]).mkdir(parents=True, exist_ok=True)
-            core.save_task(t, force=True)
+            if not core.save_task(t, force=True, create_only=True):
+                for created in saved:
+                    with contextlib.suppress(OSError):
+                        core.task_file_path({"id": created["id"]}).unlink()
+                return {
+                    "ok": False,
+                    "error": f"任务 ID 冲突或清单保存失败：{t['id']}",
+                }
             saved.append({"id": t["id"], "title": t["channel_title"]})
         return {"ok": True, "count": len(saved), "tasks": saved}
 
