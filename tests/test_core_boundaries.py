@@ -2,6 +2,7 @@
 import asyncio
 from collections import deque
 import struct
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -25,6 +26,7 @@ from tvd_download_errors import DeterministicDownloadError
 import tvd_media as media
 import tvd_resume as resume
 import tvd_search_filters as filters
+import tvd_io
 
 
 def test_pure_search_filters():
@@ -128,35 +130,49 @@ def test_retry_policy_independent():
     assert classify(TimeoutError()) == "transient"
 
 
-def test_transfer_engine_independent(tmp_path):
+def test_transfer_engine_independent(tmp_path, monkeypatch):
     policy = transfer.TransferPolicy(4, 2, 1, 3, 0.01, 10, "频道")
 
     async def no_postprocess(path):
         return False
 
+    main_thread = threading.get_ident()
+    io_threads = []
+
+    def track(fn):
+        def wrapped(*args, **kwargs):
+            io_threads.append(threading.get_ident())
+            return fn(*args, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(transfer, "write_all", track(tvd_io.write_all))
+    monkeypatch.setattr(
+        transfer, "flush_and_fsync", track(tvd_io.flush_and_fsync))
+
     hooks = transfer.TransferHooks(
         validate_target=integrity._validate_download_target,
         resume_identity=lambda task, mid, src, name: resume._resume_identity(
             task, mid, src, name, default_source=policy.default_source),
-        prepare_resume=lambda work, ranges, identity, size:
-            resume.prepare_resume_state(work, ranges, identity, size,
-                                        part_size=policy.part_size),
+        prepare_resume=track(
+            lambda work, ranges, identity, size:
+                resume.prepare_resume_state(work, ranges, identity, size,
+                                            part_size=policy.part_size)),
         remove_resume_file=resume._remove_resume_file,
         marker_payload=resume._resume_marker_payload,
         read_resume_json=resume._read_resume_json,
-        write_resume_json=resume._write_resume_json,
+        write_resume_json=track(resume._write_resume_json),
         control=lambda ctl, state: ctl.tripped(),
         net_sleep=asyncio.sleep, is_connected=lambda client: True,
         net_log=lambda line: None, shard_wait_for=asyncio.wait_for,
         shard_log=lambda line: None, stall_delay=lambda reset: 0,
         shard_sleep=asyncio.sleep, faststart=no_postprocess,
-        publish=integrity._publish_no_replace,
+        publish=track(integrity._publish_no_replace),
         new_temp=integrity._new_simple_download_temp)
 
     data = b"abcdefgh"
 
     class Client:
-        async def iter_download(self, media, *, offset, **kwargs):
+        async def iter_download(self, media, *, offset=0, **kwargs):
             yield data[offset:]
 
         async def download_media(self, msg, *, file, progress_callback):
@@ -181,6 +197,95 @@ def test_transfer_engine_independent(tmp_path):
                 await method(Client(), item, str(path), ctl,
                              policy=policy, hooks=hooks)
             assert path.read_bytes() == b"existing"
+
+    asyncio.run(run())
+    assert io_threads
+    assert all(thread_id != main_thread for thread_id in io_threads)
+
+
+def test_async_file_io_runs_in_worker_and_drains_on_cancel():
+    import threading
+    from tvd_io import run_blocking
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocking():
+        started.set()
+        if not release.wait(5):
+            raise AssertionError("test did not release worker")
+        finished.set()
+        return "complete"
+
+    async def run():
+        task = asyncio.create_task(run_blocking(blocking))
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert finished.is_set()
+
+    asyncio.run(run())
+
+
+def test_async_file_io_returns_completed_commit_after_cancel():
+    import threading
+    from tvd_io import run_blocking
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def commit():
+        started.set()
+        if not release.wait(5):
+            raise AssertionError("test did not release commit worker")
+        return True
+
+    async def run():
+        task = asyncio.create_task(
+            run_blocking(commit, return_on_cancel_if=lambda result: result is True))
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        assert await task is True
+
+    asyncio.run(run())
+
+
+def test_async_file_io_cleans_resource_created_during_cancel():
+    import threading
+    from tvd_io import run_blocking
+
+    started = threading.Event()
+    release = threading.Event()
+    resource = SimpleNamespace(closed=False)
+
+    def create():
+        started.set()
+        if not release.wait(5):
+            raise AssertionError("test did not release resource creation")
+        return resource
+
+    def close(value):
+        value.closed = True
+
+    async def run():
+        task = asyncio.create_task(
+            run_blocking(create, cancel_cleanup=close))
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert resource.closed
 
     asyncio.run(run())
 
