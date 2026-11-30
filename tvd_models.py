@@ -152,6 +152,30 @@ class TaskDetailResponseDTO(TypedDict, total=False):
     error: str
 
 
+class TaskListItemDTO(TypedDict):
+    id: str
+    channel_title: str
+    channel: str
+    created: str
+    finished: int
+    total: int
+    pending: int
+    failed: int
+    skipped: int
+    total_bytes: int
+    done_bytes: int
+    acct: str
+
+
+class TaskExportableDTO(TypedDict):
+    id: str
+    title: str
+    channel: str
+    created: str
+    count: int
+    done: int
+
+
 class EditorTaskDTO(TypedDict):
     id: str
     channel_title: str
@@ -161,6 +185,14 @@ class EditorTaskDTO(TypedDict):
     created: str
     name_wide: str
     retries: int | str
+
+
+class EditorDataResponseDTO(TypedDict, total=False):
+    ok: bool
+    task: EditorTaskDTO
+    items: list[TaskItemDTO]
+    counts: TaskCountsDTO
+    error: str
 
 
 class ImportTaskItem(TypedDict):
@@ -354,3 +386,8 @@ def to_task_item_dto(item: Mapping[str, Any]) -> TaskItemDTO:
 def to_task_dto(task: Mapping[str, Any]) -> TaskDTO:
     """Return a detached RPC-safe task copy, never the mutable runtime dict."""
     return cast(TaskDTO, copy.deepcopy(dict(task)))
+
+
+def to_task_counts_dto(counts: Mapping[str, Any]) -> TaskCountsDTO:
+    """Return a detached task-count projection for an RPC response."""
+    return cast(TaskCountsDTO, copy.deepcopy(dict(counts)))
