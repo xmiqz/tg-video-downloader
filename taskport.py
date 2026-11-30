@@ -75,11 +75,14 @@ def validate_media_target(folder, name):
             raise ValueError("下载目录包含符号链接或重解析点，已拒绝写入")
     root = raw_folder.resolve(strict=False)
     target = root / name
+    # Inspect the directory entry before resolving it: resolve() follows a
+    # symlink and would otherwise turn this explicit rejection into a generic
+    # parent-mismatch error (and obscure the symlink policy).
+    if target.exists() and _is_reparse_point(target):
+        raise ValueError("媒体目标不能是符号链接或重解析点")
     resolved = target.resolve(strict=False)
     if resolved.parent != root or resolved.name != name:
         raise ValueError("媒体目标路径越界")
-    if target.exists() and _is_reparse_point(target):
-        raise ValueError("媒体目标不能是符号链接或重解析点")
     return resolved
 
 
