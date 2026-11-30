@@ -4379,16 +4379,36 @@ def reconcile_task(task):
         touched.add(ti.get("msg"))
 
     for ti in task["items"]:
-        target = folder / ti["name"]
+        try:
+            name = taskport.validate_media_name(ti.get("name"))
+        except ValueError as exc:
+            _ev("reject_name", ti, detail=type(exc).__name__)
+            continue
+        raw_target = folder / name
+        target_unsafe = False
+        try:
+            target = taskport.resolve_item_path(folder, name)
+        except ValueError as exc:
+            # Do not stat/open a symlink, reparse point, or escaped target.
+            target = raw_target
+            target_unsafe = True
+            _ev("reject_target", ti, detail=type(exc).__name__)
         size = ti.get("size") or 0
         try:
-            finished = target.exists() and (
-                size == 0 or target.stat().st_size == size)
+            finished = (not target_unsafe and target.exists() and (
+                size == 0 or target.stat().st_size == size))
         except OSError:
             finished = False
         st = ti["status"]
         # ---- 状态判定（判定表；skipped 永不自动改） ----
-        if finished:
+        if target_unsafe:
+            if st not in ("pending", "skipped"):
+                ti["status"] = "pending"
+                ti.pop("error", None)
+                _ev("reset_unsafe_target", ti, from_st=st,
+                    to_st="pending")
+                stats["reset"] += 1
+        elif finished:
             if st in RECONCILE_PROMOTABLE:       # done/exists/skipped 不动
                 ti["status"] = "exists"
                 ti.pop("error", None)
