@@ -4728,8 +4728,9 @@ def _norm_dir(p):
 def plan_move_files(task, new_path):
     """T50 搬运规划（单一来源，GUI 首帧估算与 change_folder 共用）：
     对每个 item 枚举成品 / .dl / .dl.meta / .dl.partN.done 四类候选，按判定表定
-    处置。只做 stat，不读文件内容、不做任何搬运动作——"动手前一次性
-    规划，禁边搬边 glob"即本函数。
+    处置。媒体大文件只做 stat；小型 resume sidecar 逐字节比较，避免同大小
+    的不同代次被误判为同一工件。不做任何搬运动作——"动手前一次性规划，
+    禁边搬边 glob"即本函数。
 
     返回 (plan, total_bytes)：
       plan 条目 {"name", "src", "dst", "size", "action"}，按处理顺序：
@@ -4766,7 +4767,15 @@ def plan_move_files(task, new_path):
                 ssize = os.path.getsize(src)
                 size = os.path.getsize(dst) if d_ok else ssize
                 if d_ok:
-                    action = "clean" if size == ssize else "conflict"
+                    if fn.endswith((".meta", ".done")):
+                        try:
+                            same = pathlib.Path(src).read_bytes() == \\
+                                pathlib.Path(dst).read_bytes()
+                        except OSError:
+                            same = False
+                    else:
+                        same = size == ssize
+                    action = "clean" if same else "conflict"
                 else:
                     action = "move"
             plan.append({"name": fn, "src": src, "dst": dst,
