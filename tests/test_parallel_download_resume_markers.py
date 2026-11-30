@@ -123,7 +123,7 @@ def test_recreated_or_legacy_work_invalidates_old_markers(
     assert not marker.exists()
 
 
-def test_valid_generation_resumes_only_matching_completed_shards(
+def test_restart_resumes_only_shards_with_durable_matching_markers(
     monkeypatch, tmp_path
 ):
     _configure(monkeypatch)
@@ -190,6 +190,39 @@ def test_marker_must_match_generation_identity_and_exact_range(
     assert target.read_bytes() == b"ABCDEFGH"
     assert not work.exists()
     assert not meta.exists()
+
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("version", 2),
+        ("generation", "not-a-generation"),
+        ("identity", {"task_id": "foreign"}),
+        ("size", 9),
+        ("part_size", 8),
+        ("part_count", 3),
+    ],
+)
+def test_manifest_must_match_task_media_size_and_shard_layout(
+    monkeypatch, tmp_path, field, bad_value
+):
+    _configure(monkeypatch)
+    target = tmp_path / "video.mp4"
+    item = _item()
+    task = _task()
+    work, meta, marker0, manifest = _write_resume_fixture(
+        target, item, task)
+    manifest[field] = bad_value
+    meta.write_text(json.dumps(manifest), encoding="utf-8")
+
+    client = _BytesClient()
+    _download(client, item, target, _state(task))
+
+    assert sorted(client.calls) == [0, 4]
+    assert target.read_bytes() == b"ABCDEFGH"
+    assert not work.exists()
+    assert not marker0.exists()
 
 
 def test_shard_data_is_fsynced_before_its_completion_marker(
