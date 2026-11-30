@@ -4200,7 +4200,8 @@ def load_tasks():
     for p in TASK_ROOT.glob("*.json"):
         try:
             t = json.loads(p.read_text(encoding="utf-8"))
-            if t.get("id") and isinstance(t.get("items"), list):
+            tid = _validate_task_id(t.get("id"))
+            if p.stem == tid and isinstance(t.get("items"), list):
                 out.append(t)
         except Exception:
             pass
@@ -4630,13 +4631,22 @@ def chunk_task_items(items):
 def build_task_dicts(channel, title, params, folder, items, stamp=None):
     """生成一个或按规则拆分后的多个任务字典；调用方负责 save_task。
     items 为已构造好的任务条目（make_task_item 的产物）。"""
-    stamp = stamp or new_task_id()
     chunks = chunk_task_items(items) if task_should_split(items) else [items]
     total = len(chunks)
+    if stamp:
+        ids = [stamp if total == 1 else f"{stamp}_{n}"
+               for n in range(1, total + 1)]
+    else:
+        ids = []
+        for _ in chunks:
+            candidate = new_task_id()
+            while candidate in ids:
+                candidate = new_task_id()
+            ids.append(candidate)
     out = []
-    for n, chunk in enumerate(chunks, 1):
+    for n, (task_id, chunk) in enumerate(zip(ids, chunks), 1):
         out.append({
-            "id": stamp if total == 1 else f"{stamp}_{n}",
+            "id": task_id,
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
             "channel": channel,
             "channel_title": title if total == 1 else f"{title}（{n}/{total}）",
