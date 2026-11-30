@@ -196,11 +196,13 @@ class _EventHub:
             queue.put_nowait(message)
         return True
 
-    @staticmethod
-    def _coalesce_key(message):
+    @classmethod
+    def _coalesce_key(cls, message):
         if not isinstance(message, dict):
             return None
         name = message.get("event")
+        if name not in cls.COALESCIBLE_EVENTS:
+            return None
         params = message.get("params")
         payload = params[0] if isinstance(params, list) and params else {}
         if not isinstance(payload, dict):
@@ -249,6 +251,23 @@ class _EventHub:
                 if key is not None:
                     removed = cls._drop_one(
                         queue, lambda old: cls._coalesce_key(old) == key)
+                if not removed:
+                    # State snapshots are expendable under pressure because
+                    # a newer one can replace them; ordinary state events are
+                    # the preferred eviction candidates before append-only
+                    # search frames.
+                    removed = cls._drop_one(
+                        queue, lambda old: cls._coalesce_key(old) is not None)
+                if (not removed and isinstance(message, dict)
+                        and message.get("event") in cls.RELIABLE_EVENTS):
+                    # If the queue contains only reliable search deltas, the
+                    # oldest one may be evicted only with a sequence gap; the
+                    # complete search snapshot is the recovery guarantee.
+                    removed = cls._drop_one(
+                        queue,
+                        lambda old: isinstance(old, dict)
+                        and old.get("event") in cls.RELIABLE_EVENTS,
+                    )
                 if not removed:
                     # Keep a pending snapshot at the head of the protocol:
                     # dropping it would leave a resyncing browser waiting
