@@ -4396,7 +4396,10 @@ def reconcile_task(task):
         try:
             name = taskport.validate_media_name(ti.get("name"))
         except ValueError as exc:
-            _ev("reject_name", ti, detail=type(exc).__name__)
+            if ti.get("status") not in ("failed", "skipped"):
+                ti["status"] = "failed"
+                ti["error"] = f"文件名不安全，已拒绝访问：{exc}"
+                _ev("reject_name", ti, detail=type(exc).__name__)
             continue
         raw_target = folder / name
         target_unsafe = False
