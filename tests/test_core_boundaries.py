@@ -885,9 +885,10 @@ def test_terminal_task_application_prepares_first_batch(tmp_path):
         safe_name=lambda title, channel: title,
         make_task_item=lambda rec: {"msg": rec["msg"].id},
         build_task_dicts=build,
-        save_task=lambda task, **kw: saved.append((task["id"], kw)))
+        create_task=lambda task: saved.append(task["id"]) or True,
+        delete_task=lambda task: True)
     assert len(tasks) == 2 and first == todo[:1]
-    assert saved == [("1", {"force": True}), ("2", {"force": True})]
+    assert saved == ["1", "2"]
     assert (tmp_path / "title").is_dir()
 
 

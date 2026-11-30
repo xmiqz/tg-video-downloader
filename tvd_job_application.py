@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from tvd_task_application import create_task_group
+
 
 @dataclass(frozen=True)
 class JobDependencies:
@@ -693,14 +695,10 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
         for task in tasks:
             if max_mid > 0:
                 task["last_msg_id"] = max_mid
-    created_tasks = []
-    for t in tasks:
-        if not deps.create_task(t):
-            for created_task in created_tasks:
-                deps.delete_task(created_task)
-            return {"ok": False,
-                    "error": "任务 ID 冲突或任务清单无法安全创建，请重试"}
-        created_tasks.append(t)
+    result = create_task_group(
+        tasks, create_task=deps.create_task, delete_task=deps.delete_task)
+    if not result["ok"]:
+        return result
     n_split = len(tasks)
 
     # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
