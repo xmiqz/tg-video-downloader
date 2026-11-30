@@ -206,9 +206,8 @@ function boot() {
             { status: resp.status, method: name }, e);
         }
         throw makeRpcError(
-          "RpcHttpError", "http_error",
-          "HTTP " + resp.status + "（非 JSON 响应）",
-          { status: resp.status, method: name }, e);
+          "RpcHttpError", "http_error", "HTTP " + resp.status,
+          { status: resp.status, method: name, responseFormat: "non_json" }, e);
       }
 
       if (resp.ok) return data;
