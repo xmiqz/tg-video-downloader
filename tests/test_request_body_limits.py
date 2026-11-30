@@ -63,6 +63,10 @@ def test_content_length_is_checked_before_reading_and_against_actual_body():
         _chunks_request([b"{}x"], {"content-length": "2"}), 8))
     assert mismatch.status_code == 400
 
+    false_small = asyncio.run(server_app._read_limited_body(
+        _chunks_request([b"x" * 9], {"content-length": "1"}), 8))
+    assert false_small.status_code == 413
+
 
 def test_invalid_content_length_is_rejected_without_reading_body():
     called = []
