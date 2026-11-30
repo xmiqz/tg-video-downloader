@@ -464,11 +464,33 @@ function onStateSnapshotEvent(ev) {
 // A sequence gap can discard append-only search_items frames. Replace the
 // current preview from the server's complete in-memory search snapshot.
 function restoreSearchSnapshot(snapshot) {
-  if (!refs || !snapshot || !snapshot.search) return;
-  const search = snapshot.search;
-  if (typeof search.job_id !== "string" ||
-      !Array.isArray(search.items)) return;
+  if (!refs || !snapshot) return;
   const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+  const searches = Array.isArray(snapshot.searches) && snapshot.searches.length
+    ? snapshot.searches
+    : (snapshot.search ? [snapshot.search] : []);
+  let search = null;
+  if (searchJob) {
+    search = searches.find(function (item) {
+      return item && item.job_id === searchJob.job_id;
+    }) || null;
+    if (!search) return;
+  } else {
+    const activeIds = new Set(jobs.filter(function (item) {
+      return item && (
+        item.state === "queued" || item.state === "running" ||
+        item.state === "cancelling"
+      );
+    }).map(function (item) { return item.job_id; }));
+    const activeSearches = searches.filter(function (item) {
+      return item && activeIds.has(item.job_id);
+    });
+    search = activeSearches.length
+      ? activeSearches[activeSearches.length - 1]
+      : (snapshot.search || searches[searches.length - 1] || null);
+  }
+  if (!search || typeof search.job_id !== "string" ||
+      !Array.isArray(search.items)) return;
   const job = jobs.find(function (item) {
     return item && item.job_id === search.job_id;
   });
