@@ -87,6 +87,26 @@ def test_existing_file_is_skipped_only_with_matching_identity_and_hash(
     assert target.read_bytes() == b"ABCDEFGH"
 
 
+def test_same_size_file_with_metadata_for_another_media_is_conflict(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    target.write_bytes(b"ABCDEFGH")
+    item = _item()
+    other_item = _item()
+    other_item["msg"] = SimpleNamespace(
+        id=202, document=SimpleNamespace(id=9002), media=object())
+    state = _state(root)
+    _write_identity(target, other_item, state)
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), state))
+
+    assert result[0] == "fail"
+    assert "未覆盖或删除" in result[1]
+    assert target.read_bytes() == b"ABCDEFGH"
+
+
 def test_same_identity_but_changed_content_is_a_conflict(tmp_path):
     root = tmp_path / "downloads"
     root.mkdir()
@@ -121,9 +141,7 @@ def test_readonly_unknown_file_is_preserved(tmp_path):
         target.chmod(0o644)
 
 
-def test_user_renaming_conflicting_file_allows_new_download(
-    tmp_path, monkeypatch
-):
+def test_user_renaming_conflicting_file_allows_new_download(tmp_path):
     root = tmp_path / "downloads"
     root.mkdir()
     old = root / "video-old.mp4"
@@ -131,14 +149,15 @@ def test_user_renaming_conflicting_file_allows_new_download(
     target = root / "video.mp4"
     item = _item()
 
-    async def fake_simple(client, item_arg, path, ctl, state):
-        Path(path).write_bytes(b"NEWFILE!")
+    class FakeClient:
+        def is_connected(self):
+            return True
 
-    monkeypatch.setattr(core, "simple_download", fake_simple)
-    monkeypatch.setattr(core, "faststart_mp4", lambda path: None)
+        async def download_media(self, msg, *, file, progress_callback):
+            Path(file).write_bytes(b"NEWFILE!")
 
     result = asyncio.run(core.download_one(
-        SimpleNamespace(), item, str(target), _ctl(), _state(root)))
+        FakeClient(), item, str(target), _ctl(), _state(root)))
 
     assert result == "ok"
     assert old.read_bytes() == b"KEEPOLD!"
@@ -190,3 +209,132 @@ def test_parallel_publish_refuses_to_replace_existing_file(tmp_path):
 
     assert core._publish_no_replace(str(source), str(target)) is False
     assert target.read_bytes() == b"KEEPKEEP"
+
+
+
+def test_pause_preserves_target_created_after_preflight(tmp_path, monkeypatch):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"USERFILE"
+    item = _item()
+    item["size"] = 16
+
+    async def create_target_then_pause(client, item_arg, path, ctl, state):
+        Path(path).write_bytes(original)
+        raise core.PauseFile()
+
+    monkeypatch.setattr(core, "simple_download", create_target_then_pause)
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), _state(root)))
+
+    assert result == "paused"
+    assert target.read_bytes() == original
+
+
+def test_pause_during_flood_wait_preserves_target_created_after_preflight(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"USERFILE"
+    item = _item()
+    item["size"] = 16
+
+    class FakeFloodWaitError(Exception):
+        seconds = 1
+
+    class FakeMonitor:
+        async def error(self, *args, **kwargs):
+            return None
+
+        async def enter_flood(self, *args, **kwargs):
+            raise core.PauseFile()
+
+    async def create_target_then_flood(client, item_arg, path, ctl, state):
+        Path(path).write_bytes(original)
+        raise FakeFloodWaitError()
+
+    monkeypatch.setattr(core, "FloodWaitError", FakeFloodWaitError)
+    monkeypatch.setattr(core, "simple_download", create_target_then_flood)
+    state = _state(root)
+    state["monitor"] = FakeMonitor()
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), state))
+
+    assert result == "paused"
+    assert target.read_bytes() == original
+
+
+def test_simple_download_faststarts_staging_file_before_no_replace_publish(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"USERFILE"
+
+    class FakeClient:
+        def is_connected(self):
+            return True
+
+        async def download_media(self, msg, *, file, progress_callback):
+            Path(file).write_bytes(b"NEWFILE!")
+
+    def create_target_during_postprocess(path):
+        assert Path(path) != target
+        target.write_bytes(original)
+
+    monkeypatch.setattr(core, "faststart_mp4", create_target_during_postprocess)
+
+    with pytest.raises(core.DeterministicDownloadError, match="未覆盖原文件"):
+        asyncio.run(core.simple_download(
+            FakeClient(), _item(), str(target), _ctl(), _state(root)))
+
+    assert target.read_bytes() == original
+    assert not list(root.glob(".tgvd-download-*.part"))
+
+
+def test_parallel_download_faststarts_staging_file_before_no_replace_publish(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"USERFILE"
+    item = _item()
+    monkeypatch.setattr(core, "PART", 4)
+    monkeypatch.setattr(core, "CONCURRENT", 2)
+
+    class ChunkIterator:
+        def __init__(self, chunk):
+            self.chunk = chunk
+            self.sent = False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if self.sent:
+                raise StopAsyncIteration
+            self.sent = True
+            return self.chunk
+
+    class FakeClient:
+        def iter_download(self, media, offset, request_size, file_size):
+            return ChunkIterator(b"ABCD" if offset == 0 else b"EFGH")
+
+    def create_target_during_postprocess(path):
+        assert Path(path) == root / "video.mp4.dl"
+        target.write_bytes(original)
+
+    monkeypatch.setattr(core, "faststart_mp4", create_target_during_postprocess)
+
+    with pytest.raises(core.DeterministicDownloadError, match="未覆盖原文件"):
+        asyncio.run(core.parallel_download(
+            FakeClient(), item, str(target), _ctl(), _state(root)))
+
+    assert target.read_bytes() == original
