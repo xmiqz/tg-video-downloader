@@ -1,0 +1,188 @@
+import asyncio
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import tg_video_dl as core
+
+
+def _item():
+    return {
+        "msg": SimpleNamespace(
+            id=101,
+            document=SimpleNamespace(id=9001),
+            media=object(),
+        ),
+        "name": "video.mp4",
+        "size": 8,
+        "src": core.SRC_CHANNEL,
+    }
+
+
+def _state(root):
+    return {
+        "monitor": None,
+        "session": SimpleNamespace(task={
+            "id": "task-1", "channel": "demo", "folder": str(root),
+        }),
+        "cfg": {},
+    }
+
+
+def _ctl():
+    return SimpleNamespace(tripped=lambda: None)
+
+
+def _write_identity(target, item, state, *, content=None):
+    identity = core._download_identity(item, state, str(target))
+    digest = core._sha256_file(target) if content is None else __import__(
+        "hashlib").sha256(content).hexdigest()
+    assert core._write_download_metadata(str(target), identity, digest)
+
+
+def test_same_size_unknown_file_is_conflict_and_never_overwritten(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"ORIGINAL"
+    target.write_bytes(original)
+    item = _item()
+    called = []
+
+    async def fake_download(*args, **kwargs):
+        called.append(True)
+
+    async def run():
+        result = await core.download_one(
+            SimpleNamespace(), item, str(target), _ctl(), _state(root))
+        assert result[0] == "fail"
+        assert "未覆盖或删除" in result[1]
+
+    asyncio.run(run())
+    assert target.read_bytes() == original
+    assert called == []
+
+
+def test_existing_file_is_skipped_only_with_matching_identity_and_hash(
+    tmp_path,
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    target.write_bytes(b"ABCDEFGH")
+    item = _item()
+    state = _state(root)
+    _write_identity(target, item, state)
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), state))
+
+    assert result == "skip-exists"
+    assert target.read_bytes() == b"ABCDEFGH"
+
+
+def test_same_identity_but_changed_content_is_a_conflict(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    target.write_bytes(b"ABCDEFGH")
+    item = _item()
+    state = _state(root)
+    identity = core._download_identity(item, state, str(target))
+    wrong_digest = __import__("hashlib").sha256(b"XXXXXXXX").hexdigest()
+    assert core._write_download_metadata(str(target), identity, wrong_digest)
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), state))
+
+    assert result[0] == "fail"
+    assert target.read_bytes() == b"ABCDEFGH"
+
+
+def test_readonly_unknown_file_is_preserved(tmp_path):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"READONLY"
+    target.write_bytes(original)
+    target.chmod(0o444)
+    try:
+        result = asyncio.run(core.download_one(
+            SimpleNamespace(), _item(), str(target), _ctl(), _state(root)))
+        assert result[0] == "fail"
+        assert target.read_bytes() == original
+    finally:
+        target.chmod(0o644)
+
+
+def test_user_renaming_conflicting_file_allows_new_download(
+    tmp_path, monkeypatch
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    old = root / "video-old.mp4"
+    old.write_bytes(b"KEEPOLD!")
+    target = root / "video.mp4"
+    item = _item()
+
+    async def fake_simple(client, item_arg, path, ctl, state):
+        Path(path).write_bytes(b"NEWFILE!")
+
+    monkeypatch.setattr(core, "simple_download", fake_simple)
+    monkeypatch.setattr(core, "faststart_mp4", lambda path: None)
+
+    result = asyncio.run(core.download_one(
+        SimpleNamespace(), item, str(target), _ctl(), _state(root)))
+
+    assert result == "ok"
+    assert old.read_bytes() == b"KEEPOLD!"
+    assert target.read_bytes() == b"NEWFILE!"
+    assert (root / core.DOWNLOAD_META_DIR).is_dir()
+
+
+def test_simple_download_does_not_clobber_target_created_during_transfer(
+    tmp_path,
+):
+    root = tmp_path / "downloads"
+    root.mkdir()
+    target = root / "video.mp4"
+    original = b"KEEPKEEP"
+
+    class FakeClient:
+        def is_connected(self):
+            return True
+
+        async def download_media(self, msg, *, file, progress_callback):
+            Path(file).write_bytes(b"NEWFILE!")
+            # Simulate another process creating the destination mid-transfer.
+            target.write_bytes(original)
+
+    with pytest.raises(core.DeterministicDownloadError, match="未覆盖原文件"):
+        asyncio.run(core.simple_download(
+            FakeClient(), _item(), str(target), _ctl(), _state(root)))
+
+    assert target.read_bytes() == original
+    assert not list(root.glob(".tgvd-download-*.part"))
+
+
+def test_atomic_publish_refuses_existing_destination(tmp_path):
+    source = tmp_path / "download.tmp"
+    target = tmp_path / "video.mp4"
+    source.write_bytes(b"NEWFILE!")
+    target.write_bytes(b"KEEPKEEP")
+
+    assert core._publish_no_replace(str(source), str(target)) is False
+    assert source.read_bytes() == b"NEWFILE!"
+    assert target.read_bytes() == b"KEEPKEEP"
+
+
+def test_parallel_publish_refuses_to_replace_existing_file(tmp_path):
+    source = tmp_path / "video.mp4.dl"
+    target = tmp_path / "video.mp4"
+    source.write_bytes(b"NEWFILE!")
+    target.write_bytes(b"KEEPKEEP")
+
+    assert core._publish_no_replace(str(source), str(target)) is False
+    assert target.read_bytes() == b"KEEPKEEP"
