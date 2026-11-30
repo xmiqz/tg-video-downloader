@@ -3869,6 +3869,10 @@ _TASK_IDS_ISSUED = set()
 def _validate_task_id(task_id):
     if not isinstance(task_id, str) or not _TASK_ID_RE.fullmatch(task_id):
         raise ValueError("任务 ID 格式无效")
+    try:
+        taskport.validate_media_name(task_id)
+    except ValueError as exc:
+        raise ValueError("任务 ID 格式无效") from exc
     return task_id
 
 
