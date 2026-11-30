@@ -25,6 +25,7 @@ import collections
 import ctypes
 import difflib
 import glob
+import hashlib
 import json
 import os
 import pathlib
@@ -3262,20 +3263,29 @@ async def parallel_download(client, item, target, ctl, state=None):
         raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
-    os.replace(work, target)   # 原子改名，成品落位
+    # Post-process the private staging file before the no-replace publish.
+    # Never rewrite the final target after it becomes visible to other actors.
+    try:
+        faststart_mp4(work)
+    except Exception:
+        pass
+    if not _publish_no_replace(work, target):
+        raise DeterministicDownloadError(
+            "下载期间目标文件被其他操作创建，未覆盖原文件")
     for i in range(len(ranges)):
         _remove_resume_file(f"{work}.part{i}.done")
     _remove_resume_file(work + ".meta")
 
 
 async def simple_download(client, item, target, ctl, state=None):
-    """小文件/未知大小：普通下载 + 停滞/控制轮询，进度上报统一面板"""
+    """Small/unknown-size download to a unique temp file, then no-clobber publish."""
     target = _validate_download_target(target, item, state)
     msg = item["msg"]
     key = (item.get("src", SRC_CHANNEL), msg.id)
     mon = state["monitor"] if state else None
     loop = asyncio.get_running_loop()
     prev = [0]
+    temp_target = _new_simple_download_temp(target)
 
     if mon:
         await mon.start(key)
@@ -3284,21 +3294,21 @@ async def simple_download(client, item, target, ctl, state=None):
         delta = cur - prev[0]
         prev[0] = cur
         if mon and delta > 0:
-            # 回调可能来自线程，用线程安全方式投递到事件循环
             asyncio.run_coroutine_threadsafe(mon.add(key, delta), loop)
 
     async def pump():
-        # Revalidate immediately before handing the path to Telethon.
-        safe_target = _validate_download_target(target, item, state)
+        # Validate the final name immediately before handing the unique temp
+        # path to Telethon. Never let the client open the user's final target.
+        _validate_download_target(target, item, state)
+        if taskport.is_reparse_point(temp_target):
+            raise DeterministicDownloadError(
+                "下载临时文件被替换为符号链接，已拒绝写入")
         task = asyncio.create_task(
-            client.download_media(msg, file=safe_target,
+            client.download_media(msg, file=temp_target,
                                   progress_callback=prog)
         )
-        # T24：硬 wait_for(1800) 替换为基于循环时间的 deadline；断网期
-        # 每轮轮询给 deadline 顺延一个轮询周期时长（等价暂停计时，
-        # 断网前已用额度保留）。pump 控制轮询仍是 0.2s。
         deadline = loop.time() + SIMPLE_TIMEOUT_SECS
-        net_down = False        # T24 断网等待态（simple 路径 part 用 -）
+        net_down = False
         net_rounds = 0
         while not task.done():
             tripped = _ctl_or_abort(ctl, state)
@@ -3310,16 +3320,13 @@ async def simple_download(client, item, target, ctl, state=None):
                     pass
                 raise tripped
             if not _net_is_connected(client):
-                # T24 断网：暂停总超时计时 + down/recover 事件（去重）
                 if not net_down:
                     net_down = True
                     net_rounds = 0
                     _net_log(f"id={msg.id} part=- down=1")
                     if mon:
-                        await mon.set_phase("downloading",
-                                            "网络断开，等待自动恢复")
-                # 每轮顺延一个轮询周期（=本轮等待时长）：等价暂停
-                # 计时——断网期不消耗总额度，断网前已用时间保留。
+                        await mon.set_phase(
+                            "downloading", "网络断开，等待自动恢复")
                 deadline += NET_POLL_SECS
                 await _NET_SLEEP(NET_POLL_SECS)
                 net_rounds += 1
@@ -3331,7 +3338,6 @@ async def simple_download(client, item, target, ctl, state=None):
                 if mon:
                     await mon.set_phase("downloading", "")
             if loop.time() >= deadline:
-                # 超过总额度：维持原 TimeoutError 语义
                 task.cancel()
                 try:
                     await task
@@ -3341,7 +3347,29 @@ async def simple_download(client, item, target, ctl, state=None):
             await asyncio.sleep(0.2)
         task.result()
 
-    await pump()
+    try:
+        await pump()
+        if taskport.is_reparse_point(temp_target) or not os.path.isfile(temp_target):
+            raise IOError("下载临时文件缺失或类型异常")
+        expected_size = int(item.get("size") or 0)
+        if expected_size and os.path.getsize(temp_target) != expected_size:
+            raise IOError("最终文件大小不符")
+        # Post-process the private staging file before the no-replace publish.
+        try:
+            faststart_mp4(temp_target)
+        except Exception:
+            pass
+        _validate_download_target(target, item, state)
+        if not _publish_no_replace(temp_target, target):
+            raise DeterministicDownloadError(
+                "下载期间目标文件被其他操作创建，未覆盖原文件")
+    finally:
+        try:
+            os.remove(temp_target)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
 
 
 # ============ T22 重试分类公共件（FR-9 / AC-6，refresh/download 邻域） ============
@@ -3375,6 +3403,158 @@ def _validate_download_target(target, item, state=None):
     except (ValueError, OSError, RuntimeError) as exc:
         raise DeterministicDownloadError(
             f"目标路径不安全，已拒绝下载：{exc}") from exc
+
+
+DOWNLOAD_META_DIR = ".tgvd-meta"
+DOWNLOAD_META_VERSION = 1
+
+
+def _download_identity(item, state, target):
+    """Stable Telegram media identity stored beside a completed local file."""
+    msg = item["msg"]
+    session = (state or {}).get("session")
+    task = getattr(session, "task", None)
+    document = getattr(msg, "document", None)
+    try:
+        message_id = int(msg.id)
+    except (TypeError, ValueError):
+        message_id = str(msg.id)
+    return {
+        "channel": str(task.get("channel") or "")
+        if isinstance(task, dict) else "",
+        "source": str(item.get("src", SRC_CHANNEL) or SRC_CHANNEL),
+        "message_id": message_id,
+        "document_id": str(getattr(document, "id", "") or ""),
+        "size": int(item.get("size") or 0),
+        "name": pathlib.Path(target).name,
+    }
+
+
+def _download_meta_paths(target):
+    name = pathlib.Path(target).name
+    key = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    directory = pathlib.Path(target).parent / DOWNLOAD_META_DIR
+    return directory, directory / f"{key}.json"
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_download_metadata(path):
+    if taskport.is_reparse_point(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            value = json.load(stream)
+        if (not isinstance(value, dict)
+                or value.get("version") != DOWNLOAD_META_VERSION
+                or not isinstance(value.get("identity"), dict)
+                or not isinstance(value.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", value["sha256"])):
+            return None
+        return value
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return None
+
+
+def _publish_no_replace(source, target):
+    """Atomically publish a completed same-volume file without clobbering."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        return False
+    except OSError:
+        if os.name != "nt":
+            raise
+        try:
+            # Windows rename refuses an existing destination; unlike replace,
+            # it preserves an unrelated file created after the preflight check.
+            os.rename(source, target)
+        except FileExistsError:
+            return False
+    else:
+        try:
+            os.unlink(source)
+        except OSError:
+            pass
+    return True
+
+
+def _new_simple_download_temp(target):
+    parent = pathlib.Path(target).parent
+    for _attempt in range(10):
+        path = parent / f".tgvd-download-{uuid.uuid4().hex}.part"
+        try:
+            # O_EXCL reserves a unique same-directory temporary file while
+            # preserving the platform's normal 0o666/umask creation mode.
+            fd = os.open(
+                str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return str(path)
+    raise OSError("无法分配唯一下载临时文件")
+
+
+async def _existing_download_matches(target, item, state):
+    """Only skip an existing file when its identity and content hash verify."""
+    meta_dir, meta_path = _download_meta_paths(target)
+    if taskport.is_reparse_point(meta_dir):
+        return False
+    if not meta_path.is_file() or taskport.is_reparse_point(meta_path):
+        return False
+    metadata = _read_download_metadata(meta_path)
+    if metadata is None:
+        return False
+    identity = _download_identity(item, state, target)
+    if metadata.get("identity") != identity:
+        return False
+    expected_size = identity["size"]
+    try:
+        if expected_size and pathlib.Path(target).stat().st_size != expected_size:
+            return False
+        actual_hash = await asyncio.to_thread(_sha256_file, target)
+    except OSError:
+        return False
+    return actual_hash == metadata["sha256"]
+
+
+def _write_download_metadata(target, identity, digest):
+    """Create an identity record atomically; never replace another record."""
+    meta_dir, meta_path = _download_meta_paths(target)
+    if taskport.is_reparse_point(meta_dir):
+        raise OSError("下载身份目录是符号链接或重解析点")
+    meta_dir.mkdir(parents=True, exist_ok=True)
+    if taskport.is_reparse_point(meta_dir) or not meta_dir.is_dir():
+        raise OSError("下载身份目录不可用")
+    payload = {
+        "version": DOWNLOAD_META_VERSION,
+        "identity": identity,
+        "sha256": digest,
+    }
+    if meta_path.exists():
+        return _read_download_metadata(meta_path) == payload
+    if taskport.is_reparse_point(meta_path):
+        raise OSError("下载身份文件是符号链接或重解析点")
+    tmp = meta_dir / f".{meta_path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(tmp, "x", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        if _publish_no_replace(tmp, meta_path):
+            return True
+        return _read_download_metadata(meta_path) == payload
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 # 测试缝（照 _CLIENT_FACTORY 注释风格）：模块级可覆盖 sleep 句柄。
@@ -3616,13 +3796,24 @@ async def download_one(client, item, target, ctl, state=None):
     sess = (state or {}).get("session")
     cfg = (state or {}).get("cfg") if state else None
 
-    if os.path.exists(target):
-        if size and os.path.getsize(target) == size:
+    meta_dir, meta_path = _download_meta_paths(target)
+    if os.path.lexists(target):
+        if await _existing_download_matches(target, item, state):
             return "skip-exists"
-        try:
-            os.remove(target)
-        except OSError:
-            pass
+        return (
+            "fail",
+            "目标文件已存在，但无法验证它属于当前 Telegram 媒体；"
+            "为保护原文件，本次未覆盖或删除。请先重命名/移走原文件后重试。",
+        )
+    if (taskport.is_reparse_point(meta_dir)
+            or taskport.is_reparse_point(meta_path)
+            or meta_path.exists()
+            or (meta_dir.exists() and not meta_dir.is_dir())):
+        return (
+            "fail",
+            "下载身份元数据路径异常或存在孤立记录；为避免覆盖，"
+            "请检查下载目录中的 .tgvd-meta 后重试。",
+        )
 
     def _task_for_retries():
         return getattr(sess, "task", None) if sess is not None else None
@@ -3667,24 +3858,25 @@ async def download_one(client, item, target, ctl, state=None):
                 await parallel_download(client, item, target, ctl, state)
             else:
                 await simple_download(client, item, target, ctl, state)
-            # Revalidate before post-processing too; do not open a path
-            # that changed to a symlink/reparse point during the download.
+            # Both download paths post-process private staging files before
+            # publication. Revalidate the final path before reading its hash
+            # or creating the identity record.
             target = _validate_download_target(target, item, state)
-            # 无损把 moov 移到文件开头，兼容所有播放器（不重编码）
             try:
-                faststart_mp4(target)
-            except Exception:
-                pass
+                identity = _download_identity(item, state, target)
+                digest = await asyncio.to_thread(_sha256_file, target)
+                if not _write_download_metadata(target, identity, digest):
+                    raise OSError("已有身份记录与本次下载不匹配")
+            except (OSError, ValueError, TypeError) as exc:
+                return (
+                    "fail",
+                    "文件已下载并保留，但身份校验记录写入失败；"
+                    f"请检查下载目录权限和磁盘空间（{type(exc).__name__}）。",
+                )
             return "ok"
         except PauseFile:
-            # simple_download 直写目标路径：清掉不完整成品，避免被误判完成，
-            # parallel 路径只写 .dl，此处 target 不会存在
-            if os.path.exists(target) and (
-                    not size or os.path.getsize(target) != size):
-                try:
-                    os.remove(target)
-                except OSError:
-                    pass
+            # Downloads publish only completed staging files with no-replace.
+            # A final target may have appeared after preflight; never delete it.
             return "paused"
         except RemoveFile:
             # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
@@ -3785,12 +3977,8 @@ async def download_one(client, item, target, ctl, state=None):
                 try:
                     await mon.enter_flood(e.seconds, "downloading")
                 except PauseFile:
-                    if os.path.exists(target) and (
-                            not size or os.path.getsize(target) != size):
-                        try:
-                            os.remove(target)
-                        except OSError:
-                            pass
+                    # The final target may have appeared while waiting for
+                    # FloodWait. Pausing must never delete a file we did not publish.
                     return "paused"
                 except (RemoveFile, SkipFile) as ce:
                     for p in glob.glob(glob.escape(target) + ".dl*"):
