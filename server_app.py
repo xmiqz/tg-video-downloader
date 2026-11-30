@@ -642,6 +642,11 @@ def create_app(config, *, engine, api, token="", auth=None):
                 if (not finished.cancelled()
                         and isinstance(finished.exception(), _SessionExpired)):
                     close_code = 4401
+        except asyncio.CancelledError:
+            # ASGI servers and Starlette's test client may cancel the endpoint
+            # as the peer disconnects. Treat that as a normal close here;
+            # the finally block still cancels and drains all child tasks.
+            close_code = 1000
         finally:
             hub.unbind(queue)
             for child in tasks:
