@@ -4106,6 +4106,54 @@ def _persist_write_one(task, force):
     return ok
 
 
+def create_task(task):
+    """Create a task file exactly once; never replace an existing task ID.
+
+    The complete JSON is fsynced to a unique same-directory temporary file.
+    os.link then publishes that already-complete inode under the final name
+    atomically and fails if another process has claimed the ID. This is
+    deliberately separate from save_task(), which remains the update path.
+    """
+    tmp = None
+    tid = str((task or {}).get("id") or "")
+    if task_id_exists(tid):
+        return False
+    path = TASK_ROOT / f"{tid}.json"
+    try:
+        data = json.dumps(task, ensure_ascii=False, indent=2)
+        TASK_ROOT.mkdir(parents=True, exist_ok=True)
+        tmp = TASK_ROOT / f".{tid}.{uuid.uuid4().hex}.tmp"
+        with open(tmp, "x", encoding="utf-8") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Hard-link creation is atomic and, unlike os.replace, never
+        # overwrites a concurrently-created destination.
+        os.link(tmp, path)
+        if os.name != "nt":
+            try:
+                fd = os.open(str(TASK_ROOT), os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            except OSError:
+                pass
+        return True
+    except FileExistsError:
+        return False
+    except (OSError, TypeError, ValueError, RecursionError) as exc:
+        _persist_log(
+            f"create_error id={tid} exc={type(exc).__name__} msg={exc}")
+        return False
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def reset_persistence():
     """测试复位钩子：停 writer、清待写、join、复位状态（生产代码不调用）。"""
     global _PERSIST_THREAD, _PERSIST_SEQ, _PERSIST_REPLACE_COUNT
