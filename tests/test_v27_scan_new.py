@@ -329,7 +329,7 @@ def test_start_download_accepts_frontend_scan_shape(monkeypatch, tmp_path):
     api = _make_api()
     prefill = api.scan_prefill("a1")
     saved = []
-    monkeypatch.setattr(core, "save_task", lambda task: saved.append(task))
+    monkeypatch.setattr(core, "save_task", lambda task, **kwargs: (saved.append(task) or True))
     monkeypatch.setattr(api, "_resolve_runtime_folder",
                         lambda raw, **kw: (tmp_path, ""))
     monkeypatch.setattr(core, "build_planned", lambda task, recs, st: {})
