@@ -44,7 +44,7 @@ def test_events_snapshot_contains_jobs_active_and_latest_search():
     assert snapshot["active"] == [
         {"task_id": "t1", "phase": "downloading"},
     ]
-    assert snapshot["search"] == {
+    expected_latest = {
         "job_id": "s1",
         "channel": "@example",
         "title": "Example",
@@ -53,6 +53,11 @@ def test_events_snapshot_contains_jobs_active_and_latest_search():
         "meta": {"title": "Example", "n_video": 1},
         "final": True,
     }
+    assert snapshot["search"] == expected_latest
+    assert [item["job_id"] for item in snapshot["searches"]] == [
+        "s1", "old-search",
+    ]
+    assert snapshot["searches"][0] == expected_latest
 
 
 def test_events_snapshot_returns_detached_search_payloads():
@@ -70,4 +75,6 @@ def test_events_snapshot_without_a_search_returns_null_search():
     api = _api_with_search_state()
     api._last_search_job_id = ""
 
-    assert api.events_snapshot()["search"] is None
+    snapshot = api.events_snapshot()
+    assert snapshot["search"] is None
+    assert len(snapshot["searches"]) == 2
