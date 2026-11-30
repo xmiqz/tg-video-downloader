@@ -2377,8 +2377,10 @@ class Monitor:
         self.phase_total = 0
         self.phase_entered = time.monotonic()
         self.phase_cb = None          # 4 参回调 (phase, text, index, total)
-        self.flood_probe = None       # enter_flood 等待期的中止探测（run 侧注入）
-        self._phase_before_flood = None
+        # FloodWait is an aggregate overlay; each waiter owns its own token
+        # and optional control probe. The underlying phase is saved separately.
+        self._flood_waiters = {}
+        self._phase_under_flood = None
         self._last_fetch_ts = time.monotonic()   # 最后一批消息到达时刻
         self._refresh_note = ""       # refreshing 期间的条目标注（#mid）
 
@@ -2424,80 +2426,175 @@ class Monitor:
         （断网期不新增 phase，用既有 downloading + detail 表达）。"""
         if phase not in PHASE_LABELS:
             raise AssertionError(f"未知下载阶段：{phase!r}")
+        callback = None
         async with self.lock:
-            old = self.phase
-            if old == phase and not detail:
-                # 同阶段重申（open 的 preparing 首帧）：仍发一次通知；
-                # T24 恢复清空：detail 为空时把 phase_detail 复位为
-                # 该相位短名（断网提示语清除，同相位不改 self.phase）。
-                if self.phase_detail != phase_text(phase, ""):
-                    self.phase_detail = phase_text(phase, "")
-                self._fire_phase_cb(phase, self.phase_detail,
-                                    self.phase_index, self.phase_total)
-                return
-            if old in PHASE_TERMINAL:
-                return                      # 终态不可再变（幂等）
-            if old == phase and detail:
-                # T24 同相位 detail 刷新：就地更新文案并通知（不转移）
-                self.phase_detail = phase_text(phase, detail)
-                text = self.phase_detail
-                index_ = self.phase_index
-                total_ = self.phase_total
-                self._fire_phase_cb(phase, text, index_, total_)
-                return
-            if not phase_transition_ok(old, phase):
-                print(f"[!] 忽略非法阶段转移 {old} -> {phase}")
-                return
-            self.phase = phase
-            self.phase_detail = phase_text(phase, detail)
-            if index is not None:
-                self.phase_index = index
-            if total is not None:
-                self.phase_total = total
-            self.phase_entered = time.monotonic()
-            if phase == "refreshing":
-                self._refresh_note = detail
-            text = self.phase_detail
-            index_ = self.phase_index
-            total_ = self.phase_total
-        self._fire_phase_cb(phase, text, index_, total_)
+            # FloodWait is an aggregate overlay. Update the underlying phase
+            # without allowing another worker to hide an active wait.
+            if self._flood_waiters and self.phase == "flood_wait":
+                under = self._phase_under_flood
+                if under is None:
+                    return
+                old_under = under["phase"]
+                if old_under in PHASE_TERMINAL:
+                    return
+                if old_under == phase:
+                    under["detail"] = phase_text(phase, detail)
+                    if index is not None:
+                        under["index"] = index
+                    if total is not None:
+                        under["total"] = total
+                elif not phase_transition_ok(self.phase, phase):
+                    print(f"[!] 忽略非法阶段转移 {self.phase} -> {phase}")
+                    return
+                else:
+                    under["phase"] = phase
+                    under["detail"] = phase_text(phase, detail)
+                    if index is not None:
+                        under["index"] = index
+                    if total is not None:
+                        under["total"] = total
+                    under["entered"] = time.monotonic()
+                if phase == "refreshing":
+                    self._refresh_note = detail
+                if phase in PHASE_TERMINAL:
+                    # A terminal task phase outranks the aggregate wait overlay.
+                    self.phase = phase
+                    self.phase_detail = under["detail"]
+                    self.phase_index = under["index"]
+                    self.phase_total = under["total"]
+                    self.phase_entered = under["entered"]
+                    self._phase_under_flood = None
+                else:
+                    self._render_flood_wait_locked()
+                callback = (self.phase, self.phase_detail,
+                            self.phase_index, self.phase_total)
+            else:
+                old = self.phase
+                if old == phase and not detail:
+                    # Same-stage reset (including the initial preparing frame).
+                    if self.phase_detail != phase_text(phase, ""):
+                        self.phase_detail = phase_text(phase, "")
+                    callback = (phase, self.phase_detail,
+                                self.phase_index, self.phase_total)
+                elif old in PHASE_TERMINAL:
+                    return
+                elif old == phase and detail:
+                    # T24 same-stage detail refresh; do not reset stage elapsed.
+                    self.phase_detail = phase_text(phase, detail)
+                    callback = (phase, self.phase_detail,
+                                self.phase_index, self.phase_total)
+                elif not phase_transition_ok(old, phase):
+                    print(f"[!] 忽略非法阶段转移 {old} -> {phase}")
+                    return
+                else:
+                    self.phase = phase
+                    self.phase_detail = phase_text(phase, detail)
+                    if index is not None:
+                        self.phase_index = index
+                    if total is not None:
+                        self.phase_total = total
+                    self.phase_entered = time.monotonic()
+                    if phase == "refreshing":
+                        self._refresh_note = detail
+                    callback = (phase, self.phase_detail,
+                                self.phase_index, self.phase_total)
+        if callback is not None:
+            self._fire_phase_cb(*callback)
 
     async def tick_phase(self, detail=None, index=None, total=None):
         """停留期心跳：不换阶段、不重置 phase_entered；仅更新细节/计数。"""
         async with self.lock:
             if self.phase in PHASE_TERMINAL:
                 return
-            if detail is not None:
-                self.phase_detail = phase_text(self.phase, detail)
-            if index is not None:
-                self.phase_index = index
-            if total is not None:
-                self.phase_total = total
-            text = self.phase_detail
-            index_ = self.phase_index
-            total_ = self.phase_total
-            phase = self.phase
-        self._fire_phase_cb(phase, text, index_, total_)
+            if self._flood_waiters and self.phase == "flood_wait":
+                under = self._phase_under_flood
+                if under is not None:
+                    if detail is not None:
+                        under["detail"] = phase_text(under["phase"], detail)
+                    if index is not None:
+                        under["index"] = index
+                    if total is not None:
+                        under["total"] = total
+                self._render_flood_wait_locked()
+            else:
+                if detail is not None:
+                    self.phase_detail = phase_text(self.phase, detail)
+                if index is not None:
+                    self.phase_index = index
+                if total is not None:
+                    self.phase_total = total
+            callback = (self.phase, self.phase_detail,
+                        self.phase_index, self.phase_total)
+        self._fire_phase_cb(*callback)
 
-    async def enter_flood(self, seconds, where):
-        """服务器限速等待：切 flood_wait 并每秒倒计时；等待可被打断——
-        feeder 路径依赖任务 cancel（CancelledError 上抛），download 路径
-        每轮探测进入时捕获的本路 flood_probe（返回控制异常类即抛出，
-        沿用 P/R/S 语义；捕获而非每轮读槽：并行期他路 worker 的
-        装卸不再串槽）。正常醒后由调用方调 leave_flood() 回原阶段。"""
+    def _render_flood_wait_locked(self):
+        """Render the aggregate wait while retaining per-waiter countdowns."""
+        if not self._flood_waiters:
+            return
+        waiters = tuple(self._flood_waiters.values())
+        remaining = max(waiter["remaining"] for waiter in waiters)
+        total = max(waiter["total"] for waiter in waiters)
+        detail = f"等待 {remaining}s"
+        if len(waiters) > 1:
+            detail += f"（{len(waiters)} 项）"
+        self.phase_detail = phase_text("flood_wait", detail)
+        self.phase_index = remaining
+        self.phase_total = total
+
+    async def _tick_flood_wait(self, token, remaining):
         async with self.lock:
-            self._phase_before_flood = self.phase
-            self.phase = "flood_wait"
-            self.phase_detail = phase_text("flood_wait", f"等待 {seconds}s")
-            self.phase_total = seconds
-            self.phase_index = seconds
-            self.phase_entered = time.monotonic()
-            text = self.phase_detail
-            index_ = self.phase_index
-            total_ = self.phase_total
-            probe = self.flood_probe      # 进入时捕获本路探测（T49 缺口 C）
-        self._fire_phase_cb("flood_wait", text, index_, total_)
-        remaining = int(seconds)
+            waiter = self._flood_waiters.get(token)
+            if waiter is None:
+                return
+            waiter["remaining"] = remaining
+            if self.phase != "flood_wait":
+                return
+            self._render_flood_wait_locked()
+            callback = (self.phase, self.phase_detail,
+                        self.phase_index, self.phase_total)
+        self._fire_phase_cb(*callback)
+
+    async def enter_flood(self, seconds, where, probe=None):
+        """Wait for a Telegram FloodWait with a per-call control probe.
+
+        The visible flood_wait phase is aggregated across active callers. Each
+        caller owns a token and probe; this method always releases its token,
+        including when paused, skipped, removed, aborted, or cancelled.
+        """
+        seconds = max(0, int(seconds))
+        token = object()
+        async with self.lock:
+            if self.phase in PHASE_TERMINAL:
+                terminal = True
+                callback = None
+            else:
+                terminal = False
+                if not self._flood_waiters:
+                    self._phase_under_flood = {
+                        "phase": self.phase,
+                        "detail": self.phase_detail,
+                        "index": self.phase_index,
+                        "total": self.phase_total,
+                        "entered": self.phase_entered,
+                    }
+                    self.phase = "flood_wait"
+                    self.phase_entered = time.monotonic()
+                self._flood_waiters[token] = {
+                    "remaining": seconds,
+                    "total": seconds,
+                    "where": str(where),
+                }
+                self._render_flood_wait_locked()
+                callback = (self.phase, self.phase_detail,
+                            self.phase_index, self.phase_total)
+        if terminal:
+            tripped = probe() if probe is not None else None
+            if tripped is not None:
+                raise tripped
+            return
+
+        self._fire_phase_cb(*callback)
+        remaining = seconds
         try:
             while remaining > 0:
                 await asyncio.sleep(min(1.0, remaining))
@@ -2505,38 +2602,40 @@ class Monitor:
                 if probe is not None:
                     tripped = probe()
                     if tripped is not None:
-                        raise tripped  # PauseFile/RemoveFile/SkipFile/CancelledError
-                if remaining > 0:
-                    await self.tick_phase(detail=f"等待 {remaining}s",
-                                          index=remaining, total=seconds)
-            # 归零：最后一帧倒计时为 0
-            await self.tick_phase(detail="等待 0s", index=0, total=seconds)
-        except BaseException:
-            # 等待被打断（探测命中 P/R/S/abort，或任务被 cancel）：先把
-            # 阶段还原到进入 flood 前的阶段再上抛——控制语义不变，且终态
-            # 收口不会从 flood_wait 走出非法转移。
-            back = self._phase_before_flood
-            if back and back not in PHASE_TERMINAL:
-                try:
-                    await self.leave_flood()
-                except Exception:
-                    pass
-            raise
+                        raise tripped
+                await self._tick_flood_wait(token, remaining)
+            await self._tick_flood_wait(token, 0)
+        finally:
+            await self.leave_flood(token)
 
-    async def leave_flood(self):
-        """FloodWait 正常醒后回原阶段（非法路径保持不动）。"""
+    async def leave_flood(self, token):
+        """Release one FloodWait token; restore the underlying phase at zero."""
+        callback = None
         async with self.lock:
-            back = self._phase_before_flood
-            self._phase_before_flood = None
-            if not back or not phase_transition_ok(self.phase, back):
+            if token not in self._flood_waiters:
                 return
-            self.phase = back
-            self.phase_detail = PHASE_LABELS[back]
-            self.phase_entered = time.monotonic()
-            text = self.phase_detail
-            index_ = self.phase_index
-            total_ = self.phase_total
-        self._fire_phase_cb(back, text, index_, total_)
+            del self._flood_waiters[token]
+            if self._flood_waiters:
+                if self.phase == "flood_wait":
+                    self._render_flood_wait_locked()
+                    callback = (self.phase, self.phase_detail,
+                                self.phase_index, self.phase_total)
+            else:
+                back = self._phase_under_flood
+                self._phase_under_flood = None
+                if self.phase == "flood_wait" and back is not None:
+                    # This is removal of an aggregate overlay, not a new
+                    # business-stage transition; restore the last valid
+                    # underlying phase exactly as it stood before the overlay.
+                    self.phase = back["phase"]
+                    self.phase_detail = back["detail"]
+                    self.phase_index = back["index"]
+                    self.phase_total = back["total"]
+                    self.phase_entered = time.monotonic()
+                    callback = (self.phase, self.phase_detail,
+                                self.phase_index, self.phase_total)
+        if callback is not None:
+            self._fire_phase_cb(*callback)
 
     def snapshot_json(self):
         """当前状态的可序列化快照（GUI 轮询/推送用）"""
@@ -3975,7 +4074,9 @@ async def download_one(client, item, target, ctl, state=None):
                 # CancelledError（会话 abort）不在此捕获，穿出由 schedule
                 # 收场（现行取消语义）。
                 try:
-                    await mon.enter_flood(e.seconds, "downloading")
+                    await mon.enter_flood(
+                        e.seconds, "downloading",
+                        probe=lambda: _ctl_or_abort(ctl, state))
                 except PauseFile:
                     # The final target may have appeared while waiting for
                     # FloodWait. Pausing must never delete a file we did not publish.
@@ -3988,7 +4089,6 @@ async def download_one(client, item, target, ctl, state=None):
                             pass
                     return "removed" if isinstance(ce, RemoveFile) \
                         else "skipped"
-                await mon.leave_flood()
             else:
                 await _RETRY_SLEEP(e.seconds + 1)
         except Exception as e:
@@ -7402,17 +7502,6 @@ async def run_download_session(client, task, sess, *, gui=None,
 
             ctl = ItemCtl(key)
             sess.ctls[key] = ctl
-            # flood_wait 等待期中止探测（T49 缺口 C）：本 worker 只安装
-            # 探本条 ctl 的闭包（会话 abort 视作等效取消，CancelledError
-            # 穿出 worker 由 schedule 收场）；download_one 结束后恢复进入
-            # 前的槽值——后起的 worker 不再覆盖他路探测（enter_flood 在
-            # 进入时捕获本路探测，捕获与还原顺序无关）。
-            saved_probe = mon.flood_probe
-            mon.flood_probe = (
-                lambda ctl=ctl, sess=sess:
-                ctl.tripped()
-                or (asyncio.CancelledError if sess.abort.is_set() else None)
-            )
             # 记录实际走的下载路径，暂停后恢复才能决定是否保留字节
             it["_mode"] = "parallel" if it["size"] > 4 * 1024 * 1024 \
                 else "simple"
@@ -7519,7 +7608,6 @@ async def run_download_session(client, task, sess, *, gui=None,
             finally:
                 if busy_on and pool is not None:
                     pool.busy_sub(acct)
-                mon.flood_probe = saved_probe
 
             err = None
             info = None
@@ -7853,7 +7941,6 @@ async def pull_records(client, task, statuses, progress=None, mon=None):
                                  f"服务器限流，等待 {e.seconds}s …")
                     if mon is not None:
                         await mon.enter_flood(e.seconds, "fetching")
-                        await mon.leave_flood()
                     else:
                         await asyncio.sleep(e.seconds + 1)
                 except Exception:
