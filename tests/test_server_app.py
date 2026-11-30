@@ -4,7 +4,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import server_app
 import tg_video_dl as core
-from server_auth import AuthManager
+from server_auth import AuthManager, COOKIE_NAME
 from server_config import RuntimeConfig
 
 
@@ -118,6 +118,105 @@ def test_websocket_first_frame_ascii_token_still_authenticates(tmp_path):
                 "/events", headers={"origin": "http://testserver"}) as ws:
             ws.send_json({"token": "desk-token-ascii"})
             assert ws.receive_json() == {"type": "auth_ok"}
+
+
+def _setup_web_session(client, auth):
+    response = client.post("/auth/setup", json={
+        "bootstrap_token": auth.bootstrap_token(),
+        "password": "a-strong-password",
+    })
+    assert response.status_code == 200
+
+
+def _assert_revoked_socket_closes(ws, hub):
+    """Bound the test even if a regression leaves an idle socket open."""
+    import threading
+
+    fallback = threading.Timer(2, hub.close_all)
+    fallback.start()
+    try:
+        message = ws.receive()
+        assert message["type"] == "websocket.close", message
+        assert message["code"] == 4401, message
+    finally:
+        fallback.cancel()
+        fallback.join()
+
+
+@pytest.mark.parametrize("remember", [False, True])
+def test_websocket_logout_revokes_idle_cookie_session(
+        tmp_path, monkeypatch, remember):
+    monkeypatch.setattr(server_app, "WS_SESSION_CHECK_SECS", 0.01)
+    app, auth = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _setup_web_session(client, auth)
+        response = client.post("/auth/login", json={
+            "password": "a-strong-password", "remember": remember,
+        })
+        assert response.status_code == 200
+        with client.websocket_connect(
+                "/events", headers={"origin": "http://testserver"}) as ws:
+            assert ws.receive_json() == {"type": "auth_ok"}
+            assert client.post("/auth/logout", json={}).status_code == 200
+            hub = app.state.hub
+            _assert_revoked_socket_closes(ws, hub)
+            assert not hub._queues
+
+
+def test_websocket_expired_cookie_rejects_queued_event(
+        tmp_path, monkeypatch):
+    # A long idle check interval ensures this exercises the writer's
+    # independent authorization check, not the periodic watchdog.
+    monkeypatch.setattr(server_app, "WS_SESSION_CHECK_SECS", 3600)
+    app, auth = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _setup_web_session(client, auth)
+        with client.websocket_connect(
+                "/events", headers={"origin": "http://testserver"}) as ws:
+            assert ws.receive_json() == {"type": "auth_ok"}
+            now = auth._clock()
+            auth._clock = lambda: now + auth.session_seconds + 1
+            hub = app.state.hub
+            hub.push("sensitive_event", [{"task": "private"}])
+            _assert_revoked_socket_closes(ws, hub)
+            assert not hub._queues
+
+
+def test_websocket_revoking_one_cookie_does_not_disconnect_another(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(server_app, "WS_SESSION_CHECK_SECS", 0.01)
+    app, auth = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _setup_web_session(client, auth)
+        first = client.cookies.get(COOKIE_NAME)
+        assert first
+        with client.websocket_connect(
+                "/events", headers={"origin": "http://testserver"}) as ws1:
+            assert ws1.receive_json() == {"type": "auth_ok"}
+            response = client.post("/auth/login", json={
+                "password": "a-strong-password", "remember": False,
+            })
+            assert response.status_code == 200
+            with client.websocket_connect(
+                    "/events", headers={"origin": "http://testserver"}) as ws2:
+                assert ws2.receive_json() == {"type": "auth_ok"}
+                auth.logout(first)
+                hub = app.state.hub
+                _assert_revoked_socket_closes(ws1, hub)
+                assert len(hub._queues) == 1
+                hub.push("still_authorized", [42])
+                assert ws2.receive_json() == {
+                    "event": "still_authorized", "params": [42],
+                }
+
+
+def test_event_hub_shutdown_wakes_full_queue():
+    import asyncio
+
+    queue = asyncio.Queue(maxsize=1)
+    queue.put_nowait({"event": "queued"})
+    server_app._EventHub._put_sentinels([queue])
+    assert queue.get_nowait() is None
 
 
 def test_login_accepts_non_ascii_password(tmp_path):
