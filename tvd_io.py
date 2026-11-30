@@ -17,7 +17,9 @@ async def _drain(task: asyncio.Task) -> None:
             break
 
 
-async def run_blocking(func: Callable, *args, cancel_cleanup=None, **kwargs):
+async def run_blocking(
+        func: Callable, *args, cancel_cleanup=None,
+        return_on_cancel_if=None, **kwargs):
     """Run blocking work in a worker and drain it before propagating cancellation.
 
     asyncio.to_thread cancellation does not stop its underlying thread. When a
@@ -34,6 +36,12 @@ async def run_blocking(func: Callable, *args, cancel_cleanup=None, **kwargs):
             result = worker.result()
         except BaseException:
             result = None
+        if return_on_cancel_if is not None:
+            try:
+                if return_on_cancel_if(result):
+                    return result
+            except Exception:
+                pass
         if cancel_cleanup is not None and result is not None:
             cleanup = asyncio.create_task(
                 asyncio.to_thread(cancel_cleanup, result))

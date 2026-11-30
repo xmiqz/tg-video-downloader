@@ -53,6 +53,16 @@ def _remove_download_artifacts(target):
             pass
 
 
+def _finalize_download(target, item, state, hooks):
+    """Commit target identity only after the completed file is published."""
+    target = hooks.validate_target(target, item, state)
+    identity = hooks.identity(item, state, target)
+    digest = hooks.hash_file(target)
+    if not hooks.write_metadata(target, identity, digest):
+        raise OSError("已有身份记录与本次下载不匹配")
+    return True
+
+
 async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
     """返回 ok / skipped / skip-exists / paused / removed / ('fail', reason)
 
@@ -145,16 +155,15 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 await hooks.parallel_download(client, item, target, ctl, state)
             else:
                 await hooks.simple_download(client, item, target, ctl, state)
-            # Both download paths post-process private staging files before
-            # publication. Revalidate the final path before reading its hash
-            # or creating the identity record.
-            target = await run_blocking(hooks.validate_target, target, item, state)
+            # Once publication begins, finish the hash + identity sidecar as
+            # one commit. If cancellation races this commit, drain it and only
+            # suppress cancellation when the metadata record is durable.
             try:
-                identity = hooks.identity(item, state, target)
-                digest = await run_blocking(hooks.hash_file, target)
-                if not await run_blocking(
-                        hooks.write_metadata, target, identity, digest):
-                    raise OSError("已有身份记录与本次下载不匹配")
+                await run_blocking(
+                    _finalize_download, target, item, state, hooks,
+                    return_on_cancel_if=lambda committed: committed is True)
+            except DeterministicDownloadError:
+                raise
             except (OSError, ValueError, TypeError) as exc:
                 return (
                     "fail",
