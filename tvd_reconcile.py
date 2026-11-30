@@ -1,4 +1,6 @@
 """Local task reconciliation and generation-bound resume artifact repair."""
+from tvd_models import Task, SessionSnapshot, transition_item
+
 import glob
 import os
 import pathlib
@@ -142,7 +144,7 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
             name = taskport.validate_media_name(ti.get("name"))
         except ValueError as exc:
             if ti.get("status") not in ("failed", "skipped"):
-                ti["status"] = "failed"
+                transition_item(ti, "failed", cause="reconcile")
                 ti["error"] = f"文件名不安全，已拒绝访问：{exc}"
                 _ev("reject_name", ti, detail=type(exc).__name__)
             continue
@@ -165,14 +167,14 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
         # ---- 状态判定（判定表；skipped 永不自动改） ----
         if target_unsafe:
             if st not in ("pending", "skipped"):
-                ti["status"] = "pending"
+                transition_item(ti, "pending", cause="reconcile")
                 ti.pop("error", None)
                 _ev("reset_unsafe_target", ti, from_st=st,
                     to_st="pending")
                 stats["reset"] += 1
         elif finished:
             if st in promotable_statuses:       # done/exists/skipped 不动
-                ti["status"] = "exists"
+                transition_item(ti, "exists", cause="reconcile")
                 ti.pop("error", None)
                 _ev("promote_exists", ti, from_st=st, to_st="exists")
                 stats["promote"] += 1
@@ -182,19 +184,19 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
                     got = target.stat().st_size
                 except OSError:
                     got = -1
-                ti["status"] = "pending"
+                transition_item(ti, "pending", cause="reconcile")
                 ti.pop("error", None)
                 _ev("reset_size", ti, from_st=st, to_st="pending",
                     detail=f"{got}/{size}")
                 stats["reset"] += 1
         else:                                    # 成品缺失
             if st in done_statuses:
-                ti["status"] = "pending"
+                transition_item(ti, "pending", cause="reconcile")
                 ti.pop("error", None)
                 _ev("reset_missing", ti, from_st=st, to_st="pending")
                 stats["reset"] += 1
             elif st in active_statuses:         # 崩溃活动态回 pending
-                ti["status"] = "pending"
+                transition_item(ti, "pending", cause="reconcile")
                 ti.pop("error", None)
                 _ev("active_reset", ti, from_st=st, to_st="pending")
                 stats["reset"] += 1

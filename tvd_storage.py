@@ -12,6 +12,7 @@ import time
 import uuid
 
 import taskport
+from tvd_models import validate_task_items
 
 
 def task_id_exists(task_id, *, root):
@@ -188,6 +189,9 @@ def _read_task_payload(path, expected_id, *, schema_version):
         return None, "future_version", version, raw
     if version != schema_version:
         return None, "incompatible_version", version, raw
+    issue = validate_task_items(task)
+    if issue is not None:
+        return None, "invalid_item", issue, raw
     return task, None, None, raw
 
 
