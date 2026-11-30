@@ -64,9 +64,20 @@ def test_new_task_id_is_unique_across_processes(tmp_path):
 
 def test_task_file_path_rejects_path_like_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "TASK_ROOT", tmp_path)
-    for bad in ("", ".", "..", "../escape", "C:/escape", "a/b", "a\\b"):
+    for bad in ("", ".", "..", "../escape", "C:/escape", "a/b", "a\\b", "CON", "NUL"):
         with pytest.raises(ValueError):
             core.task_file_path({"id": bad})
+
+
+def test_load_task_rejects_path_traversal_ids(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "TASK_ROOT", tmp_path)
+    outside = tmp_path.parent / "escape.json"
+    outside.write_text(json.dumps({
+        "id": "escape", "items": [], "marker": "outside",
+    }), encoding="utf-8")
+
+    assert core.load_task("../escape") is None
+    assert json.loads(outside.read_text(encoding="utf-8"))["marker"] == "outside"
 
 
 def test_legacy_timestamp_task_ids_remain_readable(tmp_path, monkeypatch):
