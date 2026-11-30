@@ -1,0 +1,214 @@
+"""Telegram task message retrieval and reference refresh, with storage callbacks."""
+import asyncio
+from dataclasses import dataclass
+from typing import Callable
+
+from tvd_download_errors import DeterministicDownloadError
+
+
+@dataclass(frozen=True)
+class MessageHooks:
+    get_discuss_entity: Callable
+    find_item: Callable
+    save_task: Callable
+    doc_duration: Callable
+    pull_records: Callable
+
+
+async def refresh_record(client, sess, item, *, hooks, src_channel, src_comment, flood_error):
+    """file_reference 过期刷新：按条目来源重取该条消息并**原地**更新
+    item/rec 的 msg/doc/size（sess.records 与队列中的是同一对象引用），
+    任务清单持久条目 size 同步（make_task_item 字段集不变，无 phase 键）。
+    T22：消息已删除/无文档/评论组不可用按确定性错误抛
+    DeterministicDownloadError（原 RuntimeError，消息文本保留）。返回新 msg。"""
+    task = sess.task
+    src = item.get("src", src_channel)
+    key = (src, item["msg"].id)
+    raw_client = getattr(client, "_client", client)
+    ent_key = (id(raw_client), src)
+
+    async def _resolve_entity():
+        chan = await client.get_entity(task["channel"])
+        if src == src_channel:
+            return chan
+        disc = await hooks.get_discuss_entity(client, chan)
+        if disc is None:
+            # T22：评论组不可用=永久无效（重试无意义）
+            raise DeterministicDownloadError("评论组不可用，无法刷新引用")
+        return disc
+
+    ent = sess.entities.get(ent_key)
+    if ent is None:
+        ent = await _resolve_entity()
+        sess.entities[ent_key] = ent
+    try:
+        m = await client.get_messages(ent, ids=item["msg"].id)
+    except Exception as exc:
+        if type(exc).__name__ != "ChannelInvalidError":
+            raise
+        sess.entities.pop(ent_key, None)
+        ent = await _resolve_entity()
+        sess.entities[ent_key] = ent
+        m = await client.get_messages(ent, ids=item["msg"].id)
+    if isinstance(m, list):
+        m = m[0] if m else None
+    if m is None or not getattr(m, "document", None):
+        # T22：消息已删除/无文档=永久无效（重试无意义）
+        raise DeterministicDownloadError(f"#{item['msg'].id} 消息已删除或无文档")
+    new_size = getattr(m.document, "size", 0) or item["size"]
+    item["msg"] = m
+    item["doc"] = m.document
+    item["size"] = new_size
+    rec = sess.records.get(key)
+    if rec is not None and rec is not item:
+        rec["msg"] = m
+        rec["doc"] = m.document
+        rec["size"] = new_size
+    mon = getattr(sess, "mon", None)
+    if mon is not None:
+        await mon.fill(item)
+    ti = hooks.find_item(task, key)
+    if ti is not None and new_size and ti.get("size") != new_size:
+        ti["size"] = new_size
+        hooks.save_task(task)
+    return m
+
+
+async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, flood_error):
+    """从 Telegram 拉取全部条目消息，补全旧任务缺失的 text/duration。"""
+    entity = await client.get_entity(task["channel"])
+    groups = {src_channel: [], src_comment: []}
+    for ti in task["items"]:
+        groups.setdefault(ti.get("src", src_channel), []).append(ti)
+    remote = {}
+
+    async def pull(ent, items, src):
+        ids = [ti["msg"] for ti in items]
+        for i in range(0, len(ids), 100):
+            msgs = await client.get_messages(ent, ids=ids[i:i + 100])
+            for m in msgs:
+                if m is not None:
+                    remote[(src, m.id)] = m
+
+    if groups.get(src_channel):
+        await pull(entity, groups[src_channel], src_channel)
+    if groups.get(src_comment):
+        discuss = await hooks.get_discuss_entity(client, entity)
+        if discuss is not None:
+            await pull(discuss, groups[src_comment], src_comment)
+
+    changed = False
+    for ti in task["items"]:
+        m = remote.get((ti.get("src", src_channel), ti["msg"]))
+        if m is None:
+            continue
+        if not ti.get("text"):
+            txt = getattr(m, "message", "") or ""
+            if txt:
+                ti["text"] = txt
+                changed = True
+        if not ti.get("duration") and getattr(m, "document", None):
+            dur = hooks.doc_duration(m.document)
+            if dur:
+                ti["duration"] = dur
+                changed = True
+    if changed:
+        hooks.save_task(task, force=True)
+
+
+async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks, src_channel, src_comment, flood_error):
+    """续传/重试专用的分批拉取生成器：按清单消息ID逐批从服务器取消息，
+    每取完一批就 yield 该批记录（保持清单顺序），供"边读边下"使用——
+    不必等全部消息取完才开始下载（大清单在网络抖动/限流时可达十几分钟）。
+
+    - 服务器上已删除/不可访问的条目标记 failed，不出现在结果里
+    - 单批失败自动重试（连接错误退避；FloodWait 按服务器要求等待）
+    progress(done, total, note=None)：每批结束回调（TUI/GUI 展示进度）
+    mon：T49 传入时 FloodWait 走 mon.enter_flood（阶段可见+倒计时+
+    取消跟随 feeder 任务）；缺省保持旧行为（纯 sleep）。
+    """
+    entity = await client.get_entity(task["channel"])
+    wanted = [ti for ti in task["items"] if ti["status"] in statuses]
+
+    groups = {src_channel: [], src_comment: []}
+    for ti in wanted:
+        groups[ti.get("src", src_channel)].append(ti)
+    discuss = None
+    if groups[src_comment]:
+        discuss = await hooks.get_discuss_entity(client, entity)
+
+    dirty = False
+
+    async def pull_batch(ent, items):
+        ids = [ti["msg"] for ti in items]
+        for i in range(0, len(ids), 100):
+            chunk = ids[i:i + 100]
+            for attempt in range(4):
+                try:
+                    return await client.get_messages(ent, ids=chunk)
+                except flood_error as e:
+                    if progress:
+                        progress(0, len(wanted),
+                                 f"服务器限流，等待 {e.seconds}s …")
+                    if mon is not None:
+                        await mon.enter_flood(e.seconds, "fetching")
+                    else:
+                        await asyncio.sleep(e.seconds + 1)
+                except Exception:
+                    if attempt == 3:
+                        raise
+                    await asyncio.sleep(2 * (attempt + 1))
+
+    def make(ti, m, src):
+        nonlocal dirty
+        actual_size = m.document.size or ti["size"]
+        # 消息确认可取，立即把状态重置为 pending 并清错，否则下载全程
+        # 任务库仍把它算作失败
+        if ti["status"] != "pending" or ti.get("error"):
+            ti["status"] = "pending"
+            ti.pop("error", None)
+            dirty = True
+        if actual_size and actual_size != ti.get("size"):
+            ti["size"] = actual_size
+        return {
+            "msg": m, "doc": m.document,
+            "size": actual_size,
+            "name": ti["name"], "text": "", "matched": True,
+            "src": src,
+        }
+
+    done = 0
+    for src, ent, items in (
+        (src_channel, entity, groups[src_channel]),
+        (src_comment, discuss, groups[src_comment]),
+    ):
+        if not items or ent is None:
+            continue
+        for i in range(0, len(items), 100):
+            grp = items[i:i + 100]
+            msgs = await pull_batch(ent, grp)
+            remote = {m.id: m for m in msgs if m is not None}
+            batch_recs = []
+            for ti in grp:
+                m = remote.get(ti["msg"])
+                if m is None or not m.document:
+                    ti["status"] = "failed"
+                    ti["error"] = "消息已删除或无权访问"
+                    dirty = True
+                    if progress:
+                        progress(0, len(wanted),
+                                 f"#{ti['msg']} 已不存在，标记为失败")
+                    continue
+                batch_recs.append(make(ti, m, src))
+            if dirty:
+                hooks.save_task(task, force=True)
+            done += len(grp)
+            if progress:
+                progress(done, len(wanted))
+            for rec in batch_recs:
+                yield rec
+
+
+async def fetch_records(client, task, statuses, *, hooks, src_channel, src_comment, flood_error):
+    """一次性拉取（旧入口）：等效把 pull_records 全部收集为列表。"""
+    return [r async for r in hooks.pull_records(client, task, statuses)]
