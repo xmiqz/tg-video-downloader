@@ -4209,24 +4209,18 @@ RECONCILE_ACTIVE = frozenset(("downloading",))
 RECONCILE_PROMOTABLE = frozenset(("pending", "failed", "downloading"))
 
 
-def _reconcile_artifacts(folder, ti, *, finished_ok):
-    """T23 工件修复：只碰本条目严格命名的分片工件——work=<name>.dl 与
-    <work>.part<N>.done 标记（任何删除前断言路径仍在 folder 内，防
-    name 穿越；成品文件永不删，错误大小的 work 也保留——parallel_
-    download 开工时自行 truncate）。
+def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
+    """Repair only this item's strictly named resume artifacts.
 
-    - finished_ok（成品在且大小匹配）：work 与标记都属收尾 replace 后
-      清理窗口的残留，全部删除；
-    - 无匹配成品：size==0 无分片方案不动；work 在且大小==size 时仅删
-      越界/畸形标记（idx 解析不出或 idx>=nparts；界内零字节标记信任
-      ——Telegram 无 piece hash，FR-10 不做内容校验）；work 缺失或
-      大小不符时删全部标记（防零字节洞）。
-    返回 (purged, trimmed, kept, work_removed)：purged/trimmed 为删除
-    的标记数，kept 为界内保留数（无成品分支），work_removed 0/1。"""
+    A .dl file is resumable only with a matching generation manifest. Each
+    .partN.done record must also match that manifest, media identity, size,
+    part layout, and exact byte range. Legacy zero-byte markers are invalid.
+    """
     folder = pathlib.Path(folder)
     name = ti["name"]
     size = ti.get("size") or 0
     work = folder / (name + ".dl")
+    meta = folder / (name + ".dl.meta")
     prefix = name + ".dl.part"
     found = sorted(folder.glob(name + ".dl.part*.done"))
     purged = trimmed = kept = work_removed = 0
@@ -4244,24 +4238,54 @@ def _reconcile_artifacts(folder, ti, *, finished_ok):
             if _safe_remove(p):
                 purged += 1
         if work.exists() and _safe_remove(work):
-            work_removed = 1
+            work_removed += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
         return purged, trimmed, kept, work_removed
     if size == 0:
         return purged, trimmed, kept, work_removed
+
     nparts = -(-size // PART)
-    work_ok = work.exists() and work.stat().st_size == size
+    try:
+        work_ok = work.exists() and work.stat().st_size == size
+    except OSError:
+        work_ok = False
+    if not work_ok:
+        for p in found:
+            if _safe_remove(p):
+                purged += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
+        return purged, trimmed, kept, work_removed
+
+    identity = _resume_identity(
+        task, ti["msg"], ti.get("src", SRC_CHANNEL), name)
+    manifest = _read_resume_json(meta)
+    if not _resume_manifest_matches(
+            manifest, identity, size, PART, nparts):
+        # Missing/corrupt/foreign manifests invalidate every completion marker.
+        for p in found:
+            if _safe_remove(p):
+                purged += 1
+        if meta.exists() and _safe_remove(meta):
+            work_removed += 1
+        return purged, trimmed, kept, work_removed
+
     for p in found:
         token = p.name[len(prefix):-len(".done")]
-        in_range = token.isdigit() and int(token) < nparts
-        if work_ok:
-            if in_range:
-                kept += 1
-            elif _safe_remove(p):
+        if not token.isdigit() or int(token) >= nparts:
+            if _safe_remove(p):
                 trimmed += 1
+            continue
+        idx = int(token)
+        off = idx * PART
+        ln = min(PART, size - off)
+        expected = _resume_marker_payload(manifest, idx, off, ln)
+        if _read_resume_json(p) == expected:
+            kept += 1
         elif _safe_remove(p):
-            purged += 1
+            trimmed += 1
     return purged, trimmed, kept, work_removed
-
 
 def reconcile_task(task):
     """启动对账（T23 重写，FR-10/AC-7）：按磁盘事实全量重建——成品/
@@ -4333,7 +4357,7 @@ def reconcile_task(task):
         #      成品匹配时清 replace 后清理窗口残留） ----
         try:
             purged, trimmed, kept, work_removed = _reconcile_artifacts(
-                folder, ti, finished_ok=finished)
+                folder, ti, finished_ok=finished, task=task)
         except OSError:
             purged = trimmed = kept = work_removed = 0
         if finished:
@@ -4341,9 +4365,10 @@ def reconcile_task(task):
                 _ev("stale_work", ti, detail=f"{purged}/{work_removed}")
                 stats["stale_work"] += purged + work_removed
         else:
-            if purged:
-                _ev("markers_purge", ti, detail=f"{purged}/{-(-size // PART)}")
-                stats["markers"] += purged
+            if purged or work_removed:
+                _ev("markers_purge", ti,
+                    detail=f"{purged}/{-(-size // PART)} meta={work_removed}")
+                stats["markers"] += purged + work_removed
             if trimmed:
                 _ev("markers_trim", ti, detail=f"{trimmed}/{kept}")
                 stats["markers"] += trimmed
@@ -4698,7 +4723,7 @@ def _norm_dir(p):
 
 def plan_move_files(task, new_path):
     """T50 搬运规划（单一来源，GUI 首帧估算与 change_folder 共用）：
-    对每个 item 枚举成品 / .dl / .dl.partN.done 三类候选，按判定表定
+    对每个 item 枚举成品 / .dl / .dl.meta / .dl.partN.done 四类候选，按判定表定
     处置。只做 stat，不读文件内容、不做任何搬运动作——"动手前一次性
     规划，禁边搬边 glob"即本函数。
 
@@ -4722,7 +4747,7 @@ def plan_move_files(task, new_path):
     plan, total_bytes = [], 0
     for ti in task["items"]:
         name = ti["name"]
-        cands = [name, name + ".dl"]
+        cands = [name, name + ".dl", name + ".dl.meta"]
         cands += [os.path.basename(p) for p in sorted(
             glob.glob(os.path.join(old, name + ".dl.part*.done")))]
         for fn in cands:
