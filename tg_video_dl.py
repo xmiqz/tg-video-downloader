@@ -3862,9 +3862,7 @@ STATUS_MARK = {"done": "✓", "exists": "✓", "pending": "…",
 def task_id_exists(task_id):
     """Return whether a task ID is already occupied on disk."""
     value = str(task_id or "")
-    if (not value or value in (".", "..")
-            or pathlib.Path(value).name != value
-            or "/" in value or "\\\\" in value):
+    if (not value or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", value)):
         return True
     path = TASK_ROOT / f"{value}.json"
     return path.exists() or path.is_symlink()
@@ -4644,12 +4642,16 @@ def build_task_dicts(channel, title, params, folder, items, stamp=None):
         stamp = new_task_id()
     # A split task reserves the whole ID family, not just its unsuffixed base.
     # If a caller supplied a stale stamp, fall back to a fresh generated one.
-    candidate_ids = [
-        stamp if total == 1 else f"{stamp}_{n}"
-        for n in range(1, total + 1)
-    ]
-    if any(task_id_exists(tid) for tid in candidate_ids):
+    for _attempt in range(100):
+        candidate_ids = [
+            stamp if total == 1 else f"{stamp}_{n}"
+            for n in range(1, total + 1)
+        ]
+        if not any(task_id_exists(tid) for tid in candidate_ids):
+            break
         stamp = new_task_id()
+    else:
+        raise RuntimeError("无法为拆分任务分配不冲突的 ID")
     out = []
     for n, chunk in enumerate(chunks, 1):
         out.append({
