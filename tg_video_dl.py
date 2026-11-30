@@ -4680,16 +4680,18 @@ def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None)
             f"recovery_skipped id={expected_id} reason=future_version "
             f"version={main_detail}")
         return None
-    if taskport.is_reparse_point(path):
-        _persist_log(
-            f"recovery_skipped id={expected_id} reason=reparse_point")
-        return None
-
     for suffix in (".bak1", ".bak2", ".bak3"):
         backup = pathlib.Path(str(path) + suffix)
         if not backup.exists():
             continue
-        if taskport.is_reparse_point(backup):
+        try:
+            is_reparse = taskport.is_reparse_point(backup)
+        except ValueError:
+            _persist_log(
+                f"backup_reject id={expected_id} source={suffix} "
+                "reason=path_check_error")
+            continue
+        if is_reparse:
             _persist_log(
                 f"backup_reject id={expected_id} source={suffix} "
                 "reason=reparse_point")
@@ -4745,7 +4747,13 @@ def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None)
 
 def _load_task_path_locked(path, expected_id):
     path = pathlib.Path(path)
-    if taskport.is_reparse_point(path):
+    try:
+        is_reparse = taskport.is_reparse_point(path)
+    except ValueError:
+        _persist_log(
+            f"load_reject id={expected_id} reason=path_check_error")
+        return None
+    if is_reparse:
         _persist_log(
             f"load_reject id={expected_id} reason=reparse_point")
         return None
