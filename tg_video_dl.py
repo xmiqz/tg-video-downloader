@@ -3263,6 +3263,12 @@ async def parallel_download(client, item, target, ctl, state=None):
         raise
     if os.path.getsize(work) != size:
         raise IOError("最终文件大小不符")
+    # Post-process the private staging file before the no-replace publish.
+    # Never rewrite the final target after it becomes visible to other actors.
+    try:
+        faststart_mp4(work)
+    except Exception:
+        pass
     if not _publish_no_replace(work, target):
         raise DeterministicDownloadError(
             "下载期间目标文件被其他操作创建，未覆盖原文件")
@@ -3348,6 +3354,11 @@ async def simple_download(client, item, target, ctl, state=None):
         expected_size = int(item.get("size") or 0)
         if expected_size and os.path.getsize(temp_target) != expected_size:
             raise IOError("最终文件大小不符")
+        # Post-process the private staging file before the no-replace publish.
+        try:
+            faststart_mp4(temp_target)
+        except Exception:
+            pass
         _validate_download_target(target, item, state)
         if not _publish_no_replace(temp_target, target):
             raise DeterministicDownloadError(
@@ -3847,14 +3858,9 @@ async def download_one(client, item, target, ctl, state=None):
                 await parallel_download(client, item, target, ctl, state)
             else:
                 await simple_download(client, item, target, ctl, state)
-            # Revalidate before post-processing too; do not open a path
-            # that changed to a symlink/reparse point during the download.
-            target = _validate_download_target(target, item, state)
-            # 无损把 moov 移到文件开头，兼容所有播放器（不重编码）
-            try:
-                faststart_mp4(target)
-            except Exception:
-                pass
+            # Both download paths post-process private staging files before
+            # publication. Revalidate the final path before reading its hash
+            # or creating the identity record.
             target = _validate_download_target(target, item, state)
             try:
                 identity = _download_identity(item, state, target)
@@ -3869,14 +3875,8 @@ async def download_one(client, item, target, ctl, state=None):
                 )
             return "ok"
         except PauseFile:
-            # simple_download 直写目标路径：清掉不完整成品，避免被误判完成，
-            # parallel 路径只写 .dl，此处 target 不会存在
-            if os.path.exists(target) and (
-                    not size or os.path.getsize(target) != size):
-                try:
-                    os.remove(target)
-                except OSError:
-                    pass
+            # Downloads publish only completed staging files with no-replace.
+            # A final target may have appeared after preflight; never delete it.
             return "paused"
         except RemoveFile:
             # 移除：清理 .dl 临时文件与标记，条目随后从清单删除（成品保留）
@@ -3977,12 +3977,8 @@ async def download_one(client, item, target, ctl, state=None):
                 try:
                     await mon.enter_flood(e.seconds, "downloading")
                 except PauseFile:
-                    if os.path.exists(target) and (
-                            not size or os.path.getsize(target) != size):
-                        try:
-                            os.remove(target)
-                        except OSError:
-                            pass
+                    # The final target may have appeared while waiting for
+                    # FloodWait. Pausing must never delete a file we did not publish.
                     return "paused"
                 except (RemoveFile, SkipFile) as ce:
                     for p in glob.glob(glob.escape(target) + ".dl*"):
