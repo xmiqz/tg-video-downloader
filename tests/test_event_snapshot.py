@@ -78,3 +78,16 @@ def test_events_snapshot_without_a_search_returns_null_search():
     snapshot = api.events_snapshot()
     assert snapshot["search"] is None
     assert len(snapshot["searches"]) == 2
+
+
+def test_clear_search_state_clears_resync_and_legacy_preview_maps():
+    api = _api_with_search_state()
+    api._preview = {("src", 1): {"name": "old"}}
+    api._search_previews = {"s1": {("src", 1): {"name": "old"}}}
+
+    api._clear_search_state()
+
+    assert api._preview == {}
+    assert api._search_previews == {}
+    assert api._search_event_state == {}
+    assert api._last_search_job_id == ""
