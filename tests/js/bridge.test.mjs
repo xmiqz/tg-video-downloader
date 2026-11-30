@@ -392,7 +392,7 @@ test("TR1-H WS 序列缺口触发快照重同步并按序回放缓冲事件", as
     type: "state_snapshot", seq: 13,
     snapshot: { jobs: [{ job_id: "j1", state: "done" }] },
   });
-  eq(h.tg("state_snapshot").length, 1, "缺口快照派发给状态消费者");
+  eq(h.tg("state_snapshot").length, 2, "初始与缺口快照均派发给状态消费者");
   eq(h.tg("dl_phase").length, 1, "快照后连续的 seq=14 被回放");
   deep(h.tg("dl_phase")[0].detail, {
     task_id: "t1", phase: "downloading",
