@@ -5,6 +5,9 @@
 > 用户数据都在容器内 `/data`（默认命名卷 `tg-video-downloader-data`）。
 > 本文所有命令可直接照抄执行。
 
+> 完整的发布后部署、预拉、切换、验收与回滚演练流程见
+> [NAS 部署与测试规范手册](./nas-deploy-test-runbook.md)。
+
 ## 数据都在 /data 里
 
 升级、回滚、备份、恢复都只围绕一个目录：容器内 `/data`。它包含：
@@ -89,7 +92,7 @@ docker compose up -d
 
 ## 升级步骤
 
-`compose.yaml` 默认镜像 tag 固定为当前正式版本（`v2.5.2`），升级就是
+`compose.yaml` 默认镜像 tag 为当前正式版本（`v2.7.2`），升级就是
 换 tag 后拉镜像重建容器，数据卷原样保留。
 
 1. **先备份**：按上一节操作。
@@ -99,8 +102,16 @@ docker compose up -d
    方式 A —— 在部署目录写 `.env`（不动 `compose.yaml`）：
 
    ```bash
-   echo 'TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:<目标版本>' > .env
+   test -f .env || touch .env
+   cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+   sed -i '/^TGVD_IMAGE=/d' .env
+   printf 'TGVD_IMAGE=%s\n' 'ghcr.io/xmiqz/tg-video-downloader:<目标版本>' >> .env
+   if ! grep -q '^TGVD_DATA_DIR=' .env; then
+     echo '提示：.env 未设置 TGVD_DATA_DIR；如使用 bind mount，请先补上，否则会落到命名卷。'
+   fi
    ```
+
+   > 绝不能整文件覆盖 `.env`，否则会静默切到空命名卷，表现为任务与登录态全部消失。
 
    方式 B —— 直接编辑 `compose.yaml` 第 3 行，把默认 tag 改成新版本：
 
@@ -135,8 +146,16 @@ docker compose up -d
 2. **改回旧镜像 tag**：用 `.env` 指定，或编辑 `compose.yaml` 改回旧 tag：
 
    ```bash
-   echo 'TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:v2.4.0' > .env
+   test -f .env || touch .env
+   cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+   sed -i '/^TGVD_IMAGE=/d' .env
+   printf 'TGVD_IMAGE=%s\n' 'ghcr.io/xmiqz/tg-video-downloader:<上一版本>' >> .env
+   if ! grep -q '^TGVD_DATA_DIR=' .env; then
+     echo '提示：.env 未设置 TGVD_DATA_DIR；如使用 bind mount，请先补上，否则会落到命名卷。'
+   fi
    ```
+
+   > 绝不能整文件覆盖 `.env`，否则会静默切到空命名卷，表现为任务与登录态全部消失。
 
 3. **重建容器**（本地没有旧镜像时 `pull` 会自动拉回）：
 

@@ -218,7 +218,7 @@ TGVD_DATA_DIR=/volume1/docker/tg-video-downloader/data \
 docker compose -p tg-video-downloader -f https://cdn.jsdelivr.net/gh/xmiqz/tg-video-downloader@v2.7.2/compose.yaml ps
 ```
 
-群晖 / 飞牛的目录、GUI 项目、SSH compose、权限修正、反代与常见错误见 [Docker / NAS 部署手册](./docs/docker-nas.md)。
+群晖 / 飞牛的目录、GUI 项目、SSH compose、权限修正、反代与常见错误见 [Docker / NAS 部署手册](./docs/docker-nas.md)。发布后升级与验收见 [NAS 部署与测试规范手册](./docs/nas-deploy-test-runbook.md)。
 
 ### 首次启动与健康检查
 
@@ -236,8 +236,8 @@ curl -fsS http://127.0.0.1:8787/healthz
 docker compose pull && docker compose up -d
 curl -fsS http://127.0.0.1:8787/healthz
 
-# 回滚到上一版（数据目录不变）
-TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:v2.6.2 docker compose up -d
+# 回滚到上一版（数据目录不变；<上一版本> 替换为实际 tag）
+TGVD_IMAGE='ghcr.io/xmiqz/tg-video-downloader:<上一版本>' docker compose up -d
 ```
 
 正式升级前先备份 `/data`：命名卷或 bind mount 的具体命令见 [备份 / 升级 / 回滚手册](./docs/nas-backup-restore.md)。

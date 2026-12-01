@@ -2,6 +2,8 @@
 
 适用版本：v2.7.2 及后续兼容版本。服务名与容器名为 `tg-video-downloader`，Web 端口 `8787`，探活端点 `/healthz`。本文覆盖群晖 DSM、飞牛 fnOS 与通用 Docker 主机；只使用示例路径，不包含真实内网地址或凭据。
 
+> 发布后的完整部署与验收流程、两台 NAS 的切换/回滚检查清单，见 [NAS 部署与测试规范手册](./nas-deploy-test-runbook.md)。
+
 ## 1. 通用要求
 
 - CPU 架构：`linux/amd64` 或 `linux/arm64`，镜像同时提供两种 manifest。
@@ -97,11 +99,16 @@ mkdir -p /volume1/docker/tg-video-downloader/data
 sudo chown -R 10001:10001 /volume1/docker/tg-video-downloader/data
 cd /volume1/docker/tg-video-downloader
 curl -fsSLo compose.yaml https://cdn.jsdelivr.net/gh/xmiqz/tg-video-downloader@v2.7.2/compose.yaml
-printf 'TGVD_DATA_DIR=%s\n' /volume1/docker/tg-video-downloader/data > .env
+test -f .env || touch .env
+cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+sed -i '/^TGVD_DATA_DIR=/d' .env
+printf 'TGVD_DATA_DIR=%s\n' '/volume1/docker/tg-video-downloader/data' >> .env
 docker compose up -d
 docker compose ps
 docker exec tg-video-downloader cat /data/.setup-token
 ```
+
+`.env` 只能按键更新，不能整文件覆盖；否则可能丢掉 `TGVD_DATA_DIR` 并落到空命名卷。
 
 ### 3.3 升级与回滚
 
@@ -111,12 +118,17 @@ cd /volume1/docker/tg-video-downloader
 docker compose pull && docker compose up -d
 curl -fsS http://127.0.0.1:8787/healthz
 
-# 回滚到 v2.6.2（数据目录不变）
-printf 'TGVD_DATA_DIR=%s\nTGVD_IMAGE=%s\n' \
-  /volume1/docker/tg-video-downloader/data \
-  ghcr.io/xmiqz/tg-video-downloader:v2.6.2 > .env
+# 回滚到上一版本（数据目录不变）
+test -f .env || touch .env
+cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+sed -i '/^TGVD_IMAGE=/d' .env
+sed -i '/^TGVD_DATA_DIR=/d' .env
+printf 'TGVD_IMAGE=%s\n' 'ghcr.io/xmiqz/tg-video-downloader:<上一版本>' >> .env
+printf 'TGVD_DATA_DIR=%s\n' '/volume1/docker/tg-video-downloader/data' >> .env
 docker compose up -d
 ```
+
+`.env` 只能按键更新，不能整文件覆盖；否则可能丢掉 `TGVD_DATA_DIR` 并落到空命名卷。
 
 ## 4. 飞牛 fnOS
 
@@ -142,11 +154,16 @@ mkdir -p /vol1/1000/docker/tg-video-downloader/data
 sudo chown -R 10001:10001 /vol1/1000/docker/tg-video-downloader/data
 cd /vol1/1000/docker/tg-video-downloader
 curl -fsSLo compose.yaml https://cdn.jsdelivr.net/gh/xmiqz/tg-video-downloader@v2.7.2/compose.yaml
-printf 'TGVD_DATA_DIR=%s\n' /vol1/1000/docker/tg-video-downloader/data > .env
+test -f .env || touch .env
+cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+sed -i '/^TGVD_DATA_DIR=/d' .env
+printf 'TGVD_DATA_DIR=%s\n' '/vol1/1000/docker/tg-video-downloader/data' >> .env
 docker compose up -d
 docker compose ps
 docker exec tg-video-downloader cat /data/.setup-token
 ```
+
+`.env` 只能按键更新，不能整文件覆盖；否则可能丢掉 `TGVD_DATA_DIR` 并落到空命名卷。
 
 ### 4.3 升级与回滚
 
@@ -188,9 +205,14 @@ labels:
 并把 `TGVD_IMAGE` 切到移动标签：
 
 ```bash
-printf 'TGVD_IMAGE=%s\n' ghcr.io/xmiqz/tg-video-downloader:stable > .env
+test -f .env || touch .env
+cp .env ".env.bak.$(date +%Y%m%d%H%M%S)"
+sed -i '/^TGVD_IMAGE=/d' .env
+printf 'TGVD_IMAGE=%s\n' ghcr.io/xmiqz/tg-video-downloader:stable >> .env
 docker compose up -d
 ```
+
+`.env` 只能按键更新，不能整文件覆盖；否则可能丢掉 `TGVD_DATA_DIR` 并落到空命名卷。
 
 安全警告：`/var/run/docker.sock` 等价于宿主机 Docker 管理权限，只应在可信 NAS 上使用，并限制镜像来源。更新容器前仍应先备份 `/data`。`stable` 由正式发布工作流维护。
 
@@ -204,7 +226,7 @@ Diun 能检测 `stable` / 固定标签的 digest 变化并发送通知，但**�
 
 - 容器内 `/data` 是唯一用户数据根；不要删除命名卷 `tg-video-downloader-data` 或 bind 目录。
 - `.session`、`auth.json`、`.setup-token` 等同登录凭据，备份包必须离线保存。
-- 回滚只换镜像 tag，不回退 `/data`；`v2.6.2` 镜像保留时可快速回滚。
+- 回滚只换镜像 tag，不回退 `/data`；上一版本镜像保留时可快速回滚。
 - 更新后核对 `/healthz` 的版本号与构建 SHA 是否与 Tag 对应。
 
 ## 7. HTTPS 反向代理
