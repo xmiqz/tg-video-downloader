@@ -55,10 +55,24 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges \
             -v tvd-work-data:/data -p 127.0.0.1:18787:8787 "tvd-work-smoke:$ARCH"
           trap 'docker rm -f tvd-work-smoke >/dev/null 2>&1 || true; docker volume rm tvd-work-data >/dev/null 2>&1 || true' EXIT
-          curl --retry 45 --retry-delay 2 --retry-connrefused --max-time 5 -fsS \
-            http://127.0.0.1:18787/healthz |
-            jq -e --arg v "$APP_VERSION" --arg b "${SOURCE_SHA:0:7}" \
-              '.ok == true and .version == $v and .build == $b'
+          health="$RUNNER_TEMP/tvd-work-health.json"
+          ready=0
+          for i in $(seq 1 90); do
+            if curl --max-time 5 -fsS http://127.0.0.1:18787/healthz > "$health" 2>/dev/null; then
+              ready=1
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' tvd-work-smoke)" != "true" ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker inspect -f 'state={{.State.Status}} exit={{.State.ExitCode}}' tvd-work-smoke >&2
+            exit 1
+          fi
+          jq -e --arg v "$APP_VERSION" --arg b "${SOURCE_SHA:0:7}" \
+            '.ok == true and .version == $v and .build == $b' "$health"
           test "$(curl -sS -o /dev/null -w '%{http_code}' \
             -H 'Content-Type: application/json' \
             -d '{"method":"login_state","params":[]}' http://127.0.0.1:18787/rpc)" = 401
