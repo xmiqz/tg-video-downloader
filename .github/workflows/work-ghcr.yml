@@ -1,0 +1,136 @@
+name: TVD Work GHCR acceptance image
+
+# This workflow belongs to the temporary acceptance branch only.
+on:
+  push:
+    branches: [fix/v2.8.0-work-ghcr-31940c4]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_SHA: 7f6f61a68ba15e2305b78c7e600639916c4e7d73
+  APP_VERSION: v2.8.0
+  IMAGE: ghcr.io/xmiqz/tg-video-downloader
+
+jobs:
+  validate:
+    if: github.repository == 'xmiqz/tg-video-downloader'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify candidate source
+        id: candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "short=${SOURCE_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.arch == 'arm64'
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image for smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: tvd-work-smoke:${{ matrix.arch }}
+          build-args: |
+            TGDL_VERSION=${{ env.APP_VERSION }}
+            TGDL_BUILD=${{ steps.candidate.outputs.short }}
+          cache-from: type=gha,scope=tgvd-${{ matrix.arch }}
+      - name: Verify health, access control and data permissions
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker run -d --name tvd-work-smoke --platform "linux/$ARCH" \
+            --user 10001:10001 --read-only --tmpfs /tmp:rw,size=64m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v tvd-work-data:/data -p 127.0.0.1:18787:8787 "tvd-work-smoke:$ARCH"
+          trap 'docker rm -f tvd-work-smoke >/dev/null 2>&1 || true; docker volume rm tvd-work-data >/dev/null 2>&1 || true' EXIT
+          curl --retry 45 --retry-delay 2 --retry-connrefused --max-time 5 -fsS \
+            http://127.0.0.1:18787/healthz |
+            jq -e --arg v "$APP_VERSION" --arg b "${SOURCE_SHA:0:7}" \
+              '.ok == true and .version == $v and .build == $b'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H 'Content-Type: application/json' \
+            -d '{"method":"login_state","params":[]}' http://127.0.0.1:18787/rpc)" = 401
+          docker exec tvd-work-smoke python -c \
+            "import os; from pathlib import Path; assert (os.getuid(), os.getgid()) == (10001, 10001); assert Path('/data/.setup-token').is_file(); Path('/data/write-probe').write_text('ok')"
+
+  publish-test-image:
+    if: github.repository == 'xmiqz/tg-video-downloader'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Verify source and derive an exclusive tag
+        id: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          short="${SOURCE_SHA:0:7}"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          echo "tag=$IMAGE:work-v2.8.0-$short-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the acceptance image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.candidate.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
+            org.opencontainers.image.version=${{ env.APP_VERSION }}
+          build-args: |
+            TGDL_VERSION=${{ env.APP_VERSION }}
+            TGDL_BUILD=${{ steps.candidate.outputs.short }}
+          cache-from: type=gha
+          provenance: true
+          sbom: true
+      - name: Verify registry digest and both platform manifests
+        env:
+          TAG: ${{ steps.candidate.outputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          manifest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$TAG")
+          jq -e --arg digest "$DIGEST" '
+            .digest == $digest and
+            ([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort) == ["amd64", "arm64"]
+          ' <<<"$manifest" >/dev/null
+          for arch in amd64 arm64; do
+            child=$(jq -r --arg arch "$arch" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest' <<<"$manifest")
+            docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$child" |
+              jq -e --arg sha "$SOURCE_SHA" --arg version "$APP_VERSION" --arg build "${SOURCE_SHA:0:7}" --arg arch "$arch" '
+                .architecture == $arch and .os == "linux" and
+                .config.Labels["org.opencontainers.image.revision"] == $sha and
+                (.config.Env | index("TGDL_VERSION=" + $version) != null and index("TGDL_BUILD=" + $build) != null)
+              ' >/dev/null
+          done
+          printf 'TVD_WORK_IMAGE=%s@%s\nTVD_WORK_TAG=%s\nTVD_WORK_REVISION=%s\n' "$IMAGE" "$DIGEST" "$TAG" "$SOURCE_SHA" |
+            tee -a "$GITHUB_STEP_SUMMARY"
