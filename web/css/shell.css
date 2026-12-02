@@ -376,9 +376,12 @@ html.liquid .ev-move-mask {
               0 2px 8px rgba(30,40,80,.10);
 }
 
-/* ---------- 2b. 桌面/平板隐藏手机专属导航（底栏与抽屉） ---------- */
+/* The bottom bar is phone-only; the same drawer may open on the compact rail. */
+.sh-rail-menu { display: none; }
 @media (min-width: 640px) {
-  .sh-bottombar,
+  .sh-bottombar { display: none !important; }
+}
+@media (min-width: 1024px) {
   .sh-drawer,
   .sh-drawer-mask { display: none !important; }
 }
@@ -388,17 +391,30 @@ html.liquid .ev-move-mask {
   #sh-root { grid-template-columns: 72px 1fr; --sh-side-w: 72px; }
   .sh-side { padding: var(--space-3) var(--space-1); align-items: stretch; }
   .sh-brand { justify-content: center; padding: var(--space-1) 0 var(--space-3); gap: 0; }
-  .sh-brand-name { display: none; }
-  .sh-nav-item { flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-2) 0; }
-  .sh-nav-item .sh-nav-label { font-size: var(--text-xs); }
+  .sh-side .sh-brand-name { display: none; }
+  .sh-side .sh-nav-item { flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-2) 0; }
+  .sh-side .sh-nav-item .sh-nav-label { font-size: var(--text-xs); }
   .sh-side-foot .sh-nav-item { flex-direction: column; gap: 2px; padding: var(--space-2) 0; }
-  /* T19b Q4：rail 也显登录账号+退出钮（2.1 口径）——头像/姓名/退出纵向三槽，
-     仅账号串收纳（72px 宽放不下） */
-  .sh-me { flex-direction: column; gap: 4px; padding: 2px 0; }
-  .sh-me-meta { display: block; width: 100%; text-align: center; }
-  .sh-me-name { font-size: 11px; text-align: center; }
-  .sh-me-user { display: none; }
-  .sh-me-logout { margin-left: 0; }
+  .sh-side .sh-me { flex-direction: column; gap: 4px; padding: 2px 0; }
+  .sh-side .sh-me-meta { display: block; width: 100%; text-align: center; }
+  .sh-side .sh-me-name { font-size: 11px; text-align: center; }
+  .sh-side .sh-me-user { display: none; }
+  .sh-side .sh-me-logout { margin-left: 0; }
+  .sh-rail-menu {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    align-self: center;
+    margin-bottom: 6px;
+    border: 1px solid var(--glass-nav-border);
+    border-radius: 13px;
+    background: var(--nav-item-hover);
+    color: var(--nav-text-active);
+    cursor: pointer;
+  }
+  .sh-rail-menu svg { display: block; width: 19px; height: 19px; }
 }
 
 /* FR-24 / T19a 口径：桌面逐值 2.1 紧凑形态（power 28px），<768 断点回补
@@ -778,6 +794,13 @@ html.liquid .ev-move-mask {
   pointer-events: auto;
   transition: --drawer-reveal 370ms cubic-bezier(.19, .66, .24, 1),
               opacity 140ms ease, visibility 0s;
+}
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  .sh-drawer {
+    right: auto;
+    width: min(420px, calc(100% - 56px));
+    border-radius: 0 24px 24px 0;
+  }
 }
 .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
   filter: blur(4px);

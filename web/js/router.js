@@ -551,12 +551,15 @@ function buildShellDom() {
     '<aside class="sh-side" aria-label="主导航">' +
     '<div class="sh-brand"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
     '<span class="sh-brand-name">视频下载器</span></div>' +
+    '<button class="sh-rail-menu" id="sh-rail-menu" type="button" aria-label="展开导航" ' +
+    'aria-haspopup="dialog" aria-controls="sh-drawer" aria-expanded="false">' +
+    navLineIcon("menu") + '</button>' +
     '<nav class="sh-side-nav" aria-label="主导航">' + sideNav + "</nav>" +
     recentTaskSection("sh-side", "sh-side-recent") +
     // 侧底 me-box（T19a 布局对标：2.1 index.html:91-111）
     '<div class="sh-side-foot">' + meBoxHtml() + "</div>" +
     "</aside>" +
-    // 抽屉（<640 汉堡展开）
+    // 手机与窄窗口共用同一导航抽屉
     '<div class="sh-drawer-mask" id="sh-drawer-mask" aria-hidden="true"></div>' +
     '<aside class="sh-drawer" id="sh-drawer" role="dialog" aria-modal="true" aria-label="导航抽屉" aria-hidden="true" inert>' +
     '<div class="sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
@@ -830,8 +833,9 @@ export async function boot() {
   const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
   function syncForm() {
     const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
+    const previous = root.getAttribute("data-shell-form");
     root.setAttribute("data-shell-form", f);
-    if (f !== "bar") closeDrawer();
+    if (previous && previous !== f) closeDrawer();
     if (f === "side") refreshSideRecent();
     else if (sideRecentVisible) {
       sideRecentVisible = false;
@@ -905,10 +909,11 @@ export async function boot() {
     lensRaf = win.requestAnimationFrame(function () { lensRaf = 0; syncLensTransform(); });
   }, { passive: true });
 
-  // —— 抽屉（仅手机形态）——
+  // —— 手机底栏与紧凑侧栏共用的抽屉 ——
   const drawerEl = doc.getElementById("sh-drawer");
   const maskEl = doc.getElementById("sh-drawer-mask");
-  const burger = doc.getElementById("sh-burger");
+  const drawerOpeners = [doc.getElementById("sh-burger"), doc.getElementById("sh-rail-menu")];
+  let drawerOpener = null;
   const drawerClose = doc.getElementById("sh-drawer-close");
   let recentSelection = 0;
   async function showRecentTask(taskId) {
@@ -941,29 +946,38 @@ export async function boot() {
     lastSideRead = now;
     sideRecent.open();
   }
-  function openDrawer() {
+  function openDrawer(opener) {
+    drawerOpener = opener;
     recentSelection++;
     drawerEl.removeAttribute("inert");
     drawerEl.setAttribute("aria-hidden", "false");
     drawerEl.classList.add("open");
     maskEl.classList.add("open");
-    burger.setAttribute("aria-expanded", "true");
+    opener.setAttribute("aria-expanded", "true");
     drawerClose.focus({ preventScroll: true });
     drawerRecent.open();
   }
   function closeDrawer() {
     if (!drawerEl.classList.contains("open")) return;
     drawerRecent.close();
-    if (drawerEl.contains(doc.activeElement)) burger.focus({ preventScroll: true });
+    if (drawerEl.contains(doc.activeElement)) {
+      const visibleOpener = drawerOpener?.getClientRects().length ? drawerOpener :
+        drawerOpeners.find(el => el.getClientRects().length) ||
+        root.querySelector(".sh-side-nav [aria-current='page'], .sh-side-nav a");
+      visibleOpener?.focus({ preventScroll: true });
+    }
     drawerEl.setAttribute("inert", "");
     drawerEl.setAttribute("aria-hidden", "true");
     drawerEl.classList.remove("open");
     maskEl.classList.remove("open");
-    burger.setAttribute("aria-expanded", "false");
+    drawerOpener?.setAttribute("aria-expanded", "false");
+    drawerOpener = null;
   }
-  burger.addEventListener("click", function () {
-    if (drawerEl.classList.contains("open")) closeDrawer();
-    else openDrawer();
+  drawerOpeners.forEach(opener => {
+    opener.addEventListener("click", () => {
+      if (drawerEl.classList.contains("open")) closeDrawer();
+      else openDrawer(opener);
+    });
   });
   maskEl.addEventListener("click", closeDrawer);
   drawerClose.addEventListener("click", closeDrawer);

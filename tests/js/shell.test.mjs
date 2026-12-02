@@ -113,12 +113,11 @@ test("TR3-C 窄栏与底栏互斥（CSS 断点）", () => {
   ok(desktop.length > 0, "存在 min-width:640px 断点块");
   ok(/\.sh-bottombar[^{]*\{[^}]*display:\s*none\s*!important/.test(desktop),
     "≥640px 隐藏 .sh-bottombar");
-  ok(/\.sh-drawer\b[^{]*\{[^}]*display:\s*none\s*!important/.test(desktop) ||
-     /\.sh-drawer,\s*\n?\s*\.sh-drawer-mask\s*\{\s*display:\s*none\s*!important/.test(desktop),
-    "≥640px 隐藏 .sh-drawer");
-  ok(/\.sh-drawer-mask[^{]*\{[^}]*display:\s*none\s*!important/.test(desktop) ||
-     /\.sh-drawer-mask\s*\{\s*display:\s*none\s*!important/.test(desktop),
-    "≥640px 隐藏 .sh-drawer-mask");
+  ok(!/\.sh-drawer/.test(desktop), "640 px does not disable the shared drawer");
+  ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-drawer,\s*\.sh-drawer-mask\s*\{\s*display:\s*none\s*!important/.test(SHELL_CSS),
+    "wide desktop hides the drawer and mask");
+  ok(/id="sh-rail-menu"[^\n]+/.test(SHELL) && /drawerOpeners[\s\S]*"sh-rail-menu"/.test(ROUTER),
+    "rail includes a second opener for the same drawer");
 
   const phone = mediaBlock("(max-width: 639.98px)");
   ok(phone.length > 0, "存在 max-width:639.98px 断点块");
@@ -130,7 +129,7 @@ test("TR3-C 窄栏与底栏互斥（CSS 断点）", () => {
   // 运行时同步：非 bar 形态关闭抽屉；bar 形态才刷新折射快照
   ok(/const f = mqBar\.matches \? "bar" : \(mqRail\.matches \? "rail" : "side"\);/.test(ROUTER),
     "syncForm 三档判定 bar/rail/side");
-  ok(/if \(f !== "bar"\) closeDrawer\(\);/.test(ROUTER), "非 bar 形态关闭抽屉");
+  ok(/if \(previous && previous !== f\) closeDrawer\(\);/.test(ROUTER), "跨布局关闭上一层抽屉");
   ok(/if \(root\.getAttribute\("data-shell-form"\) !== "bar"\) \{ lensContent\.innerHTML = ""; return; \}/.test(ROUTER),
     "折射快照仅在 bar 形态建立");
   ok(/data-v22-kbd="on"\] \.sh-bottombar \{ display: none; \}/.test(SHELL_CSS),
