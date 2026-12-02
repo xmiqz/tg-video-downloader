@@ -31,11 +31,26 @@ for arch in amd64 arm64; do
   image="tvd-promotion-test:$arch"
   "$regctl" image export "$candidate@$platform_digest" "$tmp/$arch.tar" --name "$image"
   docker image load --input "$tmp/$arch.tar"
-  test "$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$image")" = "$config linux/$arch"
-  # Run by image ID, not by a mutable alias; remove the empty anonymous data volume on exit.
-  cid=$(docker run -d --platform "linux/$arch" --user 10001:10001 \
+  # Docker's containerd store can report a manifest/index hash as .Id.
+  # Export the loaded object from Docker itself, then verify its config bytes.
+  runtime_id=$(docker image inspect --format '{{.Id}}' "$image")
+  [[ "$runtime_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+  runtime_archive="$tmp/$arch-runtime.tar"
+  docker image save --platform "linux/$arch" --output "$runtime_archive" "$runtime_id"
+  config_path=$(tar -xOf "$runtime_archive" manifest.json |
+    jq -er 'select(length == 1) | .[0].Config | select(test("^(blobs/sha256/)?[0-9a-f]{64}([.]json)?$"))')
+  actual_config=$(tar -xOf "$runtime_archive" "$config_path" | sha256sum | cut -d ' ' -f 1)
+  if [[ "sha256:$actual_config" != "$config" ]]; then
+    echo "::error::linux/$arch loaded config digest does not match the tested OCI manifest"
+    exit 1
+  fi
+  tar -xOf "$runtime_archive" "$config_path" | jq -e --arg arch "$arch" \
+    'select(.os == "linux" and .architecture == $arch)' >/dev/null
+  echo "Verified linux/$arch manifest $platform_digest and Docker runtime config $config"
+  # Run by the verified local ID, without falling back to a pull.
+  cid=$(docker run -d --pull=never --platform "linux/$arch" --user 10001:10001 \
      --read-only --tmpfs /tmp:rw,size=64m --cap-drop ALL --security-opt no-new-privileges \
-     --mount type=volume,destination=/data -p 127.0.0.1::8787 "$config")
+     --mount type=volume,destination=/data -p 127.0.0.1::8787 "$runtime_id")
   endpoint=$(docker port "$cid" 8787/tcp)
   for ((i=0; i<90; i++)); do
     if curl -fsS --max-time 3 "http://$endpoint/healthz" > "$tmp/health.json"; then break; fi
