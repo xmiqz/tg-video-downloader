@@ -998,237 +998,256 @@ html.mat-repaint .u-card {
   }
 }
 
-/* ============================================================
-   10. T19f-B 全局下载悬浮卡（右下角通用作业进度浮层）
-   2.1 蓝本逐值：T45/T57 浮层 style.css:907-1005 + 1475-1523；
-   逻辑在 js/jobdock.js，宿主 #sh-jobdock 由 buildShellDom 末位挂出。
-   裸色带 2.1 出处（§0b/§2a 同型先例）；液态玻璃禁新 backdrop-filter
-   面（2.1 job-card 本就零滤镜，唯 mini 胶囊 blur 归入 html.liquid 归零）。
-   z 序（壳内）：底栏 --z-nav(20) 之上、抽屉遮罩 --z-overlay(200) 之下；
-   body 级弹窗 --z-modal(6000) / toast(6200) 恒压其上。
-   ============================================================ */
+/* 10. Activity dock: one readable film over the page, never one blur per row.
+   Fixed above the bottom nav but below the shared navigation drawer. */
 .sh-jobdock {
+  --jd-ink: #f3f7fe;
+  --jd-sub: #c4d2e3;
+  --jd-film-top: rgba(29, 43, 61, .91);
+  --jd-film-bottom: rgba(20, 30, 46, .86);
+  --jd-solid: #202d40;
+  --jd-line: rgba(230, 241, 255, .20);
+  --jd-tint: rgba(219, 234, 255, .08);
+  --jd-shadow: 0 8px 24px rgba(8, 15, 26, .32);
+  --jd-highlight: rgba(241, 249, 255, .12);
+  --jd-active: #9ecbff;
+  --jd-waiting: #ffd79a;
+  --jd-done: #8ddec5;
+  --jd-danger: #ffc2c7;
   position: fixed;
-  right: 18px; bottom: 18px;             /* 2.1 .job-progress-host style.css:922 */
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 30;
-  display: flex; flex-direction: column; gap: 10px;
-  width: min(340px, 86vw);               /* style.css:925 */
-  max-height: 62vh; overflow-y: auto;    /* style.css:926 */
-  pointer-events: none;                  /* 仅卡片可点，不挡下方内容 */
+  display: grid;
+  justify-items: end;
+  width: min(320px, calc(100vw - 32px));
+  pointer-events: none;
+  line-height: 1.4;
 }
-.sh-jobdock .hidden { display: none !important; }
-
-.sh-jobdock .job-card {
+:root[data-theme="light"] .sh-jobdock,
+:root[data-theme="wallpaper"][data-lum="bright"] .sh-jobdock,
+:root.liquid[data-lum="bright"] .sh-jobdock {
+  --jd-ink: #15273b;
+  --jd-sub: #40536a;
+  --jd-film-top: rgba(229, 239, 247, .94);
+  --jd-film-bottom: rgba(215, 230, 242, .88);
+  --jd-solid: #e0ebf4;
+  --jd-line: rgba(47, 75, 109, .23);
+  --jd-tint: rgba(40, 77, 116, .08);
+  --jd-shadow: 0 8px 22px rgba(27, 53, 75, .19);
+  --jd-highlight: rgba(250, 254, 255, .53);
+  --jd-active: #23558b;
+  --jd-waiting: #775016;
+  --jd-done: #146351;
+  --jd-danger: #8c2e41;
+}
+.sh-jobdock [hidden] { display: none !important; }
+.sh-jobdock :is(.jd-panel, .jd-dock-mini) {
   pointer-events: auto;
-  background: linear-gradient(155deg,
-    rgba(255,255,255,.14) 0%, rgba(255,255,255,.05) 100%);  /* style.css:931-932 */
-  /* T19i：折叠胶囊同款羽化（:766 blur(20px) saturate(160%)）——
-     展开卡零滤镜透底致文字被下层内容淹没，用户裁决统一羽化 */
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid rgba(255,255,255,.22);                  /* style.css:933 */
-  border-radius: 20px;                  /* 2.1 --r-lg style.css:20 */
-  box-shadow: 0 10px 30px rgba(4,6,18,.35),                /* 2.1 --soft-shadow style.css:29-30 */
-              inset 0 1px 0 rgba(255,255,255,.18);
-  padding: 13px 16px 14px;
-  font-size: 12.5px;
-  animation: sh-jd-rise .3s var(--ease-standard);
-  transition: opacity .45s var(--ease-standard), transform .45s var(--ease-standard);
+  color: var(--jd-ink);
+  background: var(--jd-solid);
+  border: 1px solid var(--jd-line);
+  box-shadow: var(--jd-shadow), inset 0 1px 0 var(--jd-highlight);
+  box-sizing: border-box;
 }
-.sh-jobdock .job-card.out { opacity: 0; transform: translateY(8px); }  /* style.css:941 */
-@keyframes sh-jd-rise { from { opacity: 0; transform: translateY(10px); } }  /* style.css:352 rise */
-.sh-jobdock .job-head { display: flex; align-items: center; gap: 9px; }
-.sh-jobdock .job-kind {
-  font-weight: 650; font-size: 12.5px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .sh-jobdock :is(.jd-panel, .jd-dock-mini) {
+    background: linear-gradient(145deg, var(--jd-film-top), var(--jd-film-bottom));
+    -webkit-backdrop-filter: blur(22px) saturate(114%);
+    backdrop-filter: blur(22px) saturate(114%);
+  }
 }
-.sh-jobdock .job-state {
-  flex-shrink: 0; font-size: 11px; font-weight: 600;
-  padding: 2px 10px; border-radius: 999px;
-  background: rgba(255,184,77,.16); color: #ffb84d;   /* style.css:950（--warn） */
+.sh-jobdock button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.sh-jobdock .job-state.s-running { background: rgba(91,134,255,.2); color: #a8bcff; }
-.sh-jobdock .job-state.s-done { background: rgba(52,217,160,.16); color: #34d9a0; }
-.sh-jobdock .job-state.s-error { background: rgba(255,97,114,.16); color: #ff6172; }
-.sh-jobdock .job-state.s-cancelled { background: rgba(150,160,190,.16); color: #aeb8d8; }
-.sh-jobdock .job-state.s-cancelling {
-  background: rgba(255,184,77,.16); color: #ffb84d;   /* style.css:1513-1515 */
+.sh-jobdock button:focus-visible {
+  outline: 2px solid var(--jd-active);
+  outline-offset: 2px;
 }
-.sh-jobdock .job-collapse-btn {
-  margin-left: auto; flex-shrink: 0;      /* style.css:1498-1499（收起靠右起组） */
-  border: 1px solid rgba(255,255,255,.2); /* 2.1 --glass-edge style.css:9 */
-  border-radius: 999px;
-  background: rgba(255,255,255,.08); color: rgba(238,242,252,.68); /* --ink-dim */
-  font-size: 11px; padding: 3px 11px;
-  transition: .2s var(--ease-spring);
+.sh-jobdock [data-tone="running"] { --jd-tone: var(--jd-active); }
+.sh-jobdock [data-tone="waiting"] { --jd-tone: var(--jd-waiting); }
+.sh-jobdock [data-tone="done"] { --jd-tone: var(--jd-done); }
+.sh-jobdock [data-tone="error"] { --jd-tone: var(--jd-danger); }
+.sh-jobdock [data-tone="cancelled"] { --jd-tone: var(--jd-sub); }
+.sh-jobdock .jd-dock-mini {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 43px;
+  padding: 7px 12px;
+  border-radius: 15px;
+  font-size: 12px;
 }
-.sh-jobdock .job-cancel-btn {
-  margin-left: 0;                         /* style.css:1508（职责移交收起钮） */
-  flex-shrink: 0;
-  border: 1px solid rgba(255,97,114,.42); border-radius: 999px;
-  background: rgba(255,97,114,.12); color: #ff8a97;
-  font-size: 11px; padding: 3px 11px;
-  transition: .2s var(--ease-spring);
+.sh-jobdock .jd-mini-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
 }
-.sh-jobdock .job-cancel-btn[disabled] { opacity: .55; pointer-events: none; }
-.sh-jobdock .job-cancel-btn.is-busy { pointer-events: none; opacity: .8; }
-.sh-jobdock .job-phase {
-  margin-top: 7px; color: rgba(238,242,252,.68); font-size: 12px;  /* --ink-dim */
-  display: flex; gap: 7px; align-items: baseline; overflow: hidden;
+.sh-jobdock .jd-mini-label, .sh-jobdock .jd-kind {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
 }
-.sh-jobdock .job-phase .pd {
-  color: rgba(231,236,249,.45); overflow: hidden;      /* --ink-mute */
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.sh-jobdock .job-bar {
-  position: relative; height: 6px; margin-top: 9px;
-  background: rgba(7,9,20,.55); border-radius: 6px; overflow: hidden;
-  box-shadow: inset 0 1px 3px rgba(0,0,0,.5);
-}
-.sh-jobdock .job-fill {
-  height: 100%; width: 0; border-radius: 6px;
-  background: linear-gradient(135deg, #5b86ff 0%, #9a6bff 100%);  /* 2.1 --brand-grad */
-  transition: width .4s var(--ease-standard);
-}
-.sh-jobdock .job-fill.f-done { background: linear-gradient(90deg, #2bc48e, #34d9a0); }
-.sh-jobdock .job-fill.f-error { background: linear-gradient(90deg, #e6485d, #ff6172); }
-.sh-jobdock .job-fill.f-cancelled { background: rgba(150,160,190,.6); }
-.sh-jobdock .job-fill.indet {
-  position: absolute; width: 38%;
-  animation: sh-jd-indet 1.15s var(--ease-standard) infinite alternate;
-}
-@keyframes sh-jd-indet { from { left: -38%; } to { left: 100%; } }  /* style.css:987 */
-.sh-jobdock .job-count {
-  margin-top: 7px; display: flex; justify-content: space-between; gap: 10px;
-  color: rgba(231,236,249,.45); font-size: 11.5px;     /* --ink-mute */
+.sh-jobdock .jd-mini-value, .sh-jobdock .jd-count {
+  color: var(--jd-sub);
   font-variant-numeric: tabular-nums;
 }
-.sh-jobdock .job-err {
-  margin-top: 7px; color: #ff6172; font-size: 12px; word-break: break-word;
+.sh-jobdock .jd-mini-value { flex: none; font-size: 11px; white-space: nowrap; }
+.sh-jobdock .jd-mini-value:empty { display: none; }
+.sh-jobdock .jd-mini-row svg { flex: none; transform: rotate(180deg); color: var(--jd-sub); }
+.sh-jobdock .jd-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--jd-tone, var(--jd-sub)); }
+.sh-jobdock .jd-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  max-height: min(420px, 62vh);
+  border-radius: 18px;
+  animation: jd-rise .19s var(--ease-standard);
 }
-
-/* spinner（2.1 style.css:670-677 同径，sh- 作用域防与视图 .ac-spin 混名） */
-.sh-jobdock .spinner {
-  display: inline-block; flex: none;
-  width: 12px; height: 12px;
-  border: 2px solid currentColor; border-top-color: transparent;
-  border-radius: 50%; vertical-align: -2px; margin-right: 6px;
-  animation: sh-jd-spin .7s linear infinite;
+@keyframes jd-rise { from { transform: translateY(5px); opacity: .84; } }
+.sh-jobdock .jd-panel-head {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 5px 8px 5px 14px;
+  border-bottom: 1px solid var(--jd-line);
 }
-@keyframes sh-jd-spin { to { transform: rotate(360deg); } }
-.sh-jobdock .job-state.s-cancelling .spinner,
-.sh-jobdock .job-cancel-btn .spinner {
-  width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px;  /* style.css:1516-1523 */
+.sh-jobdock .jd-panel-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: inherit;
 }
-
-/* 折叠态——卡片整体隐藏，仅留「N 个作业」小胶囊（style.css:1481-1494） */
-.sh-jobdock.collapsed .job-card { display: none; }
-.sh-jobdock .job-dock-mini {
-  pointer-events: auto;
-  flex: none; border: 1px solid rgba(255,255,255,.2);
-  border-radius: 999px; padding: 6px 16px;
-  background: rgba(255,255,255,.06); color: rgba(238,242,252,.68);
-  font-size: 12px; white-space: nowrap;
-  box-shadow: 0 10px 30px rgba(4,6,18,.35), inset 0 1px 0 rgba(255,255,255,.18);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  transition: .25s var(--ease-spring);
+.sh-jobdock .jd-summary { color: var(--jd-sub); font-size: 11px; }
+.sh-jobdock .jd-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin-left: auto;
+  width: 36px; height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  color: var(--jd-sub);
+  background: transparent;
 }
-/* T19j：液态叠加面羽化加强（用户裁决 2026-10-19）——2.1「禁新面」
-   归零口径废止于叠加小面：背景帧为节流静态采样（router _setBackdrop
-   1.5s 节流），小面 blur 成本低；登录面板/胶囊底栏/侧栏/下载卡等
-   叠加元素统一折叠胶囊同款羽化 blur(20px) saturate(160%)（:766 配方），
-   修液态下层内容穿透文字不可读。 */
-/* GPU 占用优化：侧栏（.sh-side）已改为零实时模糊，不得再被本块用 !important
-   重新加回（整屏高度的大面板代价最高）。 */
-html.liquid .sh-jobdock .job-card,
-html.liquid .sh-jobdock .job-dock-mini {
-  backdrop-filter: blur(20px) saturate(160%) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
+.sh-jobdock .jd-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 0;
+  padding: 2px 12px 9px;
 }
-.sh-jobdock button:active { transform: translateY(0) scale(.97); }  /* style.css:1509-1510 */
-
-/* hover 面统包 hover 断点（T17 N5 口径；2.1 hover 值逐字） */
+.sh-jobdock .jd-card {
+  padding: 2px 2px 8px;
+  min-width: 0;
+  transition: opacity .25s ease;
+}
+.sh-jobdock .jd-card + .jd-card { border-top: 1px solid var(--jd-line); }
+.sh-jobdock .jd-card:last-child { padding-bottom: 3px; }
+.sh-jobdock .jd-card.out { opacity: 0; }
+.sh-jobdock .jd-head, .sh-jobdock .jd-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+}
+.sh-jobdock .jd-kind { font-size: 13px; }
+.sh-jobdock .jd-state { color: var(--jd-tone, var(--jd-sub)); font-size: 11px; flex: none; }
+.sh-jobdock .jd-state::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 2px;
+  width: 4px; height: 4px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: currentColor;
+}
+.sh-jobdock .jd-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 16px;
+}
+.sh-jobdock .jd-bar {
+  position: relative;
+  display: block;
+  flex: 1 1 40px;
+  height: 3px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--jd-line);
+}
+.sh-jobdock .jd-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--jd-tone, var(--jd-sub));
+  transition: width .24s var(--ease-standard);
+}
+.sh-jobdock .jd-bar.indet span {
+  position: absolute;
+  width: 35%;
+  animation: jd-indeterminate 1.4s ease-in-out infinite alternate;
+}
+@keyframes jd-indeterminate { from { left: -15%; } to { left: 80%; } }
+.sh-jobdock .jd-count { display: flex; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; }
+.sh-jobdock :is(.jd-phase, .jd-err, .jd-action-message) {
+  margin: 4px 0 0;
+  color: var(--jd-sub);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.sh-jobdock .jd-err { color: var(--jd-danger); }
+.sh-jobdock .jd-actions {
+  font-size: 12px;
+  margin: 8px 0 0;
+  padding: 8px;
+  background: var(--jd-tint);
+  border-radius: 10px;
+}
+.sh-jobdock .jd-actions p { margin: 0 0 6px; }
+.sh-jobdock .jd-confirm-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.sh-jobdock .jd-actions button {
+  min-height: 34px;
+  padding: 3px 9px;
+  background: transparent;
+  border-radius: 8px;
+  border: 1px solid var(--jd-line);
+}
+.sh-jobdock .jd-actions :is(.jd-ask, .jd-do-cancel) { color: var(--jd-danger); }
 @media (hover: hover) and (pointer: fine) {
-  .sh-jobdock .job-cancel-btn:hover { background: rgba(255,97,114,.24); }
-  .sh-jobdock .job-collapse-btn:hover {
-    background: rgba(255,255,255,.16); color: #f5f7fe;
+  .sh-jobdock :is(.jd-icon, .jd-actions button):hover { background: var(--jd-tint); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sh-jobdock :is(.jd-panel, .jd-card, .jd-bar span) { animation: none; transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sh-jobdock :is(.jd-panel, .jd-dock-mini) {
+    background: var(--jd-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
-  .sh-jobdock .job-dock-mini:hover { color: #f5f7fe; transform: translateY(-1px); }
 }
-
-/* 浅色主题覆写（2.1 style.css:996-1005 + --ink 族浅墨 style.css:847-849） */
-:root[data-theme="light"] .sh-jobdock .job-card {
-  background: linear-gradient(155deg,
-    rgba(255,255,255,.78), rgba(255,255,255,.55));
-  border-color: rgba(20,30,60,.12);
-  /* 亮底上 0 10px 30px rgba(4,6,18,.35) 会在浅色卡四周糊出深色四角阴影
-     （用户实拍「全局作业四角阴影不好看」）；亮主题改中性浅投影。 */
-  box-shadow: 0 6px 18px rgba(30,42,80,.16), 0 1px 3px rgba(30,42,80,.10),
-              inset 0 1px 0 rgba(255,255,255,.7);
-}
-:root[data-theme="light"] .sh-jobdock .job-dock-mini {
-  box-shadow: 0 6px 16px rgba(30,42,80,.14), 0 1px 3px rgba(30,42,80,.08),
-              inset 0 1px 0 rgba(255,255,255,.6);
-}
-:root[data-theme="light"] .sh-jobdock .job-bar {
-  background: rgba(20,30,60,.12);
-  box-shadow: inset 0 1px 2px rgba(20,30,60,.12);
-}
-:root[data-theme="light"] .sh-jobdock .job-state.s-running {
-  background: rgba(80,110,240,.14); color: #3c56c8;
-}
-:root[data-theme="light"] .sh-jobdock .job-phase { color: rgba(20,26,46,.7); }
-:root[data-theme="light"] .sh-jobdock .job-phase .pd,
-:root[data-theme="light"] .sh-jobdock .job-count { color: rgba(20,26,46,.46); }
-:root[data-theme="light"] .sh-jobdock .job-collapse-btn,
-:root[data-theme="light"] .sh-jobdock .job-dock-mini { color: rgba(20,26,46,.7); }
-:root[data-theme="light"] .sh-jobdock .job-fill.indet { background: rgba(20,30,60,.35); }
-
-/* 壁纸档作业卡：阴影不必那么重（亮壁纸时同样会糊出四角暗影），只留轻投影 */
-html[data-theme="wallpaper"] .sh-jobdock .job-card,
-html[data-theme="wallpaper"] .sh-jobdock .job-dock-mini {
-  box-shadow: 0 8px 22px rgba(4,6,18,.28), inset 0 1px 0 rgba(255,255,255,.35);
-}
-
-/* T19e 亮捕获底（liquid bright）：2.1 无此态；复用浅色玻璃面 + 深墨
-   保证亮底文字可见度（用户 T19e 诉求口径，tokens.css §7 同型换色） */
-:root.liquid[data-lum="bright"] .sh-jobdock .job-card {
-  background: linear-gradient(155deg,
-    rgba(255,255,255,.78), rgba(255,255,255,.55));
-  border-color: rgba(20,30,60,.12);
-  box-shadow: 0 6px 18px rgba(30,42,80,.16), 0 1px 3px rgba(30,42,80,.10),
-              inset 0 1px 0 rgba(255,255,255,.7);
-}
-:root.liquid[data-lum="bright"] .sh-jobdock .job-dock-mini {
-  box-shadow: 0 6px 16px rgba(30,42,80,.14), 0 1px 3px rgba(30,42,80,.08),
-              inset 0 1px 0 rgba(255,255,255,.6);
-}
-:root.liquid[data-lum="bright"] .sh-jobdock .job-bar {
-  background: rgba(20,30,60,.12);
-  box-shadow: inset 0 1px 2px rgba(20,30,60,.12);
-}
-:root.liquid[data-lum="bright"] .sh-jobdock .job-state.s-running {
-  background: rgba(80,110,240,.14); color: #3c56c8;
-}
-:root.liquid[data-lum="bright"] .sh-jobdock .job-phase { color: rgba(20,26,46,.7); }
-:root.liquid[data-lum="bright"] .sh-jobdock .job-phase .pd,
-:root.liquid[data-lum="bright"] .sh-jobdock .job-count { color: rgba(20,26,46,.46); }
-:root.liquid[data-lum="bright"] .sh-jobdock .job-collapse-btn,
-:root.liquid[data-lum="bright"] .sh-jobdock .job-dock-mini { color: rgba(20,26,46,.7); }
-:root.liquid[data-lum="bright"] .sh-jobdock .job-fill.indet { background: rgba(20,30,60,.35); }
-
-/* 列表滚动避让：--job-dock-h 由 jobdock.js ResizeObserver 写入（2.1
-   style.css:1478 #active-list 同款） */
 .vw-active { padding-bottom: calc(var(--job-dock-h, 0px) + 24px); }
-
-/* 移动端（<640）：让开悬浮底栏（底栏 bottom 10 + 高 60 + 间隙 14 = 84；
-   底栏定位见 §4 .sh-bottombar style.css:429-434 本文件） */
 @media (max-width: 639.98px) {
   .sh-jobdock {
-    right: 12px;
+    right: max(10px, env(safe-area-inset-right));
     bottom: calc(env(safe-area-inset-bottom) + 84px);
+    width: min(304px, calc(100vw - 24px));
   }
+  .sh-jobdock .jd-panel { max-height: max(130px, min(55dvh, calc(100dvh - 132px))); }
+  .sh-jobdock .jd-icon { width: 42px; height: 42px; }
+  .sh-jobdock .jd-dock-mini, .sh-jobdock .jd-actions button { min-height: 44px; }
 }
 
 /* 页面不可见（切后台/最小化）时冻结全部 CSS 动画：无限循环的脉冲、漂移、
