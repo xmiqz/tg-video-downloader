@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -32,3 +33,22 @@ def test_rejects_non_branch_report_or_impossible_count(tmp_path):
         gate.results({"meta": {"branch_coverage": False}}, tmp_path)
     with pytest.raises(ValueError, match="invalid"):
         gate.measure({"a.py": {"summary": {"hit": 2, "total": 1}}}, ["a.py"], "hit", "total", 80)
+
+@pytest.mark.parametrize(("branches", "mode", "should_fail"), [
+    (690, "--enforce-core", False),
+    (689, "--enforce-core", True),
+    (690, "--enforce", True),
+])
+def test_release_core_mode_with_overall_below_target(tmp_path, monkeypatch, capsys, branches, mode, should_fail):
+    report = tmp_path / "coverage.json"
+    report.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(gate, "results", lambda _report: (
+        gate.Result(6100, 9968, 80), gate.Result(branches, 766, 90)))
+    monkeypatch.setattr(sys, "argv", ["coverage_gate", str(report), mode])
+    if should_fail:
+        with pytest.raises(SystemExit) as exc:
+            gate.main()
+        assert exc.value.code == 1
+    else:
+        gate.main()
+    assert "Below target" in capsys.readouterr().out

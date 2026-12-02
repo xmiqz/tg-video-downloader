@@ -59,8 +59,13 @@ jobs:
         shell: bash
         env:
           ENFORCE_COVERAGE: ${{ inputs.enforce_release_coverage }}
+          ENFORCE_CORE: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/3.0' && github.base_ref == 'main' }}
         run: |
           set -euo pipefail
           options=()
-          if [[ "$ENFORCE_COVERAGE" == true ]]; then options+=(--enforce); fi
+          if [[ "$ENFORCE_COVERAGE" == true ]]; then
+            options+=(--enforce)
+          elif [[ "$ENFORCE_CORE" == true ]]; then
+            options+=(--enforce-core)
+          fi
           python -m tools.coverage_gate "$RUNNER_TEMP/tvd-coverage.json" "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

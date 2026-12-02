@@ -72,7 +72,9 @@ def results(report: dict, root: Path = ROOT) -> tuple[Result, Result]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
-    parser.add_argument("--enforce", action="store_true", help="fail below either release target")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--enforce", action="store_true", help="fail below either quality target")
+    mode.add_argument("--enforce-core", action="store_true", help="fail below the core release target")
     args = parser.parse_args()
     try:
         backend, core = results(json.loads(args.report.read_text(encoding="utf-8")))
@@ -83,10 +85,16 @@ def main() -> None:
     print("|---|---:|---:|---|")
     print(f"| Backend statements | {backend.display()} |")
     print(f"| Core branches | {core.display()} |")
-    if not args.enforce:
+    if args.enforce_core:
+        print("\nCore release target is enforced; overall backend coverage is reported separately.")
+        if not core.meets_target:
+            raise SystemExit(1)
+    elif args.enforce:
+        if not (backend.meets_target and core.meets_target):
+            raise SystemExit(1)
+    else:
         print("\nCoverage report only. A green run does not waive the release targets.")
-    elif not (backend.meets_target and core.meets_target):
-        raise SystemExit(1)
+
 
 
 if __name__ == "__main__":
