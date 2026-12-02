@@ -15,6 +15,7 @@ tasks/
 *.txt
 !requirements-dev.txt
 !requirements-server.txt
+!requirements-server*-lock.txt
 
 # 临时验收证据、日志与截图（不是正式用户文档或截图资产）
 evidence/

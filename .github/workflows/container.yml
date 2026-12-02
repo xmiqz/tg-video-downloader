@@ -23,7 +23,7 @@ on:
       - "Dockerfile"
       - "compose.yaml"
       - "docker-entrypoint.py"
-      - "requirements-server.txt"
+      - "requirements-server*.txt"
       - "server_*.py"
       - "gui.py"
       - "host.py"

@@ -10,7 +10,7 @@ on:
       - "tools/check_container_promotion.sh"
       - "tests/test_container_index.py"
       - "Dockerfile"
-      - "requirements-server.txt"
+      - "requirements-server*.txt"
       - "docker-entrypoint.py"
       - "*.py"
       - "web/**"
