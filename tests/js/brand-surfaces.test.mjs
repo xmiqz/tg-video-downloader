@@ -41,3 +41,15 @@ test("login build label lives inside the dialog and includes the build field", (
   assert.doesNotMatch(foot, /position:\s*fixed/, "构建信息不能脱离弹层");
   assert.match(foot, /border-top:/, "弹层底部构建信息应有分隔线");
 });
+
+test("signed-in and signed-out panels share an auth-specific glass surface", () => {
+  assert.match(LOGIN_JS, /class: "u-card lg-card lg-login-card"/);
+  assert.match(LOGIN_JS, /class: "u-card lg-card lg-account"/);
+  const surface = rule(LOGIN_CSS,
+    "html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account)");
+  assert.match(surface, /color: #f2f5ff !important/);
+  assert.match(surface, /background:\s*linear-gradient/);
+  const confirmation = rule(LOGIN_CSS, ".lg-confirm .u-overlay-body");
+  assert.match(confirmation, /color: #e2e6f1/);
+  assert.match(LOGIN_JS, /confirmLabel: "退出 Telegram"/);
+});

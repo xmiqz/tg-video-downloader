@@ -599,6 +599,7 @@ function confirmAskP(opts) {
       onClose: function () { done(false); },
       ariaLabel: (opts && opts.title) || "确认操作",
     });
+    confirmOv.el.classList.add("lg-confirm");
     document.body.appendChild(confirmOv.el);
     confirmOv.open();
   });
@@ -656,7 +657,7 @@ async function doLogoutAcct(btn) {
 
     if (hasAlt) {
       const ok = await confirmAskP({
-        title: "退出当前主号？",                        // app.js:593 逐字
+        title: "退出 Telegram 主号？",
         content: "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。",
         confirmLabel: "退出并提升小号",                  // app.js:597 逐字
         danger: true,
@@ -664,13 +665,12 @@ async function doLogoutAcct(btn) {
       if (!ok) return;
     } else {
       const ok = await confirmAskP({
-        title: "退出当前账号？",                        // app.js:650 逐字首行
-        content: el("div", {}, [
-          // app.js:650 confirm 串逐行逐字（换行改节点承载）
-          el("p", { text: "· 本地登录信息将被删除，重新登录需输入手机号与验证码" }),
-          el("p", { text: "· 任务清单与已下载视频不受影响" }),
+        title: "退出 Telegram 账号？",
+        content: el("ul", { class: "lg-logout-details" }, [
+          el("li", { text: "下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。" }),
+          el("li", { text: "任务清单和已下载的视频会保留。" }),
         ]),
-        confirmLabel: "确定",
+        confirmLabel: "退出 Telegram",
         danger: true,
       });
       if (!ok) return;
@@ -840,8 +840,12 @@ function buildDom() {
   // 登录卡（2.1 .login-card 解剖逐序：logo-badge→h1→sub→三步→err→notice→
   // #guest-btn；旧壳 index.html:40-67。步骤指示点/lg-note 为 2.1 所无，不设）
   // T65 弦：徽章内挂同源 XIAN（构造失败回退文字徽标，降级不白屏）
-  const logoBadge = el("div", { class: "lg-logo-badge xian-host", "aria-hidden": "true" });
-  if (!mountXian(logoBadge, { size: 40, state: "idle", decorative: true })) logoBadge.textContent = "TG";
+  function brandBadge(size) {
+    const badge = el("div", { class: "lg-logo-badge xian-host", "aria-hidden": "true" });
+    if (!mountXian(badge, { size, state: "idle", decorative: true })) badge.textContent = "TG";
+    return badge;
+  }
+  const logoBadge = brandBadge(40);
   const cardTitle = el("h1", { class: "lg-title", text: "TG 视频下载器" });
   const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
 
@@ -879,7 +883,7 @@ function buildDom() {
     onClick: function () { goTasks(); },
   });
   $.btnAddAcct = el("button", {
-    class: "lg-account-manage", type: "button",
+    class: "u-btn u-btn--primary lg-account-manage", type: "button",
     "aria-labelledby": "lg-account-manage-title", "aria-describedby": "lg-account-options",
     onClick: function () { goSettings(); },
   }, [
@@ -899,10 +903,11 @@ function buildDom() {
     onClick: function () { doLogoutBrowser(this, true); },
   });
   $.acctCard = el("section", {
-    class: "lg-account", role: "dialog", "aria-labelledby": "lg-account-heading", hidden: true,
+    class: "u-card lg-card lg-account", role: "dialog", "aria-labelledby": "lg-account-heading", hidden: true,
   }, [
     el("header", { class: "lg-account-head" }, [
-      el("h1", { id: "lg-account-heading", text: "Telegram 账号" }),
+      brandBadge(34),
+      el("h1", { id: "lg-account-heading", class: "lg-title", text: "Telegram 账号" }),
       el("span", { class: "lg-account-status", text: "已登录" }),
     ]),
     meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,

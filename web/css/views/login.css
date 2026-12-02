@@ -222,75 +222,40 @@ html.liquid .lg-login-card {
 .lg-guest-btn { margin-top: 6px; }
 
 /* ---------- 6. Signed-in account panel. Authentication form is unchanged. */
-.lg-account {
-  --la-ink: #f2f6fe;
-  --la-muted: #bbcadd;
-  --la-line: rgba(219, 236, 255, .19);
-  --la-top: rgba(37, 48, 68, .94);
-  --la-bottom: rgba(21, 29, 45, .95);
-  --la-solid: #253149;
-  --la-interior: rgba(199, 221, 249, .075);
-  --la-button: rgba(132, 179, 243, .17);
-  --la-action: #d4e6ff;
-  --la-good: #9ce1c7;
+.lg-account.u-card {
+  --la-ink: #f2f5ff;
+  --la-muted: #c2c7d5;
+  --la-line: rgba(230, 234, 250, .22);
+  --la-interior: rgba(234, 238, 255, .075);
+  --la-button: rgba(126, 114, 242, .20);
+  --la-action: #eeebff;
+  --la-good: #a6ead4;
   --la-warn: #ffc2ca;
-  --la-rim: rgba(229, 241, 255, .23);
-  --la-shadow: 0 22px 64px rgba(4, 9, 23, .38);
-  width: min(354px, 100%);
+  display: block;
+  width: min(380px, 100%);
+  min-width: 0;
   max-height: 100%;
-  box-sizing: border-box;
-  padding: 17px 18px 12px;
+  padding: 22px 21px 14px;
   overflow: auto;
-  border: 1px solid var(--la-line);
-  border-radius: 22px;
-  background: var(--la-solid);
-  color: var(--la-ink);
-  box-shadow: var(--la-shadow), inset 0 1px 0 var(--la-rim);
-  animation: la-rise .24s var(--ease-out, ease-out);
+  border-radius: var(--radius-xl);
 }
 .lg-account[hidden], .lg-account [hidden] { display: none; }
-:root[data-theme="light"] .lg-account,
-:root[data-theme="wallpaper"][data-lum="bright"] .lg-account,
-:root.liquid[data-lum="bright"] .lg-account {
-  --la-ink: #14273b;
-  --la-muted: #40556c;
-  --la-line: rgba(47, 78, 116, .25);
-  --la-top: rgba(238, 246, 252, .97);
-  --la-bottom: rgba(221, 234, 246, .96);
-  --la-solid: #e5eef7;
-  --la-interior: rgba(63, 102, 144, .075);
-  --la-button: rgba(72, 124, 180, .14);
-  --la-action: #214a78;
-  --la-good: #14634f;
-  --la-warn: #86293b;
-  --la-rim: rgba(255, 255, 255, .68);
-  --la-shadow: 0 20px 54px rgba(12, 30, 54, .28);
-}
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .lg-account {
-    background: linear-gradient(152deg, var(--la-top), var(--la-bottom));
-    -webkit-backdrop-filter: blur(24px) saturate(116%);
-    backdrop-filter: blur(24px) saturate(116%);
-  }
-}
-@keyframes la-rise { from { opacity: .75; transform: translateY(5px); } }
-@media (prefers-reduced-motion: reduce) { .lg-account { animation: none; } }
-#sh-root[data-v22-rm="on"] ~ .lg-view .lg-account { animation: none; }
-@media (prefers-reduced-transparency: reduce) {
-  .lg-account {
-    background: var(--la-solid);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
 .lg-account-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 0 13px;
+  text-align: center;
+  margin: 0 0 15px;
 }
-.lg-account-head h1 { margin: 0; color: var(--la-ink); font-size: 17px; line-height: 1.35; font-weight: 700; }
+.lg-account-head .lg-logo-badge {
+  width: 49px;
+  height: 49px;
+  border-radius: 15px;
+}
+.lg-account-head h1 {
+  margin: 9px 0 2px;
+  color: var(--la-ink);
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 700;
+}
 .lg-account-status {
   color: var(--la-good);
   flex: none;
@@ -368,12 +333,12 @@ html.liquid .lg-login-card {
   padding: 8px 11px;
   border: 1px solid var(--la-line);
   border-radius: 12px;
-  background: var(--la-button);
-  color: var(--la-action);
+  background: var(--btn-primary-bg);
+  color: var(--color-on-primary, #fff);
   text-align: left;
   font-weight: 700;
 }
-.lg-account-guide { grid-area: 2 / 1; color: var(--la-muted); font-size: 11px; font-weight: 400; }
+.lg-account-guide { grid-area: 2 / 1; color: inherit; font-size: 11px; font-weight: 450; }
 .lg-account-arrow { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: 18px; line-height: 1; }
 .lg-account-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; }
 .lg-account .lg-account-link {
@@ -391,14 +356,14 @@ html.liquid .lg-login-card {
   background: transparent;
   color: var(--color-text-muted);
 }
-.lg-account .lg-account-logout { margin-inline-start: auto; }
+.lg-account .lg-account-logout { margin-inline-start: auto; color: var(--la-warn); }
 @media (hover: hover) and (pointer: fine) {
-  .lg-account .lg-account-manage:hover { background: color-mix(in srgb, var(--la-button), var(--la-action) 12%); }
+  .lg-account .lg-account-manage:hover { filter: brightness(1.07); }
   .lg-account .lg-account-link:hover { color: var(--la-action); background: var(--la-interior); }
   .lg-account .lg-account-logout:hover { color: var(--la-warn); }
 }
 @media (max-width: 767.98px) {
-  .lg-account { padding: 15px 14px 10px; }
+  .lg-account.u-card { padding: 18px 14px 10px; }
   .lg-account button { min-height: 44px; }
 }
 
@@ -419,8 +384,7 @@ html[data-theme="wallpaper"] .lg-view .lg-card {
    the v2.5.1 mobile frosted recipe (34px blur + dark .82-.92 fill) instead of
    an opaque slab, so the glass edge stays visible without sacrificing ink
    contrast or exposing the page underneath. */
-html body .lg-view .u-card.lg-login-card,
-html body .lg-view .u-card.lg-card {
+html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account) {
   /* The card is intentionally dark in every theme, so its ink must be pinned
      here as well. Static-light's global overlay-text token is dark; without
      this local !important table the title/subtitle/labels disappear into the
@@ -430,6 +394,7 @@ html body .lg-view .u-card.lg-card {
   --color-text-muted: rgba(238, 242, 252, .82) !important;
   --color-text-faint: rgba(231, 236, 249, .64) !important;
   color: #f2f5ff !important;
+  border-radius: var(--radius-xl);
   background:
     linear-gradient(155deg,
       rgba(24, 27, 40, .82) 0%,
@@ -441,6 +406,49 @@ html body .lg-view .u-card.lg-card {
   box-shadow:
     0 30px 90px rgba(2, 4, 12, .62),
     inset 0 1px 0 rgba(255, 255, 255, .34) !important;
+}
+
+/* Logout is a nested overlay attached to body, not a child of the login card:
+   pair its own glass fill and ink so a bright wallpaper cannot leak dark text. */
+html body .lg-confirm.u-overlay .u-overlay-panel {
+  --color-text: #f2f5ff;
+  --color-text-strong: #f2f5ff;
+  --color-text-muted: #c8cedd;
+  width: min(var(--sheet-max-w), calc(100% - 48px));
+  color: var(--color-text);
+  background: linear-gradient(155deg, rgba(24, 27, 40, .94), rgba(14, 17, 27, .97)) !important;
+  border-color: rgba(255, 255, 255, .26) !important;
+}
+.lg-confirm .u-overlay-body {
+  color: #e2e6f1;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.lg-confirm .u-overlay-actions .u-btn--danger {
+  color: #ffd7dd !important;
+  background: #532632 !important;
+  border: 1px solid #8f4c5d !important;
+}
+.lg-confirm .u-overlay-actions .u-btn--ghost {
+  color: #f2f5ff !important;
+  border-radius: var(--radius-xl);
+  background: #292d3b !important;
+  border-color: #5f6472 !important;
+}
+.lg-logout-details {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 1.2em;
+  list-style: disc;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account),
+  html body .lg-confirm.u-overlay .u-overlay-panel {
+    background: #171a25 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 
 /* 页脚构建信息（版本号、构建号和项目链接）：跟随弹层卡底部，不脱离弹层。 */
