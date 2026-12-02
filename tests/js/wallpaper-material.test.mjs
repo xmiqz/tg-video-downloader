@@ -1,7 +1,7 @@
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { coverPoint, wallpaperGlass } from "../../web/js/wallpaper-material.js";
+import { coverPoint, wallpaperGlass, wallpaperFrostSize } from "../../web/js/wallpaper-material.js";
 
 test("cover projection samples the visible centered crop in portrait", () => {
   const [x, y] = coverPoint(195, 422, 390, 844, 1920, 1080);
@@ -43,4 +43,12 @@ test("bright segments use one modern and legacy recipe without a focus-like ring
   assert.match(light, /:is\(\.u-seg-thumb, \.seg-thumb\)\s*\{[^}]*backdrop-filter: none/);
   assert.doesNotMatch(light, /--color-primary|0 0 0 1px/);
   assert.match(light, /:focus-visible\s*\{[^}]*outline: 2px/);
+});
+
+test("static settings frost preserves both source axes with bounded pixel memory", () => {
+  assert.deepEqual(wallpaperFrostSize(3840, 2160), [240, 135]);
+  assert.deepEqual(wallpaperFrostSize(2160, 3840), [135, 240]);
+  assert.deepEqual(wallpaperFrostSize(100, 91), [100, 91]);
+  assert.equal(wallpaperFrostSize(0, 100), null);
+  assert.deepEqual(wallpaperFrostSize(16384, 1), [240, 1]);
 });

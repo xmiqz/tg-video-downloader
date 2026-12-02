@@ -1276,3 +1276,26 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
   :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
     body :is(.u-seg-thumb, .seg-thumb) { background: #d0dfee; }
 }
+
+/* Settings cards move; the wallpaper they reveal does not. On wider views
+   reuse the one pre-frosted photo and a steady thin tint, instead of sampling
+   the moving compositor backdrop or repainting from scroll position. */
+@media (min-width: 640px) and (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"].wp-adaptive.wp-scroll-frost #sh-root .st-card {
+    --settings-glass-tint: rgba(27, 34, 49, .59);
+    background:
+      linear-gradient(var(--settings-glass-tint), var(--settings-glass-tint)),
+      var(--tvg-settings-frost) center / cover no-repeat fixed !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-theme="wallpaper"][data-lum="bright"].wp-adaptive.wp-scroll-frost #sh-root .st-card {
+    --settings-glass-tint: rgba(212, 227, 245, .63);
+  }
+  /* Nested controls keep their rim and tint; do not re-sample the same glass. */
+  html[data-theme="wallpaper"].wp-adaptive.wp-scroll-frost #sh-root .st-card
+    :is(.u-seg, .u-btn) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
