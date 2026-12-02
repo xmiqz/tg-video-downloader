@@ -79,7 +79,9 @@ def test_windows_release_build_installs_qr_renderer():
     yaml = pytest.importorskip("yaml")
     steps = yaml.safe_load(_read(BUILD))["jobs"]["build"]["steps"]
     install = next(step for step in steps if step.get("name") == "Install deps (Windows GUI)")
-    assert "segno>=1.6,<2" in shlex.split(install["run"]), (
+    assert "requirements-desktop-windows-lock.txt" in shlex.split(install["run"])
+    lock = ROOT / "requirements-desktop-windows-lock.txt"
+    assert re.search(r"^segno==1[.]\d+[^ \n]* ", _read(lock), re.M), (
         "Windows GUI 发布构建必须安装扫码登录所需的 segno")
 
 

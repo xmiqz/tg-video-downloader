@@ -1,0 +1,2 @@
+telethon>=1.45
+PyInstaller>=6

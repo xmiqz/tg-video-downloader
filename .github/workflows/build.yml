@@ -6,7 +6,7 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main]
+    branches: [main, release/3.0]
     paths:
       - ".github/workflows/build.yml"
       - "build.py"
@@ -17,6 +17,9 @@ on:
       - "folderpicker.cs"
       - "lib/**"
       - "requirements-server.txt"
+      - "requirements-desktop-*.txt"
+      - "requirements-build-tools-lock.txt"
+      - "tests/test_desktop_build_locks.py"
       - "tools/check_windows_gui_package.py"
       - "tools/release_preflight.py"
   workflow_dispatch:
@@ -126,13 +129,27 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install locked packaging tools
+        shell: bash
+        run: |
+          if [[ ! -f requirements-build-tools-lock.txt ]]; then
+            echo "::error::The selected source predates the desktop build locks. No unlocked build will run."
+            exit 1
+          fi
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
+
       - name: Install deps (Windows GUI)
         if: runner.os == 'Windows'
-        run: python -m pip install --upgrade telethon pyinstaller "fastapi>=0.143,<0.144" "uvicorn>=0.54,<0.55" "websockets>=16,<17" Pillow "segno>=1.6,<2"
+        run: >-
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-windows-lock.txt
 
       - name: Install deps (CLI)
         if: runner.os != 'Windows'
-        run: python -m pip install --upgrade telethon pyinstaller
+        run: >-
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-cli-lock.txt
+
+      - name: Check locked dependency metadata
+        run: python -m pip check
 
       - name: Build
         shell: bash
