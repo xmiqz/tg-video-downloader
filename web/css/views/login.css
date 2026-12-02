@@ -221,44 +221,152 @@ html.liquid .lg-login-card {
 /* 游客按钮（2.1 #guest-btn：style.css:1018 margin-top 6px） */
 .lg-guest-btn { margin-top: 6px; }
 
-/* ---------- 6. 账号卡（已登录态，v2.2 自有） ---------- */
-.lg-me {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+/* ---------- 6. Signed-in account panel. Authentication form is unchanged. */
+.lg-account.u-card {
+  --la-ink: #f2f5ff;
+  --la-muted: #c2c7d5;
+  --la-line: rgba(230, 234, 250, .22);
+  --la-interior: rgba(234, 238, 255, .075);
+  --la-button: rgba(126, 114, 242, .20);
+  --la-action: #eeebff;
+  --la-good: #a6ead4;
+  --la-warn: #ffc2ca;
+  display: block;
+  width: min(380px, 100%);
   min-width: 0;
+  max-height: 100%;
+  padding: 22px 21px 14px;
+  overflow: auto;
+  border-radius: var(--radius-xl);
 }
-.lg-avatar {
-  width: var(--space-10);
-  height: var(--space-10);
+.lg-account[hidden], .lg-account [hidden] { display: none; }
+.lg-account-head {
+  text-align: center;
+  margin: 0 0 15px;
+}
+.lg-account-head .lg-logo-badge {
+  width: 49px;
+  height: 49px;
+  border-radius: 15px;
+}
+.lg-account-head h1 {
+  margin: 9px 0 2px;
+  color: var(--la-ink);
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 700;
+}
+.lg-account-status {
+  color: var(--la-good);
   flex: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+.lg-account-status::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  vertical-align: 2px;
+  margin-right: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+}
+.lg-account .lg-me {
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  background: var(--btn-primary-bg);
-  color: var(--color-on-primary);
-  font-size: var(--text-lg);
+  gap: 10px;
+  padding: 10px;
+  min-width: 0;
+  border-radius: 13px;
+  background: var(--la-interior);
+}
+.lg-account .lg-avatar {
+  width: 39px;
+  height: 39px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--la-button);
+  color: var(--la-action);
+  font-size: 14px;
   font-weight: 700;
   text-transform: uppercase;
 }
-.lg-me-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+.lg-account .lg-me-meta {
+  display: grid;
+  align-content: center;
+  gap: 2px;
   min-width: 0;
 }
-.lg-me-name {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--color-text-strong);
-  overflow-wrap: anywhere;
+.lg-account .lg-me-name { color: var(--la-ink); font-size: 14px; font-weight: 660; overflow-wrap: anywhere; }
+.lg-account .lg-me-user { color: var(--la-muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lg-account-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.lg-me-user {
-  font-size: var(--text-sm);
-  color: var(--color-text-faint);
-  overflow-wrap: anywhere;
+.lg-account .lg-err { color: var(--la-warn); margin-top: 8px; }
+.lg-account button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 35px;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
+.lg-account button:focus-visible { outline: 2px solid var(--la-action); outline-offset: 2px; }
+.lg-account button:disabled { opacity: .65; cursor: default; }
+.lg-account .lg-account-manage {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  grid-template-columns: 1fr auto;
+  gap: 2px 6px;
+  margin: 11px 0 3px;
+  padding: 8px 11px;
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  background: var(--btn-primary-bg);
+  color: var(--color-on-primary, #fff);
+  text-align: left;
+  font-weight: 700;
+}
+.lg-account-guide { grid-area: 2 / 1; color: inherit; font-size: 11px; font-weight: 450; }
+.lg-account-arrow { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: 18px; line-height: 1; }
+.lg-account-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; }
+.lg-account .lg-account-link {
+  padding: 3px 7px;
+  border-radius: 8px;
+  color: var(--la-muted);
+  background: transparent;
+}
+.lg-web-logout {
+  display: block;
+  min-height: 44px;
+  margin: 4px auto 0;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+.lg-account .lg-account-logout { margin-inline-start: auto; color: var(--la-warn); }
+@media (hover: hover) and (pointer: fine) {
+  .lg-account .lg-account-manage:hover { filter: brightness(1.07); }
+  .lg-account .lg-account-link:hover { color: var(--la-action); background: var(--la-interior); }
+  .lg-account .lg-account-logout:hover { color: var(--la-warn); }
+}
+@media (max-width: 767.98px) {
+  .lg-account.u-card { padding: 18px 14px 10px; }
+  .lg-account button { min-height: 44px; }
+}
+
 .lg-card { animation: lg-pop .5s var(--ease-spring); }
 .lg-card[hidden] { display: none; }
 
@@ -276,8 +384,7 @@ html[data-theme="wallpaper"] .lg-view .lg-card {
    the v2.5.1 mobile frosted recipe (34px blur + dark .82-.92 fill) instead of
    an opaque slab, so the glass edge stays visible without sacrificing ink
    contrast or exposing the page underneath. */
-html body .lg-view .u-card.lg-login-card,
-html body .lg-view .u-card.lg-card {
+html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account) {
   /* The card is intentionally dark in every theme, so its ink must be pinned
      here as well. Static-light's global overlay-text token is dark; without
      this local !important table the title/subtitle/labels disappear into the
@@ -287,6 +394,7 @@ html body .lg-view .u-card.lg-card {
   --color-text-muted: rgba(238, 242, 252, .82) !important;
   --color-text-faint: rgba(231, 236, 249, .64) !important;
   color: #f2f5ff !important;
+  border-radius: var(--radius-xl);
   background:
     linear-gradient(155deg,
       rgba(24, 27, 40, .82) 0%,
@@ -300,9 +408,57 @@ html body .lg-view .u-card.lg-card {
     inset 0 1px 0 rgba(255, 255, 255, .34) !important;
 }
 
-/* 页脚构建信息（版本号 + 构建号）：跟随弹层卡底部，不脱离弹层。 */
+/* Logout is a nested overlay attached to body, not a child of the login card:
+   pair its own glass fill and ink so a bright wallpaper cannot leak dark text. */
+html body .lg-confirm.u-overlay .u-overlay-panel {
+  --color-text: #f2f5ff;
+  --color-text-strong: #f2f5ff;
+  --color-text-muted: #c8cedd;
+  width: min(var(--sheet-max-w), calc(100% - 48px));
+  color: var(--color-text);
+  background: linear-gradient(155deg, rgba(24, 27, 40, .94), rgba(14, 17, 27, .97)) !important;
+  border-color: rgba(255, 255, 255, .26) !important;
+}
+.lg-confirm .u-overlay-body {
+  color: #e2e6f1;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.lg-confirm .u-overlay-actions .u-btn--danger {
+  color: #ffd7dd !important;
+  background: #532632 !important;
+  border: 1px solid #8f4c5d !important;
+}
+.lg-confirm .u-overlay-actions .u-btn--ghost {
+  color: #f2f5ff !important;
+  border-radius: var(--radius-xl);
+  background: #292d3b !important;
+  border-color: #5f6472 !important;
+}
+.lg-logout-details {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 1.2em;
+  list-style: disc;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account),
+  html body .lg-confirm.u-overlay .u-overlay-panel {
+    background: #171a25 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* 页脚构建信息（版本号、构建号和项目链接）：跟随弹层卡底部，不脱离弹层。 */
 .lg-build {
   position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 10px;
   margin-top: 22px;
   padding-top: 13px;
   border-top: 1px solid rgba(255, 255, 255, .12);
@@ -311,9 +467,28 @@ html body .lg-view .u-card.lg-card {
   font-size: 11.5px;
   line-height: 1.45;
   letter-spacing: .2px;
-  pointer-events: none;
   text-shadow: none;
 }
+
+.lg-account .lg-build {
+  margin: 0;
+  padding-top: 8px;
+  border-color: var(--la-line);
+  color: var(--la-muted);
+  font-size: 11.5px;
+}
+.lg-build[hidden] { display: none; }
+.lg-build-label { min-width: 0; overflow-wrap: anywhere; }
+.lg-build-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lg-build-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 /* ---------- 7. 减弱动效双路归零 ----------
    弹层节点挂 body（#sh-root 兄弟位），归零选择器两处齐配；

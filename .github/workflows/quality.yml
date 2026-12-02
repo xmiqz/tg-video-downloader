@@ -1,0 +1,71 @@
+name: python-quality
+
+on:
+  pull_request:
+    paths:
+      - '*.py'
+      - 'tests/**'
+      - 'tools/**'
+      - 'requirements-*.txt'
+      - '.github/workflows/quality.yml'
+  push:
+    branches: [main, release/3.0]
+  workflow_dispatch:
+    inputs:
+      enforce_release_coverage:
+        description: 'Fail the check if TVD 3.0 coverage is below either release target'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements-build-tools-lock.txt
+            requirements-ci-lock.txt
+            requirements-quality-lock.txt
+      - name: Install locked quality and test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes \
+            -r requirements-ci-lock.txt -r requirements-quality-lock.txt
+          python -m pip check
+      - name: Check fatal lint errors and undefined names
+        run: python -m ruff check --target-version py312 --select E9,F63,F7,F82 .
+      - name: Type-check selected data-integrity and retry modules
+        run: >-
+          python -m mypy --check-untyped-defs --follow-imports=silent --ignore-missing-imports
+          --python-version 3.12 tvd_models.py tvd_integrity.py tvd_download_errors.py
+          tvd_io.py tvd_storage.py tvd_retry.py
+      - name: Measure branch and statement coverage
+        run: |
+          python -m coverage run --branch --source=. -m pytest -q
+          python -m coverage json -q -o "$RUNNER_TEMP/tvd-coverage.json"
+      - name: Compare with unchanged release targets
+        shell: bash
+        env:
+          ENFORCE_COVERAGE: ${{ inputs.enforce_release_coverage }}
+          ENFORCE_CORE: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/3.0' && github.base_ref == 'main' }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$ENFORCE_COVERAGE" == true ]]; then
+            options+=(--enforce)
+          elif [[ "$ENFORCE_CORE" == true ]]; then
+            options+=(--enforce-core)
+          fi
+          python -m tools.coverage_gate "$RUNNER_TEMP/tvd-coverage.json" "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

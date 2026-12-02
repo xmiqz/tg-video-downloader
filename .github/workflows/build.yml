@@ -6,7 +6,7 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main]
+    branches: [main, release/3.0]
     paths:
       - ".github/workflows/build.yml"
       - "build.py"
@@ -17,6 +17,9 @@ on:
       - "folderpicker.cs"
       - "lib/**"
       - "requirements-server.txt"
+      - "requirements-desktop-*.txt"
+      - "requirements-build-tools-lock.txt"
+      - "tests/test_desktop_build_locks.py"
       - "tools/check_windows_gui_package.py"
       - "tools/release_preflight.py"
   workflow_dispatch:
@@ -126,13 +129,27 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install locked packaging tools
+        shell: bash
+        run: |
+          if [[ ! -f requirements-build-tools-lock.txt ]]; then
+            echo "::error::The selected source predates the desktop build locks. No unlocked build will run."
+            exit 1
+          fi
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
+
       - name: Install deps (Windows GUI)
         if: runner.os == 'Windows'
-        run: python -m pip install --upgrade telethon pyinstaller "fastapi>=0.143,<0.144" "uvicorn>=0.54,<0.55" "websockets>=16,<17" Pillow "segno>=1.6,<2"
+        run: >-
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-windows-lock.txt
 
       - name: Install deps (CLI)
         if: runner.os != 'Windows'
-        run: python -m pip install --upgrade telethon pyinstaller
+        run: >-
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-cli-lock.txt
+
+      - name: Check locked dependency metadata
+        run: python -m pip check
 
       - name: Build
         shell: bash
@@ -242,30 +259,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.preflight.outputs.release_tag }}"
-          # Release Notes 单一信源：仓库 release-notes/<tag>.md；
-          # 缺失时回落到内置通用说明
-          if [ -f "release-notes/${TAG}.md" ]; then
-            NOTES=$(cat "release-notes/${TAG}.md")
-          else
-            NOTES=$(cat <<'EOF'
-          ## TG 视频下载器
-
-          Telegram 频道视频批量下载工具（Telethon）。
-
-          ### 下载文件（按系统选择；文件名均为 ASCII，中文说明见资产标签）
-          - Windows x64：`TGVideoDownloader.exe`（图形界面）；`TGVideoDownloader_TUI.exe`（控制台版）
-          - Windows ARM64（WOA）：`TGVideoDownloader_ARM64.exe`（图形界面）；`TGVideoDownloader_TUI_ARM64.exe`（控制台版）
-          - Linux x64：`TGVideoDownloader_linux_x64`（命令行）
-          - Linux ARM64：`TGVideoDownloader_linux_arm64`（命令行）
-          - macOS Intel：`TGVideoDownloader_mac_x64`（命令行，另附 `.command` 双击启动）
-          - macOS Apple Silicon：`TGVideoDownloader_mac_arm64`（命令行，另附 `.command` 双击启动）
-
-          Windows 图形界面支持三种外观：静态暗（默认）、静态亮、液态玻璃（实时采样窗口后方画面）。
-          首次运行输入手机号与验证码即可，数据保存在程序平级目录「TG视频下载器数据」。
-          EOF
-            )
-          fi
+          set -euo pipefail
+          notes_file="release-notes/${TAG}.md"
+          test -s "$notes_file" || { echo "::error::Missing release notes for ${TAG}"; exit 1; }
           mapfile -t FILES < <(find artifacts -type f)
+          diff -u <(printf '%s\n' \
+            TGVideoDownloader.exe TGVideoDownloader_TUI.exe \
+            TGVideoDownloader_ARM64.exe TGVideoDownloader_TUI_ARM64.exe \
+            TGVideoDownloader_linux_x64 TGVideoDownloader_linux_arm64 \
+            TGVideoDownloader_mac_x64 TGVideoDownloader_mac_x64.command \
+            TGVideoDownloader_mac_arm64 TGVideoDownloader_mac_arm64.command | LC_ALL=C sort) \
+            <(printf '%s\n' "${FILES[@]##*/}" | LC_ALL=C sort)
           printf '%s\n' "$TAG"
           # 语义化预发布 tag（如 v2.0.0-beta.1，含连字符）标记为 prerelease，
           # 正式 tag 才标记 latest。Release 已存在时必须显式修正 prerelease
@@ -278,12 +282,12 @@ jobs:
             EDIT_FLAG="--prerelease=false --latest"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TAG" --notes "$NOTES" $EDIT_FLAG
+            gh release edit "$TAG" --title "$TAG" --notes-file "$notes_file" $EDIT_FLAG
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "$TAG" \
-              --notes "$NOTES" \
+              --notes-file "$notes_file" \
               $CREATE_FLAG
           fi
 

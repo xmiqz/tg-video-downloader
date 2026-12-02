@@ -203,9 +203,8 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 await hooks.refresh_record(client, sess, item)
             except Exception as rexc:
                 if mon:
-                    await mon.set_phase(
-                        "downloading",
-                        f"引用刷新失败 {type(rexc).__name__}")
+                    # The refresh phase is over; its failure belongs to this item.
+                    await mon.set_phase("downloading")
                 rkind = hooks.classify_error(rexc)
                 if rkind == "deterministic":
                     hooks.retry_log(f"kind=deterministic id={mid} fail_fast=1 "
@@ -240,10 +239,6 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                         action=info["action"], retry_after=wait,
                         attempt=transient_attempt, max_attempts=tries,
                         technical=info["technical"])
-                    await mon.set_phase(
-                        "downloading",
-                        f"{info['message']}；约 {wait:g} 秒后自动重试"
-                        f"（{transient_attempt}/{tries}）")
                 await hooks.retry_sleep(wait)
                 continue
             ref_refresh += 1
@@ -307,6 +302,8 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 e, attempt=transient_attempt, max_attempts=tries,
                 retry_after=wait)
             if mon:
+                # Concurrent items can still transfer. Do not leave this
+                # item's backoff message in the task-wide phase.
                 await mon.error(
                     key, f"{info['message']}；约 {wait:g} 秒后自动重试"
                          f"（{transient_attempt}/{tries}）",
@@ -314,10 +311,6 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                     action=info["action"], retry_after=wait,
                     attempt=transient_attempt, max_attempts=tries,
                     technical=info["technical"])
-                await mon.set_phase(
-                    "downloading",
-                    f"{info['message']}；约 {wait:g} 秒后自动重试"
-                    f"（{transient_attempt}/{tries}）")
             await hooks.retry_sleep(wait)
     return await _fail(hooks.describe_exception(
         RuntimeError("重试次数用完"), attempt=exec_cap,

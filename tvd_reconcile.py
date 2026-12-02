@@ -116,7 +116,7 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
     .dl/.meta/.partN.done 的代次、身份、范围和大小核对；崩溃活动态
     （downloading 残留）回 pending；反向补登（成品在且大小匹配的未终态
     →exists）；残留分片工件修复（孤儿 purge / 越界畸形 trim / stale 清理）。
-    纯磁盘、零网络、幂等（第二遍 changed=0 零机读行）；skipped 是用户
+    纯磁盘、零网络、幂等（无实际变更时 changed=0，异常路径仍输出诊断）；skipped 是用户
     意图终态永不自动改。机读日志前缀 [reconcile]（仅任务 id/msg id/
     状态名/字节数，禁文件名与敏感信息）。返回计数 dict：
     {"changed": 变更条目数, "reset": 重置 pending 条数,
@@ -128,7 +128,7 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
              "markers": 0, "stale_work": 0}
     touched = set()
 
-    def _ev(kind, ti, from_st=None, to_st=None, detail=None):
+    def _ev(kind, ti, from_st=None, to_st=None, detail=None, *, changed=True):
         line = f"[reconcile] task={tid} item={ti.get('msg')} kind={kind}"
         if from_st is not None:
             line += f" from={from_st}"
@@ -137,7 +137,8 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
         if detail is not None:
             line += f" detail={detail}"
         print(line)
-        touched.add(ti.get("msg"))
+        if changed:
+            touched.add(ti.get("msg"))
 
     for ti in task["items"]:
         try:
@@ -156,7 +157,7 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
             # Do not stat/open a symlink, reparse point, or escaped target.
             target = raw_target
             target_unsafe = True
-            _ev("reject_target", ti, detail=type(exc).__name__)
+            _ev("reject_target", ti, detail=type(exc).__name__, changed=False)
         size = ti.get("size") or 0
         try:
             finished = (not target_unsafe and target.exists() and (

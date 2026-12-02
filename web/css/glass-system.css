@@ -210,7 +210,7 @@ html body textarea {
 }
 
 /* nav: persistent chrome */
-html body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+html body .sh-side:not(.sh-drawer) {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -582,7 +582,7 @@ html body :is(
 }
 
 /* liquid is a performance fallback, not a different visual language. */
-html.liquid body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+html.liquid body .sh-side:not(.sh-drawer) {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -627,9 +627,8 @@ html.liquid body :is(
 
 /* Wallpaper text must sit on a reading surface, not on a halo. */
 html[data-theme="wallpaper"] body :is(
-  .sh-side,
+  .sh-side:not(.sh-drawer),
   .sh-drawer,
-  .sh-bar-mat,
   .u-card,
   .st-card,
   .ac-group,
@@ -1019,7 +1018,7 @@ html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+  html body .sh-side:not(.sh-drawer) {
     background: var(--tvg-glass-nav-solid) !important;
   }
   html body :is(
@@ -1098,5 +1097,205 @@ html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
   ) {
     background: rgba(246, 248, 252, .98) !important;
     border-color: rgba(20, 30, 60, .18) !important;
+  }
+}
+
+/* Bing only: these overrides activate once the current photo has been decoded.
+   Leave the fallback, static themes and native live-capture materials alone. */
+:root[data-theme="wallpaper"].wp-adaptive {
+  --wp-rim: rgba(193,223,250,.27);
+  --wp-specular: rgba(226,244,255,.33);
+  --wp-drop: rgba(5,12,25,.28);
+  --raw-ink-dim: #e0e9f4;
+  --raw-ink-mute: #c6d6e7;
+}
+:root[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] {
+  --wp-rim: rgba(255,255,255,.60);
+  --wp-specular: rgba(255,255,255,.73);
+  --wp-drop: rgba(27,43,62,.19);
+  --raw-ink-dim: #26364b;
+  --raw-ink-mute: #36465d;
+  --raw-ok: #0a654a;
+  --raw-warn: #754e0d;
+}
+html[data-theme="wallpaper"] #sh-backdrop {
+  background-position: center;
+  transform: none;
+}
+html[data-theme="wallpaper"].wp-adaptive #sh-frost { display: none; }
+html[data-theme="wallpaper"].wp-adaptive #sh-backdrop::after {
+  background: linear-gradient(180deg, rgba(8,14,24,.025), rgba(8,14,24,.12));
+}
+html[data-theme="wallpaper"].wp-adaptive body
+  :is(.tk-card,.st-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
+  background:
+    linear-gradient(151deg, rgba(238,249,255,.12), transparent 30%),
+    rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .76)) !important;
+  border-color: var(--wp-rim) !important;
+  box-shadow: inset 0 1px 0 var(--wp-specular),
+    inset 0 -1px 0 rgba(152,191,229,.13),
+    0 9px 30px var(--wp-drop) !important;
+}
+html[data-theme="wallpaper"].wp-adaptive[data-lum] body
+  :is(.tk-card,.st-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar) {
+  /* Slight optical blur on the surface, not the whole image. */
+  -webkit-backdrop-filter: blur(7px) saturate(135%) !important;
+  backdrop-filter: blur(7px) saturate(135%) !important;
+}
+/* Larger nav surfaces need independent readability from the photo. Keep
+   the locally sampled hue, but use a steady tint floor on the desktop only. */
+@media (min-width: 640px) {
+  html[data-theme="wallpaper"].wp-adaptive body .sh-side:not(.sh-drawer) {
+    background: linear-gradient(155deg, rgba(215, 233, 252, .10), transparent 60%),
+      rgb(var(--wp-local-rgb, 21 29 43) / max(.58, var(--wp-local-alpha, .62))) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive body .nw-wiz > .u-card {
+    -webkit-backdrop-filter: blur(7px) saturate(127%) !important;
+    backdrop-filter: blur(7px) saturate(127%) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive:not([data-lum="bright"]) body .nw-wiz > .u-card {
+    background: linear-gradient(151deg, rgba(221, 237, 254, .08), transparent 55%),
+      rgb(var(--wp-local-rgb, 21 29 43) / max(.64, var(--wp-local-alpha, .68))) !important;
+    border-color: var(--wp-rim) !important;
+    box-shadow: inset 0 1px 0 var(--wp-specular), 0 9px 30px var(--wp-drop) !important;
+  }
+  /* Near-white samples on bright photos are useful for choosing dark ink,
+     not as paint. Mix their hue into a cooler, lower-luminance substrate. */
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
+    :is(.sh-side:not(.sh-drawer), .nw-wiz > .u-card, .tk-card, .st-card, .ac-group) {
+    --bright-glass-hue: color-mix(in srgb, rgb(var(--wp-local-rgb, 241 246 252)) 28%, #98adc8);
+    background:
+      linear-gradient(155deg, rgba(245, 251, 255, .07), transparent 58%),
+      color-mix(in srgb, var(--bright-glass-hue) calc(100% * max(.44, var(--wp-local-alpha, .56))), transparent) !important;
+    border-color: rgba(231, 243, 255, .40) !important;
+    box-shadow: inset 0 1px 0 rgba(251, 253, 255, .33),
+      inset 0 -1px 0 rgba(112, 141, 179, .15), 0 9px 30px var(--wp-drop) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .nw-wiz
+    :is(.nw-input, .nw-adv-toggle) {
+    background: linear-gradient(155deg, rgba(232, 241, 251, .64), rgba(214, 226, 241, .54)) !important;
+    border-color: rgba(246, 251, 255, .46) !important;
+    box-shadow: inset 0 1px 0 rgba(248, 253, 255, .30) !important;
+  }
+  :root[data-theme="wallpaper"].wp-adaptive .sh-side:not(.sh-drawer)
+    :is(.sh-brand-name, .sh-nav-label) { text-shadow: none; }
+}
+html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
+  -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
+  backdrop-filter: blur(16px) saturate(155%) !important;
+}
+/* A brighter scene needs less optical blur than a dark, noisy one.
+   Keep fine silhouette changes in the material without adding a white wash. */
+@media (min-width: 640px) and (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .sh-side:not(.sh-drawer) {
+    -webkit-backdrop-filter: blur(8px) saturate(124%) !important;
+    backdrop-filter: blur(8px) saturate(124%) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
+    :is(.nw-wiz > .u-card, .tk-card, .st-card, .ac-group) {
+    -webkit-backdrop-filter: blur(5px) saturate(120%) !important;
+    backdrop-filter: blur(5px) saturate(120%) !important;
+  }
+}
+/* Headings belong to the page, not to a separate glass card. A narrow
+   opposite-tone halo follows the letterforms rather than covering the photo. */
+html[data-theme="wallpaper"] {
+  --tvg-heading-ink: #f5f8ff;
+  --tvg-heading-outline: rgba(11, 17, 29, .94);
+  --tvg-heading-halo: rgba(11, 17, 29, .82);
+}
+html[data-theme="wallpaper"][data-lum="bright"] {
+  --tvg-heading-ink: #172337;
+  --tvg-heading-outline: rgba(249, 252, 255, .98);
+  --tvg-heading-halo: rgba(249, 252, 255, .90);
+}
+html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
+  :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub) {
+  color: var(--tvg-heading-ink);
+  text-shadow: 0 1px 1px var(--tvg-heading-outline),
+    1px 0 1px var(--tvg-heading-outline), -1px 0 1px var(--tvg-heading-outline),
+    0 -1px 1px var(--tvg-heading-outline), 0 1px 5px var(--tvg-heading-halo);
+}
+html[data-theme="wallpaper"].wp-adaptive .sh-guestbar { color: var(--color-text-strong); }
+html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="wallpaper"].wp-adaptive body
+    :is(.tk-card,.st-card,.ac-group,
+        .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
+    --wp-local-alpha: 1 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@media (min-width: 640px) and (prefers-reduced-transparency: reduce) {
+  html[data-theme="wallpaper"].wp-adaptive body .nw-wiz > .u-card {
+    --wp-local-alpha: 1 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* In light appearances a blue outer stroke reads as focus, not selection.
+   Modern chips and the standalone editor use the same satin selection. */
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg, .segmented) {
+  background: rgba(114, 140, 176, .12);
+  border-color: rgba(71, 94, 127, .22);
+  box-shadow: inset 0 1px 1px rgba(47, 71, 107, .08);
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-thumb, .seg-thumb) {
+  background: linear-gradient(150deg, rgba(238, 246, 254, .92), rgba(202, 219, 238, .80));
+  border-color: rgba(66, 90, 125, .27);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .54), 0 1px 4px rgba(45, 69, 104, .15);
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item, .segmented .seg) { color: #43546b; }
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item.is-active, .segmented .seg.active) {
+  color: #1d2b42 !important;
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item, .segmented .seg):focus-visible {
+  outline: 2px solid #325b8c;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+    body :is(.u-seg, .segmented) {
+    background: #e0e8f1;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+    body :is(.u-seg-thumb, .seg-thumb) { background: #d0dfee; }
+}
+
+/* Settings cards move; the wallpaper they reveal does not. On wider views
+   reuse the one pre-frosted photo and a steady thin tint, instead of sampling
+   the moving compositor backdrop or repainting from scroll position. */
+@media (min-width: 640px) and (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"].wp-adaptive.wp-scroll-frost #sh-root .st-card {
+    --settings-glass-tint: rgba(27, 34, 49, .59);
+    background:
+      linear-gradient(var(--settings-glass-tint), var(--settings-glass-tint)),
+      var(--tvg-settings-frost) center / cover no-repeat fixed !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-theme="wallpaper"][data-lum="bright"].wp-adaptive.wp-scroll-frost #sh-root .st-card {
+    --settings-glass-tint: rgba(212, 227, 245, .63);
+  }
+  /* Nested controls keep their rim and tint; do not re-sample the same glass. */
+  html[data-theme="wallpaper"].wp-adaptive.wp-scroll-frost #sh-root .st-card
+    :is(.u-seg, .u-btn) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }

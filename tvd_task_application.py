@@ -103,6 +103,7 @@ def list_tasks(*, deps):
             "finished": c["finished"], "total": c["total"],
             "pending": c["pending"], "failed": c["failed"],
             "skipped": c["skipped"],
+            "active": deps.active_session(t["id"]) is not None,
             "total_bytes": c["total_bytes"],
             "done_bytes": c["done_bytes"],
             # T53b（T52 回显）：账号偏好——落盘 params.acct_pref

@@ -1,7 +1,7 @@
 name: container
 
 # 职责：验证 Docker 镜像（amd64 + arm64），验证通过后才允许发布 GHCR。
-# 顺序固定为 preflight -> validate -> publish -> verify。
+# 构建一次，运行两个平台的同一份 OCI，再按摘要移交；发布任务不构建。
 # 手动触发默认只验证、不推送；要发布必须显式 publish=true 并指定已存在的 Tag。
 on:
   push:
@@ -23,7 +23,7 @@ on:
       - "Dockerfile"
       - "compose.yaml"
       - "docker-entrypoint.py"
-      - "requirements-server.txt"
+      - "requirements-server*.txt"
       - "server_*.py"
       - "gui.py"
       - "host.py"
@@ -35,19 +35,19 @@ on:
       - "taskport.py"
       - "web/**"
       - "tools/release_preflight.py"
+      - "tools/container_*.py"
+      - "tools/*container*.sh"
+      - "tests/test_container_*.py"
+      - "tests/test_release_governance.py"
+      - ".dockerignore"
       - ".github/workflows/container.yml"
 
 permissions:
   contents: read
 
-# 正式发布按 Tag 串行：排队而不取消，避免两条流水线同时写同一个镜像标签。
-# PR 验证按分支串行并取消旧运行，节省 runner。
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || format('release-{0}', inputs.tag || github.ref_name) }}
+  group: container-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || format('release-{0}', inputs.tag || github.ref_name) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/tg-video-downloader
 
 jobs:
   preflight:
@@ -57,11 +57,12 @@ jobs:
       tag: ${{ steps.resolve.outputs.release_tag }}
       sha: ${{ steps.resolve.outputs.source_sha }}
       short_sha: ${{ steps.resolve.outputs.short_sha }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
+          persist-credentials: false
       - name: Resolve publish target
         id: resolve
         shell: bash
@@ -72,256 +73,164 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/release_preflight.py \
-            --workflow container \
-            --event "$EVENT" \
-            --publish "$INPUT_PUBLISH" \
-            --release-tag "$INPUT_TAG" \
-            --ref-name "$GITHUB_REF_NAME" \
-            --ref "$GITHUB_REF" \
-            --sha "$GITHUB_SHA" \
-            --github-output "$GITHUB_OUTPUT"
-
-  validate-amd64:
-    needs: preflight
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.preflight.outputs.sha }}
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build linux/amd64 image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: tg-video-downloader:test-amd64
-          cache-from: type=gha,scope=tgvd-amd64
-
-      - name: Container smoke (amd64)
+            --workflow container --event "$EVENT" --publish "$INPUT_PUBLISH" \
+            --release-tag "$INPUT_TAG" --ref-name "$GITHUB_REF_NAME" \
+            --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT"
+      - name: Lock OCI version and check official source
+        id: version
         shell: bash
+        env:
+          PUBLISH: ${{ steps.resolve.outputs.publish }}
+          TAG: ${{ steps.resolve.outputs.release_tag }}
+          SOURCE: ${{ steps.resolve.outputs.source_sha }}
         run: |
           set -euo pipefail
-          docker volume rm tgvd-smoke-data >/dev/null 2>&1 || true
-          cid=$(docker run -d --name tgvd-test-amd64 \
-            --user 10001:10001 \
-            --read-only --tmpfs /tmp:rw,size=64m \
-            --cap-drop ALL --security-opt no-new-privileges \
-            -v tgvd-smoke-data:/data -p 18787:8787 \
-            tg-video-downloader:test-amd64)
-          trap 'docker rm -f tgvd-test-amd64 >/dev/null 2>&1 || true; docker volume rm tgvd-smoke-data >/dev/null 2>&1 || true' EXIT
-          ready=0
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:18787/healthz >/dev/null; then ready=1; break; fi
-            if [ "$(docker inspect -f '{{.State.Running}}' tgvd-test-amd64)" != "true" ]; then
-              echo "container exited before becoming ready; logs:" >&2
-              docker logs tgvd-test-amd64 >&2 || true
+          version=v0.0.0
+          if [[ "$PUBLISH" == true ]]; then
+            version="${TAG:?missing release tag}"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+              echo "::error::manual publishing is only allowed from main"
               exit 1
             fi
-            sleep 1
-          done
-          test "$ready" = "1" || { docker logs tgvd-test-amd64 >&2 || true; exit 1; }
-          curl -fsS http://127.0.0.1:18787/healthz
-          test "$(curl -sS -o /tmp/rpc.json -w '%{http_code}' \
-            -H 'content-type: application/json' \
-            -d '{"method":"login_state","params":[]}' \
-            http://127.0.0.1:18787/rpc)" = "401"
-          test "$(docker exec tgvd-test-amd64 awk '/^Uid:/{print $2}' /proc/1/status)" = "10001"
-          docker exec --user 10001 tgvd-test-amd64 python -c \
-            "from pathlib import Path; Path('/data/write-probe').write_text('ok')"
-          docker exec tgvd-test-amd64 test -f /data/.setup-token
+            git merge-base --is-ancestor "$SOURCE" origin/main
+          fi
+          python3 -m tools.container_release tags "$version" >/dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  validate-arm64:
+  validate:
     needs: preflight
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      receipt_hash: ${{ steps.seal.outputs.receipt_hash }}
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: ${{ needs.preflight.outputs.sha }}
-
+          path: source
+          persist-credentials: false
+      - name: Verify locked source
+        env:
+          SOURCE: ${{ needs.preflight.outputs.sha }}
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE"
+          mkdir -p "$RUNNER_TEMP/bundle"
       - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build linux/arm64 image
-        uses: docker/build-push-action@v6
         with:
-          context: .
-          platforms: linux/arm64
-          load: true
-          tags: tg-video-downloader:test-arm64
-          cache-from: type=gha,scope=tgvd-arm64
-
-      # QEMU 运行验证：只证明 arm64 镜像可启动并完成健康检查，不等同于
-      # 原生 ARM 硬件验证；原生验证仍以 NAS 真机演练为准。
-      - name: Container smoke (arm64 via QEMU)
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build one OCI candidate
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_SUMMARY: "false"
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: source
+          platforms: linux/amd64,linux/arm64
+          outputs: type=oci,dest=${{ runner.temp }}/bundle/candidate.tar
+          provenance: true
+          sbom: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.preflight.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.preflight.outputs.version }}
+          build-args: |
+            TGDL_VERSION=${{ needs.preflight.outputs.version }}
+            TGDL_BUILD=${{ needs.preflight.outputs.short_sha }}
+          cache-from: type=gha,scope=tgvd-oci
+          cache-to: type=gha,mode=max,scope=tgvd-oci
+      - name: Test exact platform images and seal the handoff
+        id: seal
         shell: bash
+        env:
+          SOURCE: ${{ needs.preflight.outputs.sha }}
+          VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
-          docker volume rm tgvd-smoke-arm64 >/dev/null 2>&1 || true
-          cid=$(docker run -d --name tgvd-test-arm64 \
-            --platform linux/arm64 \
-            --user 10001:10001 \
-            --read-only --tmpfs /tmp:rw,size=64m \
-            --cap-drop ALL --security-opt no-new-privileges \
-            -v tgvd-smoke-arm64:/data -p 18788:8787 \
-            tg-video-downloader:test-arm64)
-          trap 'docker rm -f tgvd-test-arm64 >/dev/null 2>&1 || true; docker volume rm tgvd-smoke-arm64 >/dev/null 2>&1 || true' EXIT
-          ready=0
-          for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:18788/healthz >/dev/null; then ready=1; break; fi
-            if [ "$(docker inspect -f '{{.State.Running}}' tgvd-test-arm64)" != "true" ]; then
-              echo "arm64 container exited before becoming ready; logs:" >&2
-              docker logs tgvd-test-arm64 >&2 || true
-              exit 1
-            fi
-            sleep 1
-          done
-          test "$ready" = "1" || { docker logs tgvd-test-arm64 >&2 || true; exit 1; }
-          curl -fsS http://127.0.0.1:18788/healthz
-          test "$(docker exec tgvd-test-arm64 uname -m)" = "aarch64"
-          docker exec --user 10001 tgvd-test-arm64 python -c \
-            "from pathlib import Path; Path('/data/write-probe').write_text('ok')"
+          bundle="$RUNNER_TEMP/bundle"
+          bash tools/install_container_regctl.sh "$RUNNER_TEMP/regctl"
+          bash tools/check_container_promotion.sh "$RUNNER_TEMP/regctl" \
+            "$bundle/candidate.tar" "$VERSION" "$SOURCE" "$RUNNER_TEMP/identities.json"
+          python3 -m tools.container_release receipt "$bundle/candidate.tar" \
+            "$RUNNER_TEMP/identities.json" "$SOURCE" "$VERSION" > "$bundle/receipt.json"
+          printf 'receipt_hash=%s\n' "$(sha256sum "$bundle/receipt.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Upload tested OCI and receipt
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-oci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  rehearse:
+    needs: [preflight, validate]
+    if: needs.preflight.outputs.publish == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          merge-multiple: true  # Extract the single pinned artifact without its name directory.
+          path: ${{ runner.temp }}/bundle
+      - name: Promote and verify in an isolated local OCI layout
+        shell: bash
+        env:
+          RECEIPT: ${{ needs.validate.outputs.receipt_hash }}
+          SOURCE: ${{ needs.preflight.outputs.sha }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash tools/install_container_regctl.sh "$RUNNER_TEMP/regctl"
+          bash tools/promote_container.sh "$RUNNER_TEMP/regctl" "$RUNNER_TEMP/bundle" \
+            "$RECEIPT" "$SOURCE" "$VERSION" rehearse
 
   publish:
-    needs: [preflight, validate-amd64, validate-arm64]
-    if: needs.preflight.outputs.publish == 'true'
+    needs: [preflight, validate]
+    if: >-
+      needs.preflight.outputs.publish == 'true' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true))
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       packages: write
-    outputs:
-      tag: ${{ steps.target.outputs.tag }}
-      short_sha: ${{ steps.target.outputs.short_sha }}
+    concurrency:
+      group: container-live-publish
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.preflight.outputs.sha }}
-
-      - name: Record publish target
-        id: target
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="${{ needs.preflight.outputs.tag }}"
-          test -n "$tag" || { echo "::error::preflight 未解析出 tag，拒绝发布"; exit 1; }
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${{ needs.preflight.outputs.short_sha }}" >> "$GITHUB_OUTPUT"
-
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact_id }}
+          merge-multiple: true  # Extract the single pinned artifact without its name directory.
+          path: ${{ runner.temp }}/bundle
+      - name: Install pinned registry client
+        run: bash tools/install_container_regctl.sh "$RUNNER_TEMP/regctl"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 只打 Tag 本身，不再生成 dev / dev-<sha> 标签；正式版本不会附带开发标签。
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=${{ needs.preflight.outputs.tag }}
-
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            TGDL_VERSION=${{ needs.preflight.outputs.tag }}
-            TGDL_BUILD=${{ needs.preflight.outputs.short_sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
-          sbom: true
-
-      # 稳定版同时维护两个可移动标签，供 Watchtower / 在线更新使用；
-      # 版本 Tag 仍然不可变，所有标签指向同一份多架构 manifest。
-      - name: Alias stable and latest
-        if: ${{ !contains(needs.preflight.outputs.tag, '-') }}
+      - name: Publish and verify only the tested index
         shell: bash
         env:
-          TAG: ${{ needs.preflight.outputs.tag }}
+          RECEIPT: ${{ needs.validate.outputs.receipt_hash }}
+          SOURCE: ${{ needs.preflight.outputs.sha }}
+          VERSION: ${{ needs.preflight.outputs.tag }}
         run: |
-          set -euo pipefail
-          docker buildx imagetools create \
-            -t "${IMAGE}:stable" \
-            -t "${IMAGE}:latest" \
-            "${IMAGE}:${TAG}"
-
-  verify:
-    needs: publish
-    if: needs.publish.outputs.tag != ''
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 校验对象来自 publish 的真实输出，而不是 github.ref_name：
-      # 手动触发时 ref_name 是分支名，直接拼镜像标签会校验一个不存在的镜像。
-      - name: Verify manifest has amd64 and arm64
-        shell: bash
-        env:
-          TAG: ${{ needs.publish.outputs.tag }}
-        run: |
-          set -euo pipefail
-          tag="${TAG:?publish 未输出 tag，拒绝校验不存在的镜像}"
-          docker manifest inspect "${IMAGE}:${tag}" > /tmp/manifest.json
-          archs=$(jq -r '.manifests[].platform.architecture' /tmp/manifest.json | sort -u | tr '\n' ' ')
-          echo "architectures: ${archs}"
-          echo "$archs" | grep -qw amd64
-          echo "$archs" | grep -qw arm64
-
-      - name: Verify stable and latest aliases have amd64 and arm64
-        shell: bash
-        env:
-          TAG: ${{ needs.publish.outputs.tag }}
-        run: |
-          set -euo pipefail
-          tag="${TAG:?publish 未输出 tag，拒绝校验不存在的镜像}"
-          if [[ "$tag" == *-* ]]; then
-            echo "prerelease ${tag} 不检查 stable/latest 别名"
-            exit 0
-          fi
-          for alias in stable latest; do
-            docker manifest inspect "${IMAGE}:${alias}" > "/tmp/manifest-${alias}.json"
-            archs=$(jq -r '.manifests[].platform.architecture' "/tmp/manifest-${alias}.json" | sort -u | tr '\n' ' ')
-            echo "${alias} architectures: ${archs}"
-            echo "$archs" | grep -qw amd64
-            echo "$archs" | grep -qw arm64
-          done
-
-      - name: Verify published image reports the tag version and short SHA
-        shell: bash
-        env:
-          TAG: ${{ needs.publish.outputs.tag }}
-          SHORT_SHA: ${{ needs.publish.outputs.short_sha }}
-        run: |
-          set -euo pipefail
-          tag="${TAG:?publish 未输出 tag}"
-          short="${SHORT_SHA:?publish 未输出 short_sha}"
-          docker volume rm tgvd-verify-data >/dev/null 2>&1 || true
-          cid=$(docker run -d --name tgvd-verify \
-            --user 10001:10001 --read-only --tmpfs /tmp:rw,size=64m \
-            --cap-drop ALL --security-opt no-new-privileges \
-            -v tgvd-verify-data:/data -p 18789:8787 \
-            "${IMAGE}:${tag}")
-          trap 'docker rm -f tgvd-verify >/dev/null 2>&1 || true; docker volume rm tgvd-verify-data >/dev/null 2>&1 || true' EXIT
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:18789/healthz > /tmp/health.json; then break; fi
-            sleep 1
-          done
-          cat /tmp/health.json
-          jq -e --arg v "$tag" --arg b "$short" \
-            '.version == $v and .build == $b' /tmp/health.json >/dev/null
+          bash tools/promote_container.sh "$RUNNER_TEMP/regctl" "$RUNNER_TEMP/bundle" \
+            "$RECEIPT" "$SOURCE" "$VERSION" publish

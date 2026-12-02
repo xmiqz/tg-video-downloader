@@ -2,6 +2,8 @@
 import asyncio
 import random
 import re
+from collections.abc import Callable
+from typing import TypeGuard
 
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
 from tvd_download_errors import DeterministicDownloadError
@@ -138,7 +140,7 @@ def classify_download_error(exc, *, control_types, control_names, deterministic_
     return "transient"
 
 
-def valid_retries(v, *, minimum, maximum):
+def valid_retries(v: object, *, minimum: int, maximum: int) -> TypeGuard[int]:
     """retries 合法值：0..8 整数（bool 排除；float/str/越界均非法）。"""
     return (isinstance(v, int) and not isinstance(v, bool)
             and minimum <= v <= maximum)
@@ -155,7 +157,9 @@ def _exec_cap(tries) -> int:
     return max(2, tries)
 
 
-def resolve_retries(task, cfg=None, *, valid, default) -> int:
+def resolve_retries(
+    task: object, cfg: object = None, *, valid: Callable[[object], TypeGuard[int]], default: int
+) -> int:
     """T22 有效重试次数（总尝试次数上限；0=仅 1 次尝试由 download_one
     兑现）：params.retries 合法→其值；否则 cfg['retries']（tg_config
     可选键，仅读取无写入口）合法→其值；否则模块常量 RETRIES(=3)。

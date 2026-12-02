@@ -79,7 +79,9 @@ def test_windows_release_build_installs_qr_renderer():
     yaml = pytest.importorskip("yaml")
     steps = yaml.safe_load(_read(BUILD))["jobs"]["build"]["steps"]
     install = next(step for step in steps if step.get("name") == "Install deps (Windows GUI)")
-    assert "segno>=1.6,<2" in shlex.split(install["run"]), (
+    assert "requirements-desktop-windows-lock.txt" in shlex.split(install["run"])
+    lock = ROOT / "requirements-desktop-windows-lock.txt"
+    assert re.search(r"^segno==1[.]\d+[^ \n]* ", _read(lock), re.M), (
         "Windows GUI 发布构建必须安装扫码登录所需的 segno")
 
 
@@ -94,90 +96,62 @@ def test_container_release_tag_pattern_covers_every_major():
         "桌面端与 Docker 的 Tag 触发范围必须一致")
 
 
-def test_container_publish_depends_on_both_validations():
-    text = _read(CONTAINER)
-    assert re.search(r"validate-amd64:", text), "缺少 amd64 验证 job"
-    assert re.search(r"validate-arm64:", text), "缺少 arm64 验证 job"
-    assert re.search(
-        r"needs:\s*\[\s*preflight\s*,\s*validate-amd64\s*,\s*validate-arm64\s*\]",
-        text), "publish 必须在 preflight 与双架构验证都通过后才执行"
-    assert re.search(r"verify:\s*\n\s*needs:\s*publish", text), (
-        "发布后必须有 verify job 校验 manifest 与版本号")
-    assert re.search(r"publish:\s*\n\s*needs:[^\n]*\n\s*if:\s*needs\.preflight\.outputs\.publish == 'true'", text), (
-        "publish 必须由 preflight 的 publish 输出显式放行")
+def _container_workflow():
+    yaml = pytest.importorskip("yaml")
+    return yaml.safe_load(_read(CONTAINER))
 
 
-def test_container_dispatch_defaults_to_validate_only():
-    text = _read(CONTAINER)
-    publish_input = re.search(
-        r"      publish:\n(?:.*\n)*?        default: false\n", text)
-    assert publish_input, "workflow_dispatch 的 publish 输入必须默认 false"
-    assert "INPUT_PUBLISH" in text and "--publish" in text, (
-        "手动触发的 publish 开关必须显式传给 preflight")
-    assert "tools/release_preflight.py" in text, (
-        "container 必须使用带单元测试的 preflight 规则")
+def test_container_builds_once_and_hands_off_only_after_both_platforms_pass():
+    workflow = _container_workflow()
+    jobs = workflow["jobs"]
+    assert jobs["validate"]["needs"] == "preflight"
+    for name in ("publish", "rehearse"):
+        assert jobs[name]["needs"] == ["preflight", "validate"]
+        download = next(step for step in jobs[name]["steps"]
+                        if step.get("uses", "").startswith("actions/download-artifact@"))
+        assert download["with"]["artifact-ids"] == "${{ needs.validate.outputs.artifact_id }}"
+        assert "run-id" not in download["with"]
+        assert download["with"]["merge-multiple"] is True  # ID selection otherwise adds a directory.
+    builds = [(job, step) for job, data in jobs.items() for step in data["steps"]
+              if step.get("uses", "").startswith("docker/build-push-action@")]
+    assert len(builds) == 1 and builds[0][0] == "validate"
+    inputs = builds[0][1]["with"]
+    assert inputs["platforms"] == "linux/amd64,linux/arm64"
+    assert inputs["outputs"].startswith("type=oci,")
+    assert "push" not in inputs and "load" not in inputs
+    assert "TGDL_BUILD=${{ needs.preflight.outputs.short_sha }}" in inputs["build-args"]
+    steps = jobs["validate"]["steps"]
+    smoke = next(i for i, step in enumerate(steps)
+                 if "tools/check_container_promotion.sh" in step.get("run", ""))
+    upload = next(i for i, step in enumerate(steps)
+                  if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert smoke < upload
+    assert "for arch in amd64 arm64" in _read(ROOT / "tools/check_container_promotion.sh")
 
 
-def test_container_verify_uses_publish_output_not_ref_name():
-    text = _read(CONTAINER)
-    assert text.count("TAG: ${{ needs.publish.outputs.tag }}") == 3, (
-        "verify 的三步都必须使用 publish 输出的真实 tag")
-    assert "GITHUB_REF_NAME" not in text.split("verify:", 1)[1], (
-        "verify 不得再用 github.ref_name 拼镜像标签")
-    assert "${TAG:?publish 未输出 tag" in text, (
-        "tag 为空时必须直接失败，而不是校验不存在的镜像")
-
-
-def test_container_publishes_stable_and_latest_aliases_for_stable_releases():
-    text = _read(CONTAINER)
-    alias_step = re.search(
-        r"      - name: Alias stable and latest\n"
-        r"(?:.*\n)*?"
-        r"          docker buildx imagetools create \\\n"
-        r"            -t \"\$\{IMAGE\}:stable\" \\\n"
-        r"            -t \"\$\{IMAGE\}:latest\" \\\n"
-        r"            \"\$\{IMAGE\}:\$\{TAG\}\"\n",
-        text)
-    assert alias_step, "publish 阶段缺少 stable/latest 多架构 alias 步骤"
-    block = alias_step.group(0)
-    assert (
-        "if: ${{ !contains(needs.preflight.outputs.tag, '-') }}" in block
-    ), "stable/latest 只能在非 prerelease Tag 时创建"
-    assert "TAG: ${{ needs.preflight.outputs.tag }}" in block, (
-        "alias 必须指向 preflight 解析出的正式版本 Tag")
-    assert "type=sha" not in text, "正式发布不得重新引入 type=sha"
-
-
-def test_container_verify_checks_stable_and_latest_aliases():
-    text = _read(CONTAINER)
-    verify = text.split("\n  verify:\n", 1)[1]
-    assert (
-        "Verify stable and latest aliases have amd64 and arm64" in verify
-    ), "verify 阶段缺少 stable/latest 别名校验"
-    assert 'docker manifest inspect "${IMAGE}:${alias}"' in verify, (
-        "必须对 stable/latest 分别执行 docker manifest inspect")
-    assert 'for alias in stable latest; do' in verify, (
-        "stable/latest 必须逐一校验")
-    alias_block = re.search(
-        r"for alias in stable latest; do\n(?:.*\n)*?          done\n", verify)
-    assert alias_block, "stable/latest 架构校验必须是完整的循环"
-    assert "grep -qw amd64" in alias_block.group(0), (
-        "别名循环必须校验 amd64 架构")
-    assert "grep -qw arm64" in alias_block.group(0), (
-        "别名循环必须校验 arm64 架构")
-    assert verify.count("grep -qw amd64") >= 2, (
-        "verify 必须同时校验版本 Tag 与稳定别名的 amd64 架构")
-    assert verify.count("grep -qw arm64") >= 2, (
-        "verify 必须同时校验版本 Tag 与稳定别名的 arm64 架构")
-
-
-def test_container_does_not_tag_dev_sha_on_release_tags():
-    text = _read(CONTAINER)
-    assert "type=sha" not in text, "正式发布不再生成 dev-<sha> 标签"
-    assert "type=raw,value=${{ needs.preflight.outputs.tag }}" in text, (
-        "镜像标签必须来自 preflight 解析出的正式 Tag")
-    assert "TGDL_BUILD=${{ needs.preflight.outputs.short_sha }}" in text, (
-        "镜像构建号必须使用与桌面端一致的 7 位短 SHA")
+def test_container_registry_write_is_isolated_and_explicit():
+    from tools.release_preflight import plan_container
+    workflow = _container_workflow()
+    triggers = workflow.get("on", workflow.get(True))
+    assert "pull_request_target" not in triggers
+    assert triggers["workflow_dispatch"]["inputs"]["publish"]["default"] is False
+    assert not plan_container("pull_request", publish=True, release_tag="v3.0.0").publish
+    assert not plan_container("workflow_dispatch", release_tag="v3.0.0").publish
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    assert jobs["rehearse"]["if"] == "needs.preflight.outputs.publish == 'false'"
+    live = jobs["publish"]
+    for requirement in ("needs.preflight.outputs.publish == 'true'", "refs/tags/v",
+                        "github.ref == 'refs/heads/main'", "inputs.publish == true"):
+        assert requirement in live["if"]
+    assert live["permissions"] == {"contents": "read", "packages": "write"}
+    for job, data in jobs.items():
+        if job != "publish":
+            assert data.get("permissions", workflow["permissions"]) == {"contents": "read"}
+            assert not any("login-action" in step.get("uses", "") for step in data["steps"])
+    assert live["steps"][-1]["env"]["VERSION"] == "${{ needs.preflight.outputs.tag }}"
+    assert "needs.validate.outputs.receipt_hash" in live["steps"][-1]["env"]["RECEIPT"]
+    assert 'git ls-remote --exit-code origin' in _read(ROOT / "tools/promote_container.sh")
 
 
 def test_build_locks_source_commit_from_preflight():
@@ -245,10 +219,13 @@ def test_build_release_runs_are_serialized_per_tag():
 def test_container_release_runs_are_serialized_per_tag():
     text = _read(CONTAINER)
     assert (
-        "group: ${{ github.event_name == 'pull_request' && "
+        "group: container-${{ github.event_name == 'pull_request' && "
         "format('pr-{0}', github.ref) || "
         "format('release-{0}', inputs.tag || github.ref_name) }}"
     ) in text, "container 缺少按 Tag 串行的并发组"
+    assert _container_workflow()["jobs"]["publish"]["concurrency"] == {
+        "group": "container-live-publish", "cancel-in-progress": False
+    }
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in text, (
         "只有 PR 验证可以取消旧运行，正式发布不得被取消")
 
@@ -287,8 +264,9 @@ def test_container_preflight_maps_release_tag_output():
 
 def test_compose_default_image_matches_current_stable():
     text = _read(COMPOSE)
-    assert "ghcr.io/xmiqz/tg-video-downloader:v2.7.2" in text, (
-        "compose 默认镜像必须指向当前稳定版 v2.7.2")
+    stable = re.search(r"^## \[([0-9]+\.[0-9]+\.[0-9]+)\]", _read(ROOT / "CHANGELOG.md"), re.M)
+    assert stable and f"ghcr.io/xmiqz/tg-video-downloader:v{stable.group(1)}" in text, (
+        "compose 默认镜像必须指向更新日志的当前稳定版")
     assert ":latest" not in text
 
 
@@ -311,3 +289,11 @@ def test_packaging_pr_validation_covers_direct_inputs(workflow_path, changed_fil
     globs = triggers["pull_request"]["paths"]
     for name in changed_files:
         assert any(fnmatch.fnmatchcase(name, glob) for glob in globs), name
+
+def test_tag_release_requires_versioned_notes_and_exact_asset_list():
+    text = _read(BUILD)
+    assert 'notes_file="release-notes/${TAG}.md"' in text
+    assert 'test -s "$notes_file"' in text
+    assert '--notes-file "$notes_file"' in text
+    assert '"${FILES[@]##*/}" | LC_ALL=C sort' in text
+    assert (ROOT / "release-notes" / "v3.0.0.md").is_file()

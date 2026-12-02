@@ -1,0 +1,3 @@
+-r requirements-server.txt
+PyInstaller>=6
+certifi>=2026.11.20

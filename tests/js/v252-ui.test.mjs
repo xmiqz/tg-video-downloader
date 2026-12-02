@@ -16,10 +16,10 @@ test("v2.5.2 login has an independent scrim and a dense reading card", async () 
   assert.match(css, /\.lg-view::before\s*\{[\s\S]*pointer-events:\s*none/,
     "scrim 不得接收业务点击");
   assert.match(css,
-    /html body \.lg-view \.u-card\.lg-login-card[\s\S]*rgba\(24, 27, 40, \.82\)[\s\S]*blur\(34px\)/,
+    /html body \.lg-view \.u-card\.lg-card:is\(\.lg-login-card, \.lg-account\)[\s\S]*rgba\(24, 27, 40, \.82\)[\s\S]*blur\(34px\)/,
     "登录卡需要跨主题的 v2.5.1 移动端毛玻璃卡面");
   assert.match(css,
-    /html body \.lg-view \.u-card\.lg-login-card[\s\S]*--color-text:\s*#f2f5ff\s*!important[\s\S]*--color-text-strong:\s*#ffffff\s*!important/,
+    /html body \.lg-view \.u-card\.lg-card:is\(\.lg-login-card, \.lg-account\)[\s\S]*--color-text:\s*#f2f5ff\s*!important[\s\S]*--color-text-strong:\s*#ffffff\s*!important/,
     "静态亮下登录卡正文必须固定浅墨，不能继承亮主题深墨");
 });
 
