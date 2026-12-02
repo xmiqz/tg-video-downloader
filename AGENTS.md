@@ -68,3 +68,9 @@ docker compose config       # 涉及 Compose 时
 - `.github/workflows/build.yml`：Tag 触发的多平台桌面构建与 Release。
 - `.github/workflows/container.yml`：Docker 验证、GHCR 发布与发布后校验。
 - `tools/release_preflight.py`：两条发布工作流共用的 Tag / 源码一致性校验。
+
+## 8. 公开仓库隐私
+
+- 此仓库及其 Issue、PR、Release、Action 日志和产物均按公开处理。设备部署手册、运维记录和实机验收原件放在私有位置，不提交到公开仓库。
+- 提交前检查文档、配置、截图及其元数据、日志和归档。只用合成数据与明确的占位符，不公开内网地址、主机名、账号、用户目录、NAS 挂载细节、会话、二维码或凭据。
+- 若发现已公开的敏感信息，不在公共讨论或修复说明中复述原值。先缩小暴露范围，再由维护者决定历史、标签及外部缓存如何处理。
