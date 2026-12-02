@@ -109,6 +109,7 @@ def test_container_builds_once_and_hands_off_only_after_both_platforms_pass():
                         if step.get("uses", "").startswith("actions/download-artifact@"))
         assert download["with"]["artifact-ids"] == "${{ needs.validate.outputs.artifact_id }}"
         assert "run-id" not in download["with"]
+        assert download["with"]["merge-multiple"] is True  # ID selection otherwise adds a directory.
     builds = [(job, step) for job, data in jobs.items() for step in data["steps"]
               if step.get("uses", "").startswith("docker/build-push-action@")]
     assert len(builds) == 1 and builds[0][0] == "validate"
