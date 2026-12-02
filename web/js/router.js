@@ -1,3 +1,4 @@
+import { installWallpaperMaterial } from "./wallpaper-material.js";
 // ============================================================
 // router.js — T8 v2.2 新壳路由与响应式应用外壳（全版地基）
 //
@@ -678,19 +679,25 @@ export async function boot() {
       }
     } catch (e) { forceGlassRepaint(); }
   }
+  let wallpaperMaterial = null;
   win._setBackdrop = function (url, backendLum) {
     // A native liquid capture can arrive after the user has switched to the
     // daily-wallpaper theme. Never let that stale event replace the static
     // Bing image or its brightness classification.
     const isWallpaperAsset = typeof url === "string"
       && /\/wallpaper\//.test(url);
-    if (doc.documentElement.getAttribute("data-theme") === "wallpaper"
+    if (url && doc.documentElement.getAttribute("data-theme") === "wallpaper"
         && !doc.documentElement.classList.contains("liquid")
         && !isWallpaperAsset) {
       return;
     }
     backdropEl.style.backgroundImage = url ? 'url("' + url + '")' : "";
-    if (isWallpaperAsset) repaintAfterImage(url);
+    if (isWallpaperAsset) {
+      repaintAfterImage(url);
+      if (wallpaperMaterial) wallpaperMaterial(url);
+    } else if (wallpaperMaterial) {
+      wallpaperMaterial("");
+    }
     if (!url || !themeNeedsLum()) {
       doc.documentElement.removeAttribute("data-lum");
       lumLastUrl = "";
@@ -744,6 +751,7 @@ export async function boot() {
 
   const root = buildShellDom();
   doc.body.appendChild(root);
+  wallpaperMaterial = installWallpaperMaterial(win, doc, backdropEl);
   // 壁纸主题的图片依赖 #sh-backdrop，必须在壳 DOM 之后才拉取
   if (wallpaperPending) {
     wallpaperPending = false;
