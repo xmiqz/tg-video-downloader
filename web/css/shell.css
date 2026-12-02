@@ -88,13 +88,12 @@ html[data-theme="wallpaper"] .sh-ambient { display: none; }
 html[data-theme="wallpaper"] #sh-backdrop::after {
   background: linear-gradient(180deg, rgba(8, 10, 18, .10), rgba(8, 10, 18, .26));
 }
-/* 壁纸档一律不取景模糊（桌面/平板/手机同口径）：blur 会把卡外亮部从边缘
+/* 壁纸普通内容面不取景模糊（导航全屏过渡单独处理）：blur 会把卡外亮部从边缘
    拉进卡面，形成用户反复点名的「左缘高光条/毛玻璃条」；平板布局在 <1024
    仍走这条基础规则，所以这里直接收成 saturate/contrast（无色散卷积核）。
    磨砂底改由 tokens 的 --glass-card-bg 承担（暗壁纸 .68/.54、亮壁纸近不透白）。 */
 html[data-theme="wallpaper"] .sh-side,
 html[data-theme="wallpaper"] .sh-bar-mat,
-html[data-theme="wallpaper"] .sh-drawer,
 html[data-theme="wallpaper"] .u-card,
 html[data-theme="wallpaper"] .tk-card,
 html[data-theme="wallpaper"] .st-card,
@@ -105,19 +104,6 @@ html[data-theme="wallpaper"] .ac-group-head,
 html[data-theme="wallpaper"] .sh-bottombar {
   -webkit-backdrop-filter: saturate(175%) contrast(1.1);
   backdrop-filter: saturate(175%) contrast(1.1);
-}
-/* 抽屉在壁纸下必须自成一层；不用实底（用户：实底不好看），改用登录卡同款
-   「深色压底 + 大半径羽化模糊」：既把后方页面压下去，又保留玻璃的通透。 */
-html[data-theme="wallpaper"] .sh-drawer {
-  background: linear-gradient(155deg,
-    rgba(24, 27, 40, .84) 0%,
-    rgba(18, 21, 33, .88) 60%,
-    rgba(14, 17, 27, .92) 100%);
-  -webkit-backdrop-filter: blur(34px) saturate(150%);
-  backdrop-filter: blur(34px) saturate(150%);
-}
-html[data-theme="wallpaper"] .sh-drawer-mask {
-  background: rgba(8, 10, 18, .46);
 }
 /* T68 修（≥1024 桌面）：卡缘渗入亮带（用户实拍多次点名的「卡片左缘毛玻璃条」）。
    机理：壁纸图里跨过（或紧贴）面板边缘的竖向亮内容——照片里的亮缝、窗外的
@@ -135,7 +121,6 @@ html[data-theme="wallpaper"] .sh-drawer-mask {
      菲涅尔边缘 + 顶缘高光 + 投影」承担，文字可读性靠底材 alpha，不靠模糊。 */
   html[data-theme="wallpaper"] .sh-side,
   html[data-theme="wallpaper"] .sh-bar-mat,
-  html[data-theme="wallpaper"] .sh-drawer,
   html[data-theme="wallpaper"] .u-card,
   html[data-theme="wallpaper"] .tk-card,
   html[data-theme="wallpaper"] .st-card,
@@ -210,7 +195,7 @@ html.liquid #sh-frost { display: none; }   /* style.css:122 */
 /* liquid 卡片材质 = 预烘焙模糊帧（镜面渐变 + 内高光），禁实时
    backdrop-filter（2.1 style.css:65-71 口径）。清单 = 全部 backdrop-filter
    消费方（grep 核实），与 9.3 降级块同归零口径。 */
-html.liquid .sh-side, html.liquid .sh-bar-mat, html.liquid .sh-drawer,
+html.liquid .sh-side, html.liquid .sh-bar-mat,
 html.liquid .v22-ph-card, html.liquid .u-card, html.liquid .u-actionbar,
 html.liquid .u-overlay-mask, html.liquid .ac-ov-card, html.liquid .ac-bulk,
 html.liquid .ac-group, html.liquid .ac-card, html.liquid .tk-card,
@@ -706,45 +691,170 @@ html.liquid .ev-move-mask {
   will-change: transform;       /* 滚动跟随只走合成器 */
 }
 
-/* ---------- 7. 抽屉（<640，☰ 打开：brand/全导航/登录入口） ---------- */
+/* ---------- 7. 手机导航：轻量列表 + 底部悬浮快捷操作 ---------- */
 .sh-drawer-mask {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
-  background: var(--color-scrim);
+  background: rgba(8, 12, 21, .20);
+  opacity: 0;
+  transition: opacity 230ms ease;
+}
+.sh-drawer-mask.open { opacity: 1; }
+.sh-drawer-mask:not(.open) { pointer-events: none; }
+
+/* The glass stays in place. A feathered mask sweeps across it, so neither
+   the wallpaper nor the drawer geometry slides during the transition. */
+@property --drawer-reveal {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: -16%;
 }
 .sh-drawer {
+  --drawer-reveal: -16%;
+  --drawer-ink: #f4f7ff;
+  --drawer-muted: #c5cfde;
+  --drawer-line: rgba(222, 235, 255, .21);
+  --drawer-pill: rgba(220, 237, 255, .095);
+  --drawer-selected: rgba(154, 189, 244, .18);
+  --drawer-focus: #a5ccff;
+  --drawer-material: linear-gradient(155deg, rgba(27, 42, 62, .72), rgba(14, 22, 36, .82));
   position: fixed;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: min(78vw, 320px);
-  /* fix1 R3（std 评审 judgement 1）：显式 flex 纵轴容器——使
-     .sh-drawer-foot 的 margin-top:auto 真实钉底（块级容器中垂直
-     auto margin 恒计 0，foot 在内容不足时不贴底）。 */
+  inset: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   z-index: calc(var(--z-overlay) + 1);
-  padding: var(--space-4);
-  padding-top: max(var(--space-6), env(safe-area-inset-top));  /* 刘海内缩 */
-  transform: translateX(-100%);
-  transition: transform var(--dur-md) var(--ease-out);
-  background: var(--glass-sheet-bg);
-  -webkit-backdrop-filter: blur(var(--glass-sheet-blur)) saturate(var(--gl-sat));
-  backdrop-filter: blur(var(--glass-sheet-blur)) saturate(var(--gl-sat));
-  border-right: var(--line-1) solid var(--glass-sheet-border);
+  padding: max(18px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
+  color: var(--drawer-ink);
+  background: var(--drawer-material);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: blur(20px) saturate(145%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  --drawer-mask: linear-gradient(to right,
+    #000 calc(var(--drawer-reveal) - 15%), transparent calc(var(--drawer-reveal) + 15%));
+  -webkit-mask-image: var(--drawer-mask);
+  mask-image: var(--drawer-mask);
+  transition: --drawer-reveal 310ms cubic-bezier(.25, .62, .24, 1),
+              opacity 240ms ease, visibility 0s 310ms;
 }
-.sh-drawer.open { transform: none; }
-.sh-drawer-head { display: flex; align-items: center; gap: var(--space-3); padding-bottom: var(--space-4); }
-.sh-drawer .sh-nav-item { min-height: var(--space-14); } /* 抽屉行更高命中区（≥56px） */
+.sh-drawer.open {
+  --drawer-reveal: 116%;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: --drawer-reveal 370ms cubic-bezier(.19, .66, .24, 1),
+              opacity 140ms ease, visibility 0s;
+}
+.sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
+  filter: blur(4px);
+  transform: translateX(-9px);
+  transition: filter 240ms ease, transform 310ms cubic-bezier(.19, .66, .24, 1);
+}
+.sh-drawer.open :is(.sh-drawer-head, .sh-drawer-scroll) {
+  filter: none;
+  transform: none;
+}
+
+:root[data-theme="light"] .sh-drawer,
+:root[data-theme="wallpaper"][data-lum="bright"] .sh-drawer,
+:root.liquid[data-lum="bright"] .sh-drawer {
+  --drawer-ink: #182337;
+  --drawer-muted: #42526b;
+  --drawer-line: rgba(74, 103, 142, .20);
+  --drawer-pill: rgba(255, 255, 255, .54);
+  --drawer-selected: rgba(49, 109, 183, .14);
+  --drawer-focus: #175495;
+  --drawer-material: linear-gradient(155deg, rgba(250, 253, 255, .79), rgba(230, 240, 252, .72));
+}
+
+.sh-drawer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+.sh-drawer-head .sh-logo { width: 34px; height: 34px; border-radius: 10px; box-shadow: none; }
+.sh-drawer .sh-brand-name { flex: 1; color: inherit; font-size: 15px; font-weight: 650; }
+:root[data-theme="wallpaper"] .sh-drawer.sh-drawer :is(.sh-brand-name, .sh-nav-label) { text-shadow: none; }
+.sh-drawer .sh-nav-ico svg, .sh-drawer-close svg { width: 21px; height: 21px; display: block; flex: none; }
+.sh-drawer-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--drawer-muted);
+  cursor: pointer;
+}
+.sh-drawer-close:hover { background: var(--drawer-pill); }
+.sh-drawer-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.sh-drawer-caption {
+  color: var(--drawer-muted);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  margin: 2px 9px 6px;
+}
+.sh-drawer-nav { gap: 4px; }
+.sh-drawer .sh-nav-item { min-height: 48px; border-radius: 15px; color: var(--drawer-ink); }
+.sh-drawer .sh-nav-item:hover { background: var(--drawer-pill); }
+.sh-drawer .sh-nav-item.is-active {
+  background: var(--drawer-selected);
+  color: inherit;
+  font-weight: 650;
+  box-shadow: none;
+}
+.sh-drawer .sh-nav-ico { display: grid; place-items: center; width: 24px; color: inherit; }
+.sh-drawer-account { margin-top: 28px; }
+.sh-drawer-account .sh-me {
+  min-height: 52px;
+  padding: 4px 6px 4px 9px;
+  border-radius: 15px;
+}
+.sh-drawer-account .sh-me-avatar { width: 34px; height: 34px; color: #fff; }
+.sh-drawer-account .sh-me-user { color: var(--drawer-muted); }
+.sh-drawer-account .sh-me-logout {
+  width: 44px;
+  height: 44px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--drawer-muted);
+}
+.sh-drawer-account .sh-me-logout:hover { background: var(--drawer-pill); color: inherit; }
+
 .sh-drawer-foot {
-  margin-top: auto;
-  padding-top: var(--space-4);
-  border-top: var(--line-1) solid var(--glass-nav-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 14px;
+  flex: none;
 }
-/* T19b Q4：抽屉脚 me-box（头像/姓名/退出）留呼吸距 */
-.sh-drawer-foot .sh-me { padding: 6px 8px; }
+.sh-drawer-foot .sh-nav-item { border-radius: 999px; }
+.sh-drawer-foot [data-nav="new"] {
+  color: #fff;
+  font-weight: 650;
+  padding-inline: 15px;
+  background: linear-gradient(155deg, #0869c1, #0754a4);
+  border: 1px solid rgba(214, 239, 255, .23);
+  box-shadow: inset 0 1px 0 rgba(230, 248, 255, .16), 0 4px 14px rgba(0, 52, 120, .24);
+}
+.sh-drawer-foot [data-nav="new"]:hover,
+.sh-drawer-foot [data-nav="new"].is-active { color: #fff; background: #0754a4; }
+.sh-drawer-foot [data-nav="settings"] {
+  width: 48px;
+  justify-content: center;
+  padding: 0;
+  background: var(--drawer-pill);
+  border: 1px solid var(--drawer-line);
+}
+.sh-drawer-foot [data-nav="settings"] .sh-nav-label { display: none; }
+.sh-drawer :is(button, a, [role="button"]):focus-visible {
+  outline: 2px solid var(--drawer-focus);
+  outline-offset: -3px;
+}
 
 /* ---------- 8. 占位视图空态（六视图共用；T11–T16 逐个替换） ---------- */
 .v22-placeholder-view {
@@ -804,7 +914,8 @@ html.mat-repaint .u-card {
 /* 9.1 关折射动效（reduced-motion）：折射层整体淡出（保材质与虹彩） */
 #sh-root[data-v22-rm] .sh-lens { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .sh-drawer { transition: none; }
+  .sh-drawer, .sh-drawer-mask,
+  .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) { transition: none; }
   .sh-bar-fab, .sh-nav-item { transition: none; }
 }
 /* 9.2 折射滤镜能力缺失/JS 特性检测失败（data-v22-nolens）：仅关折射，材质保留 */
@@ -822,6 +933,7 @@ html.mat-repaint .u-card {
   background: var(--raw-solid);
 }
 #sh-root[data-v22-nofrost] .sh-lens { display: none; }
+#sh-root[data-v22-nofrost] .sh-drawer { background: var(--drawer-material), var(--raw-solid); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sh-lens { display: none; }
   .sh-bar-mat, .sh-side, .sh-drawer, .v22-ph-card {
@@ -976,8 +1088,7 @@ html.mat-repaint .u-card {
    重新加回（整屏高度的大面板代价最高）。 */
 html.liquid .sh-jobdock .job-card,
 html.liquid .sh-jobdock .job-dock-mini,
-html.liquid .sh-bottombar,
-html.liquid .sh-drawer {
+html.liquid .sh-bottombar {
   backdrop-filter: blur(20px) saturate(160%) !important;
   -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
 }

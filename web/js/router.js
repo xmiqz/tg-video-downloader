@@ -475,6 +475,22 @@ function navLinkHtml(name, label, ico) {
     ico + "</span><span class=\"sh-nav-label\">" + label + "</span></a>";
 }
 
+const DRAWER_ICONS = {
+  active: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 6h6"/>',
+  new: '<path d="M12 5v14M5 12h14"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.5 2.2 2 .9 1.9-1.2 2.8 2.8-1.2 1.9.9 2 2.1.5v3.9l-2.1.5-.9 2 1.2 1.9-2.8 2.8-1.9-1.2-2 .9-.5 2.1H10L9.5 22l-2-.9-1.9 1.2-2.8-2.8L4 17.6l-.9-2-2.1-.5v-3.9l2.1-.5.9-2L2.8 6.8 5.6 4l1.9 1.2 2-.9L10 3z" transform="translate(1.5 -.2) scale(.87)"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+};
+function drawerIcon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    DRAWER_ICONS[name] + '</svg>';
+}
+function drawerLink(it) {
+  return navLinkHtml(it.name, it.label, drawerIcon(it.name));
+}
+
 // 侧底/抽屉脚 me-box（T19a 布局对标：2.1 index.html:91-111）：me 主体
 // data-nav=login（委托开登录弹层），power 钮独立登出（boot 内监听，
 // stopPropagation）。T19b：双实例共用类钩子（抽屉脚同款承接，
@@ -496,12 +512,16 @@ function buildShellDom() {
   const root = document.createElement("div");
   root.id = "sh-root";
   const sideNav = NAV_ITEMS.map(function (it) { return navLinkHtml(it.name, it.label, it.ico); }).join("");
+  const drawerNav = NAV_ITEMS.filter(it => it.name !== "new" && it.name !== "settings")
+    .map(drawerLink).join("");
+  const drawerActions = NAV_ITEMS.filter(it => it.name === "new" || it.name === "settings")
+    .map(drawerLink).join("");
   // 手机悬浮底栏五槽（对齐参考图形态）：菜单（开抽屉）+ 四页签（含中央 FAB 化“新建”）。
   // IA 承接：旧壳侧栏四页签 active/tasks/new/settings + 侧底 me-box（登录）→
   // 四槽页签 + ☰ 抽屉（含登录/账号区）；登录不进底栏（模态态路由，T11 实现）。
   const barItems =
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" ' +
-    'aria-haspopup="true" aria-expanded="false"><span aria-hidden="true">☰</span></button>' +
+    'aria-haspopup="dialog" aria-controls="sh-drawer" aria-expanded="false"><span aria-hidden="true">☰</span></button>' +
     navLinkHtml("tasks", "任务库", "◈") +
     '<a class="sh-bar-fab" data-nav="new" href="#" aria-label="新建下载">' +
     '<span class="sh-nav-ico" aria-hidden="true">＋</span></a>' +
@@ -526,14 +546,18 @@ function buildShellDom() {
     '<div class="sh-side-foot">' + meBoxHtml() + "</div>" +
     "</aside>" +
     // 抽屉（<640 汉堡展开）
-    '<div class="sh-drawer-mask" id="sh-drawer-mask" hidden></div>' +
-    '<aside class="sh-drawer" id="sh-drawer" aria-label="导航抽屉" aria-hidden="true">' +
+    '<div class="sh-drawer-mask" id="sh-drawer-mask" aria-hidden="true"></div>' +
+    '<aside class="sh-drawer" id="sh-drawer" role="dialog" aria-modal="true" aria-label="导航抽屉" aria-hidden="true" inert>' +
     '<div class="sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
-    '<span class="sh-brand-name">视频下载器</span></div>' +
-    '<nav class="sh-drawer-nav">' + sideNav + "</nav>" +
-    // 抽屉脚同款 me-box（T19b：手机形态「边栏」与 2.1 侧底一致——
-    // 可见登录账号 + power 退出，替换旧「登录」链接）
-    '<div class="sh-drawer-foot">' + meBoxHtml() + "</div>" +
+    '<span class="sh-brand-name">视频下载器</span>' +
+    '<button class="sh-drawer-close" id="sh-drawer-close" type="button" aria-label="关闭导航">' +
+    drawerIcon("close") + '</button></div>' +
+    '<div class="sh-drawer-scroll">' +
+    '<p class="sh-drawer-caption">下载</p>' +
+    '<nav class="sh-drawer-nav" aria-label="下载导航">' + drawerNav + '</nav>' +
+    '<section class="sh-drawer-account" aria-label="Telegram 账号">' +
+    '<p class="sh-drawer-caption">Telegram 账号</p>' + meBoxHtml() + '</section></div>' +
+    '<nav class="sh-drawer-foot" aria-label="快捷操作">' + drawerActions + '</nav>' +
     "</aside>" +
     // 主内容（视图宿主）；guest-bar/boot-err 置顶（对齐 2.1 .main 首子：
     // 旧壳 index.html:117-119 guest-bar 在 #sheet 前、随内容滚动）
@@ -880,26 +904,46 @@ export async function boot() {
   const drawerEl = doc.getElementById("sh-drawer");
   const maskEl = doc.getElementById("sh-drawer-mask");
   const burger = doc.getElementById("sh-burger");
+  const drawerClose = doc.getElementById("sh-drawer-close");
   function openDrawer() {
+    drawerEl.removeAttribute("inert");
     drawerEl.setAttribute("aria-hidden", "false");
     drawerEl.classList.add("open");
-    maskEl.hidden = false;
+    maskEl.classList.add("open");
     burger.setAttribute("aria-expanded", "true");
+    drawerClose.focus({ preventScroll: true });
   }
   function closeDrawer() {
-    if (!drawerEl) return;
+    if (!drawerEl.classList.contains("open")) return;
+    if (drawerEl.contains(doc.activeElement)) burger.focus({ preventScroll: true });
+    drawerEl.setAttribute("inert", "");
     drawerEl.setAttribute("aria-hidden", "true");
     drawerEl.classList.remove("open");
-    if (maskEl) maskEl.hidden = true;
-    if (burger) burger.setAttribute("aria-expanded", "false");
+    maskEl.classList.remove("open");
+    burger.setAttribute("aria-expanded", "false");
   }
   burger.addEventListener("click", function () {
     if (drawerEl.classList.contains("open")) closeDrawer();
     else openDrawer();
   });
   maskEl.addEventListener("click", closeDrawer);
+  drawerClose.addEventListener("click", closeDrawer);
   doc.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeDrawer();
+    if (!drawerEl.classList.contains("open") || e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeDrawer();
+    } else if (e.key === "Tab") {
+      const controls = Array.from(drawerEl.querySelectorAll(
+        "a[href], button:not([disabled]), [tabindex='0']"
+      )).filter(el => !el.hidden && el.getClientRects().length > 0);
+      if (!controls.length) return;
+      const index = controls.indexOf(doc.activeElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === controls.length - 1)) {
+        e.preventDefault();
+        controls[e.shiftKey ? controls.length - 1 : 0].focus();
+      }
+    }
   });
 
   // 首次断点形态同步（syncForm 依赖 closeDrawer/refreshLens；其内部引用的
@@ -916,6 +960,10 @@ export async function boot() {
     root.querySelectorAll("[data-nav]").forEach(function (el) {
       const nm = el.getAttribute("data-nav");
       el.classList.toggle("is-active", nm === name);
+      if (el.tagName === "A" && drawerEl.contains(el)) {
+        if (nm === name) el.setAttribute("aria-current", "page");
+        else el.removeAttribute("aria-current");
+      }
       el.setAttribute("href", String(navHref(nm)));
     });
     syncBarThumb(name);

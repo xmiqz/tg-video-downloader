@@ -210,7 +210,7 @@ html body textarea {
 }
 
 /* nav: persistent chrome */
-html body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+html body :is(.sh-side, .sh-bar-mat) {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -582,7 +582,7 @@ html body :is(
 }
 
 /* liquid is a performance fallback, not a different visual language. */
-html.liquid body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+html.liquid body :is(.sh-side, .sh-bar-mat) {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -1019,7 +1019,7 @@ html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html body :is(.sh-side, .sh-drawer, .sh-bar-mat) {
+  html body :is(.sh-side, .sh-bar-mat) {
     background: var(--tvg-glass-nav-solid) !important;
   }
   html body :is(

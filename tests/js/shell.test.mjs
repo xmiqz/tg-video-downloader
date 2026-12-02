@@ -77,9 +77,14 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
   const nav = navItems();
   deep(nav, ["active", "tasks", "new", "settings"], "NAV_ITEMS 四页签且顺序冻结");
 
-  // 侧栏与抽屉共用同一 sideNav（NAV_ITEMS.map 生成一次）
-  const sideNavUses = (SHELL.match(/\+\s*sideNav\s*\+/g) || []).length;
-  eq(sideNavUses, 2, "sideNav 被侧栏与抽屉各引用一次（同一集合）");
+  // Mobile keeps the four routes, but puts New and Settings in a separate dock.
+  eq((SHELL.match(/\+\s*sideNav\s*\+/g) || []).length, 1, "desktop still uses sideNav");
+  ok(/sh-drawer-nav[^\n]*\+ drawerNav/.test(SHELL), "drawer list contains the main routes");
+  ok(/sh-drawer-foot[^\n]*\+ drawerActions/.test(SHELL), "drawer footer contains the quick actions");
+  ok(/const drawerNav = NAV_ITEMS\.filter\(it => it\.name !== "new" && it\.name !== "settings"\)/.test(SHELL),
+    "drawer list excludes New and Settings");
+  ok(/const drawerActions = NAV_ITEMS\.filter\(it => it\.name === "new" \|\| it\.name === "settings"\)/.test(SHELL),
+    "drawer footer uses New and Settings from the same route definitions");
 
   // 静态 data-nav 字面量（底栏 FAB + me-box 登录）；排除 navLinkHtml 的拼接模板
   const literals = [...SHELL.matchAll(/data-nav="([^"'+]+)"/g)].map((x) => x[1]);
@@ -172,4 +177,14 @@ test("TR3-D 引导顺序与页面契约", () => {
 
 after(() => {
   console.log("TR3 结论：PASS（" + N + " 项；静态源码/CSS 契约，非运行时 DOM）");
+});
+
+
+test("mobile drawer remains a live glass layer with reduced-motion support", () => {
+  ok(/class="sh-drawer"[^\n]+role="dialog"[^\n]+\binert/.test(SHELL), "closed dialog is inert");
+  ok(/aria-controls="sh-drawer"/.test(SHELL), "menu identifies its drawer");
+  ok(/\.sh-drawer\s*\{[\s\S]*?backdrop-filter:\s*blur/.test(SHELL_CSS), "drawer uses translucent glass");
+  ok(/@property --drawer-reveal/.test(SHELL_CSS), "sweep progress can interpolate");
+  ok(/--drawer-mask:\s*linear-gradient\(to right/.test(SHELL_CSS), "sweep feathers from left to right");
+  ok(/\.sh-drawer, \.sh-drawer-mask,[\s\S]*?transition:\s*none/.test(SHELL_CSS), "reduced motion applies to panel and scrim");
 });
