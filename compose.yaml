@@ -1,6 +1,6 @@
 services:
   tg-video-downloader:
-    image: ${TGVD_IMAGE:-ghcr.io/xmiqz/tg-video-downloader:v2.7.2}
+    image: ${TGVD_IMAGE:-ghcr.io/xmiqz/tg-video-downloader:v3.0.0}
     container_name: tg-video-downloader
     restart: unless-stopped
     # Fixed unprivileged uid/gid, matching the image's /data owner. The named
@@ -23,9 +23,8 @@ services:
     volumes:
       # Default: named volume (compatible with existing installs; the image's
       # /data owner 10001:10001 is inherited, so no manual chown is needed).
-      # NAS layout: keep app data in a plain host directory next to the
-      # container name, e.g. /volume1/docker/tg-video-downloader/data, and set
-      # TGVD_DATA_DIR to that absolute path. A host bind mount must be owned by
+      # To use a host bind mount, set TGVD_DATA_DIR to your chosen absolute
+      # directory. A host bind mount must be owned by
       # 10001:10001 first, otherwise the container (uid 10001, cap_drop ALL)
       # cannot create /data/downloads and exits with Permission denied.
       - ${TGVD_DATA_DIR:-tgvd-data}:/data

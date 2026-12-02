@@ -240,6 +240,7 @@ function edRender() {
     const checked = state.selected.has(k);
     const isOpen = state.expanded.has(k);
     const [stText, stCls] = STATUS_LABEL[ti.status] || [ti.status, ""];
+    const restoreSkipped = ti.status === "skipped";
     const text = ti.text || "";
     // T61c：reply/album/fwd 外部命中时正文为空，退用引用文本，避免空列
     const ref = String(ti.ref_text || "");
@@ -264,8 +265,8 @@ function edRender() {
         <td class="c-act">
           <button class="mini-action" title="打开本地文件"
             onclick="edOpenFile('${esc(k)}')">文件</button>
-          <button class="mini-action" title="标记跳过"
-            onclick="edOneStatus('${esc(k)}','skipped')">跳过</button>
+          <button class="mini-action" title="${restoreSkipped ? "恢复为未下载" : "标记跳过"}"
+            onclick="edOneStatus('${esc(k)}','${restoreSkipped ? "pending" : "skipped"}')">${restoreSkipped ? "恢复" : "跳过"}</button>
           <button class="mini-action danger" title="从清单移除"
             onclick="edOneRemove('${esc(k)}')">移除</button>
         </td>

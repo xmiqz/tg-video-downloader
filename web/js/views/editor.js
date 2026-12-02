@@ -503,6 +503,7 @@ function render() {
     const checked = state.selected.has(k);
     const isOpen = state.expanded.has(k);
     const st = statusLabel(ti.status);
+    const restoreSkipped = ti.status === "skipped";
     const text = ti.text || "";
     // T61c：reply/album/fwd 外部命中时正文为空，单元格退用引用文本
     const ref = String(ti.ref_text || "");
@@ -549,9 +550,10 @@ function render() {
           onclick: function () { openFile(k); },
         }),
         el("button", {
-          class: "u-btn u-btn--ghost ev-sm", type: "button", text: "跳过",
-          title: "标记跳过",
-          onclick: function () { oneStatus(k, "skipped"); },
+          class: "u-btn u-btn--ghost ev-sm", type: "button",
+          text: restoreSkipped ? "恢复" : "跳过",
+          title: restoreSkipped ? "恢复为未下载" : "标记跳过",
+          onclick: function () { oneStatus(k, restoreSkipped ? "pending" : "skipped"); },
         }),
         el("button", {
           class: "u-btn u-btn--ghost ev-sm ev-danger", type: "button", text: "移除",

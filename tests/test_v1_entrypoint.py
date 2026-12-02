@@ -169,7 +169,7 @@ def test_tr11_dockerfile_keeps_hardening_flags():
     dockerfile = (ENTRYPOINT.parent / "Dockerfile").read_text(encoding="utf-8")
     compose = (ENTRYPOINT.parent / "compose.yaml").read_text(encoding="utf-8")
     assert "HEALTHCHECK" in dockerfile
-    assert "USER" not in dockerfile.split("FROM python:3.12-slim AS runtime")[1]
+    assert "USER" not in dockerfile.split(" AS runtime\n", 1)[1]
     assert "read_only: true" in compose
     assert "no-new-privileges:true" in compose
     assert "cap_drop:" in compose

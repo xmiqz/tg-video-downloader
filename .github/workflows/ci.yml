@@ -34,14 +34,21 @@ jobs:
           # pyproject.toml. This repo has neither, so without an explicit path
           # the action fails before any test runs with
           # "No file in ... matched to [**/requirements.txt or **/pyproject.toml]".
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: |
+            requirements-build-tools-lock.txt
+            requirements-ci-lock.txt
 
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Install
-        run: python -m pip install -r requirements-dev.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-ci-lock.txt
+          python -m pip check
 
       - name: Compile
         run: python -m py_compile server_app.py server_auth.py server_config.py gui.py tg_video_dl.py docker-entrypoint.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py

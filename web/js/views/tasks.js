@@ -476,17 +476,28 @@ function buildDom() {
 // ============================================================
 // 列表加载与渲染（app.js:1679-1735 renderTasks 等价）
 // ============================================================
+let taskSummaryRequest = null;
+
+export function readTaskSummaries() {
+  // The drawer and library can mount together; share only a pending read, never stale data.
+  if (taskSummaryRequest) return taskSummaryRequest;
+  taskSummaryRequest = ensureApi().then(async function (ready) {
+    if (!ready) throw new Error("bridge not ready");
+    const tasks = await window.pywebview.api.list_tasks();
+    if (!Array.isArray(tasks)) throw new Error("返回数据异常");
+    return tasks;
+  }).finally(function () { taskSummaryRequest = null; });
+  return taskSummaryRequest;
+}
+
 async function loadTasks() {
   if (!refs) return;
   let tasks;
   try {
-    const ready = await ensureApi();            // 布尔就绪，非桥对象
-    if (!ready) throw new Error("bridge not ready");
-    tasks = await window.pywebview.api.list_tasks(); // 同步直调（旧壳 app.js:5）
+    tasks = await readTaskSummaries();
   } catch (e) {
     return showTaskListError(e);
   }
-  if (!Array.isArray(tasks)) return showTaskListError("返回数据异常"); // app.js:1686
   tasksCache = tasks;
   renderTasks();
 }
@@ -871,24 +882,27 @@ function destroyConfirm() {
 // ============================================================
 
 // app.js:1825-1862 openSheet（get_task → files → 渲染 → 轮询）
-async function openSheet(taskId) {
+export async function openSheet(taskId, isCurrent = () => true) {
   let r;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
     r = await window.pywebview.api.get_task(taskId);   // 同步直调
   } catch (e) {
-    return toast("error", "打开任务详情失败", (e && e.message) || String(e)); // app.js:1830
+    if (isCurrent()) toast("error", "打开任务详情失败", (e && e.message) || String(e)); // app.js:1830
+    return;
   }
+  if (!isCurrent()) return;
   if (!r || !r.ok) {
     return toast("error", "打开任务详情失败", (r && r.error) || "任务读取失败"); // app.js:1833
   }
+  let headless = false;
   try {
     const settings = await window.pywebview.api.get_settings();
-    sheet.headless = !!(settings && settings.mode === "headless");
-  } catch (e) {
-    sheet.headless = false;
-  }
+    headless = !!(settings && settings.mode === "headless");
+  } catch (e) { /* desktop fallback */ }
+  if (!isCurrent()) return;
+  sheet.headless = headless;
   sheet.taskId = taskId;
   sheet.task = r.task;
   sheet.counts = r.counts;

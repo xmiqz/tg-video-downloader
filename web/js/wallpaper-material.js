@@ -14,7 +14,7 @@ export function wallpaperGlass(samples, light, kind = "panel") {
   const color = mean.map(v => Math.round(light
     ? smooth(246 + (v - center) * .23, 226, 254)
     : smooth(22 + (v - center) * .22, 11, 43)));
-  const base = kind === "chrome" ? .27 : kind === "caption" ? .18 : .34;
+  const base = kind === "chrome" ? .27 : .34;
   const incoming = quantile(points, light ? .08 : .92);
   const tint = level(color);
   const target = light ? 170 : 78;
@@ -33,10 +33,33 @@ export function coverPoint(x, y, width, height, imageW, imageH) {
   ];
 }
 
+// A single aspect-preserving bitmap per wallpaper is enough for Settings
+// glass. Keep no full-size canvas and never rasterize in a scroll handler.
+export function wallpaperFrostSize(width, height) {
+  if (!(width > 0 && height > 0)) return null;
+  const scale = Math.min(1, 240 / Math.max(width, height));
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+
+function makeSettingsFrost(doc, image) {
+  const size = wallpaperFrostSize(image.naturalWidth, image.naturalHeight);
+  if (!size) return "";
+  const texture = doc.createElement("canvas");
+  [texture.width, texture.height] = size;
+  const ink = texture.getContext("2d");
+  if (!ink) return "";
+  ink.imageSmoothingQuality = "high";
+  // Draw a clean edge under the blur, without a transparent halo at the
+  // bitmap boundaries. Cropping stays centered and preserves aspect ratio.
+  ink.drawImage(image, 0, 0, ...size);
+  ink.filter = "blur(1.2px) saturate(122%)";
+  ink.drawImage(image, -2, -2, size[0] + 4, size[1] + 4);
+  return texture.toDataURL("image/jpeg", .78);
+}
+
 const groups = [
-  ["caption", ".ac-head-main,.tk-head,.nw-head,.st-head"],
   ["chrome", ".sh-side,.sh-bottombar"],
-  ["panel", ".tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar"],
+  ["panel", ".tk-card,.st-card,.nw-wiz > .u-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar"],
 ];
 
 export function installWallpaperMaterial(win, doc, backdrop) {
@@ -52,8 +75,11 @@ export function installWallpaperMaterial(win, doc, backdrop) {
     const frame = backdrop.getBoundingClientRect();
     if (!frame.width || !frame.height) return;
     const light = doc.documentElement.dataset.lum === "bright";
+    const fixedSettings = doc.documentElement.classList.contains("wp-scroll-frost") &&
+      win.matchMedia("(min-width: 640px) and (prefers-reduced-transparency: no-preference)").matches;
     for (const [kind, selector] of groups) {
       for (const node of doc.querySelectorAll(selector)) {
+        if (fixedSettings && node.classList.contains("st-card")) continue;
         const r = node.getBoundingClientRect();
         const x = Math.max(r.left, 0), y = Math.max(r.top, 0);
         const width = Math.min(r.right, win.innerWidth) - x;
@@ -99,7 +125,8 @@ export function installWallpaperMaterial(win, doc, backdrop) {
     url = next;
     const generation = ++version;
     pixels = null;
-    doc.documentElement.classList.remove("wp-adaptive");
+    doc.documentElement.classList.remove("wp-adaptive", "wp-scroll-frost");
+    doc.documentElement.style.removeProperty("--tvg-settings-frost");
     if (!url) return;
     const img = new win.Image();
     img.onload = () => {
@@ -109,6 +136,11 @@ export function installWallpaperMaterial(win, doc, backdrop) {
         ctx.drawImage(img, 0, 0, W, H);
         pixels = ctx.getImageData(0, 0, W, H).data;
         schedule();
+        const frost = makeSettingsFrost(doc, img);
+        if (frost.startsWith("data:image/")) {
+          doc.documentElement.style.setProperty("--tvg-settings-frost", 'url("' + frost + '")');
+          doc.documentElement.classList.add("wp-scroll-frost");
+        }
       } catch (_) { /* the legacy wallpaper materials are the fallback */ }
     };
     img.src = url;

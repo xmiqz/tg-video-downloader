@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Validate an OCI candidate locally, then prove OCI-to-OCI promotion preserves its digest.
+# Validate both actual runtime images, then emit their tested index identity.
 set -euo pipefail
 regctl=${1:?regctl executable required}
 archive=${2:?OCI tar archive required}
@@ -16,7 +16,6 @@ cleanup() {
 trap cleanup EXIT
 
 candidate="ocidir://$tmp/candidate:tested"
-destination="ocidir://$tmp/promoted:release"
 "$regctl" image import "$candidate" "$archive"
 digest=$("$regctl" image digest "$candidate")
 "$regctl" manifest get "$candidate@$digest" --format raw-body > "$tmp/index.json"
@@ -75,9 +74,6 @@ for arch in amd64 arm64; do
   cid=
 done
 
-# Only now copy, by the tested index digest. The OCIDIR destination is private to the runner.
-"$regctl" image copy "$candidate@$digest" "$destination"
-test "$("$regctl" image digest "$destination")" = "$digest"
-"$regctl" manifest get "$destination" --format raw-body > "$tmp/promoted.json"
-python3 -m tools.container_index "$tmp/promoted.json" --expect "$digest"
-cmp "$tmp/index.json" "$tmp/promoted.json"
+# Emit the identity only after both architectures successfully ran.
+output=${5:?receipt path required}
+cp -- "$tmp/receipt.json" "$output"

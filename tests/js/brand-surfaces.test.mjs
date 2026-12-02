@@ -29,10 +29,10 @@ test("setup uses the shared XIAN app icon instead of a text badge", () => {
 });
 
 test("login build label lives inside the dialog and includes the build field", () => {
-  assert.match(LOGIN_JS, /import \{ buildLabel \} from "\.\.\/build-label\.js"/);
+  assert.match(LOGIN_JS, /import \{ buildLabel, projectLink, PROJECT_LINK_LABEL \} from "\.\.\/build-label\.js"/);
   assert.match(LOGIN_JS, /\$\.loginCard\.append\(\$\.buildFoot\)/,
     "版本信息必须挂在登录弹层卡内");
-  assert.match(LOGIN_JS, /\$\.acctCard\.body\.append\(\$\.buildFootAcct\)/,
+  assert.match(LOGIN_JS, /\$\.acctCard\.append\(\$\.buildFootAcct\)/,
     "账号态弹层也要显示同源构建信息");
   assert.doesNotMatch(LOGIN_JS, /\[\$\.loginCard, \$\.acctCard\.el, \$\.buildFoot\]/,
     "版本信息不能再作为弹层外的孤立节点");
@@ -40,4 +40,16 @@ test("login build label lives inside the dialog and includes the build field", (
   assert.match(foot, /position:\s*static/, "构建信息不能固定在视口底部");
   assert.doesNotMatch(foot, /position:\s*fixed/, "构建信息不能脱离弹层");
   assert.match(foot, /border-top:/, "弹层底部构建信息应有分隔线");
+});
+
+test("signed-in and signed-out panels share an auth-specific glass surface", () => {
+  assert.match(LOGIN_JS, /class: "u-card lg-card lg-login-card"/);
+  assert.match(LOGIN_JS, /class: "u-card lg-card lg-account"/);
+  const surface = rule(LOGIN_CSS,
+    "html body .lg-view .u-card.lg-card:is(.lg-login-card, .lg-account)");
+  assert.match(surface, /color: #f2f5ff !important/);
+  assert.match(surface, /background:\s*linear-gradient/);
+  const confirmation = rule(LOGIN_CSS, ".lg-confirm .u-overlay-body");
+  assert.match(confirmation, /color: #e2e6f1/);
+  assert.match(LOGIN_JS, /confirmLabel: "退出 Telegram"/);
 });

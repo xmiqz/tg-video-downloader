@@ -29,6 +29,7 @@ import * as tasksView from "./views/tasks.js";
 import * as settingsView from "./views/settings.js";
 import * as editorView from "./views/editor.js";
 import { mountJobDock } from "./jobdock.js";
+import { mountDrawerRecent } from "./drawer-recent.js";
 import { createScrollGuard } from "./motion/scroll-guard.js";
 import { markStill } from "./motion/calm.js";
 import { mountXian } from "./motion/xian.js";
@@ -469,10 +470,28 @@ function lensMapDataUri() {
   return "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
+const NAV_LINE_ICONS = {
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 6h6"/>',
+  active: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  new: '<path d="M12 5v14M5 12h14"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10.42 4.57 10.56 2.91 13.44 2.91 13.58 4.57 16.14 5.63 17.41 4.56 19.44 6.59 18.37 7.86 19.43 10.42 21.09 10.56 21.09 13.44 19.43 13.58 18.37 16.14 19.44 17.41 17.41 19.44 16.14 18.37 13.58 19.43 13.44 21.09 10.56 21.09 10.42 19.43 7.86 18.37 6.59 19.44 4.56 17.41 5.63 16.14 4.57 13.58 2.91 13.44 2.91 10.56 4.57 10.42 5.63 7.86 4.56 6.59 6.59 4.56 7.86 5.63z"/>',
+};
+function navLineIcon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    NAV_LINE_ICONS[name] + '</svg>';
+}
+
 function navLinkHtml(name, label, ico) {
   return '<a class="sh-nav-item" data-nav="' + name + '" href="#" ' +
     'aria-label="' + label + '"><span class="sh-nav-ico" aria-hidden="true">' +
     ico + "</span><span class=\"sh-nav-label\">" + label + "</span></a>";
+}
+
+function drawerLink(it) {
+  return navLinkHtml(it.name, it.label, navLineIcon(it.name));
 }
 
 // 侧底/抽屉脚 me-box（T19a 布局对标：2.1 index.html:91-111）：me 主体
@@ -482,7 +501,7 @@ function navLinkHtml(name, label, ico) {
 function meBoxHtml() {
   return '<div class="sh-me" data-nav="login" role="button" tabindex="0" ' +
     'aria-label="账号与登录">' +
-    '<div class="sh-me-avatar" aria-hidden="true">·</div>' +
+    '<div class="sh-me-avatar" aria-hidden="true"></div>' +
     '<div class="sh-me-meta"><div class="sh-me-name">未登录</div>' +
     '<div class="sh-me-user"></div></div>' +
     '<button class="sh-me-logout" type="button" ' +
@@ -492,21 +511,29 @@ function meBoxHtml() {
     "</svg></button></div>";
 }
 
+function recentTaskSection() {
+  return '<section class="sh-drawer-recent sh-side-recent" aria-labelledby="sh-side-recent-label">' +
+    '<p class="sh-drawer-caption" id="sh-side-recent-label">最近任务</p>' +
+    '<p class="sh-drawer-task-note" id="sh-side-task-note" role="status" hidden></p>' +
+    '<ul id="sh-side-task-list" class="sh-drawer-task-list"></ul></section>';
+}
+
 function buildShellDom() {
   const root = document.createElement("div");
   root.id = "sh-root";
-  const sideNav = NAV_ITEMS.map(function (it) { return navLinkHtml(it.name, it.label, it.ico); }).join("");
+  const sideNav = NAV_ITEMS.filter(it => it.name === "active" || it.name === "tasks").map(drawerLink).join("");
+  const actions = NAV_ITEMS.filter(it => it.name === "new" || it.name === "settings").map(drawerLink).join("");
   // 手机悬浮底栏五槽（对齐参考图形态）：菜单（开抽屉）+ 四页签（含中央 FAB 化“新建”）。
   // IA 承接：旧壳侧栏四页签 active/tasks/new/settings + 侧底 me-box（登录）→
   // 四槽页签 + ☰ 抽屉（含登录/账号区）；登录不进底栏（模态态路由，T11 实现）。
   const barItems =
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" ' +
-    'aria-haspopup="true" aria-expanded="false"><span aria-hidden="true">☰</span></button>' +
-    navLinkHtml("tasks", "任务库", "◈") +
+    'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' + navLineIcon("menu") + "</button>" +
+    navLinkHtml("tasks", "任务库", navLineIcon("tasks")) +
     '<a class="sh-bar-fab" data-nav="new" href="#" aria-label="新建下载">' +
-    '<span class="sh-nav-ico" aria-hidden="true">＋</span></a>' +
-    navLinkHtml("active", "下载中", "⬇") +
-    navLinkHtml("settings", "设置", "⚙");
+    '<span class="sh-nav-ico" aria-hidden="true">' + navLineIcon("new") + "</span></a>" +
+    navLinkHtml("active", "下载中", navLineIcon("active")) +
+    navLinkHtml("settings", "设置", navLineIcon("settings"));
   root.innerHTML =
     // 液态玻璃折射滤镜 defs：仅新壳 DOM 存在；旧壳（开关关）零出现。
     '<svg class="sh-svgdefs" width="0" height="0" aria-hidden="true" focusable="false">' +
@@ -517,23 +544,24 @@ function buildShellDom() {
     '<feDisplacementMap in="SourceGraphic" in2="map" scale="46" ' +
     'xChannelSelector="R" yChannelSelector="G"/>' +
     "</filter></defs></svg>" +
-    // 侧边栏（≥1024）/窄栏（640–1023）
-    '<aside class="sh-side" aria-label="主导航">' +
-    '<div class="sh-brand"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
-    '<span class="sh-brand-name">视频下载器</span></div>' +
-    '<nav class="sh-side-nav">' + sideNav + "</nav>" +
-    // 侧底 me-box（T19a 布局对标：2.1 index.html:91-111）
-    '<div class="sh-side-foot">' + meBoxHtml() + "</div>" +
-    "</aside>" +
-    // 抽屉（<640 汉堡展开）
-    '<div class="sh-drawer-mask" id="sh-drawer-mask" hidden></div>' +
-    '<aside class="sh-drawer" id="sh-drawer" aria-label="导航抽屉" aria-hidden="true">' +
-    '<div class="sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
-    '<span class="sh-brand-name">视频下载器</span></div>' +
-    '<nav class="sh-drawer-nav">' + sideNav + "</nav>" +
-    // 抽屉脚同款 me-box（T19b：手机形态「边栏」与 2.1 侧底一致——
-    // 可见登录账号 + power 退出，替换旧「登录」链接）
-    '<div class="sh-drawer-foot">' + meBoxHtml() + "</div>" +
+    // One sidebar component. Only the mobile bottom bar has its own shortcuts.
+    '<div class="sh-drawer-mask" id="sh-drawer-mask" aria-hidden="true"></div>' +
+    '<aside class="sh-side" id="sh-side" aria-label="主导航">' +
+    '<span class="sh-drawer-optics" aria-hidden="true"></span>' +
+    '<div class="sh-brand sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
+    '<span class="sh-brand-name">视频下载器</span>' +
+    '<button class="sh-rail-menu" id="sh-rail-menu" type="button" aria-label="展开导航" ' +
+    'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' +
+    '<span class="sh-rail-expand">' + navLineIcon("menu") + '</span>' +
+    '<span class="sh-rail-collapse">' + navLineIcon("close") + '</span></button>' +
+    '<button class="sh-drawer-close" id="sh-drawer-close" type="button" aria-label="关闭导航">' +
+    navLineIcon("close") + '</button></div>' +
+    '<div class="sh-side-body sh-drawer-scroll">' +
+    '<nav class="sh-side-nav sh-drawer-nav" aria-label="下载导航">' + sideNav + "</nav>" +
+    recentTaskSection() +
+    '<section class="sh-side-foot sh-drawer-account" aria-label="Telegram 账号">' +
+    '<p class="sh-drawer-caption">Telegram 账号</p>' + meBoxHtml() + '</section></div>' +
+    '<nav class="sh-side-actions sh-drawer-foot" aria-label="快捷操作">' + actions + '</nav>' +
     "</aside>" +
     // 主内容（视图宿主）；guest-bar/boot-err 置顶（对齐 2.1 .main 首子：
     // 旧壳 index.html:117-119 guest-bar 在 #sheet 前、随内容滚动）
@@ -692,6 +720,11 @@ export async function boot() {
       return;
     }
     backdropEl.style.backgroundImage = url ? 'url("' + url + '")' : "";
+    // The optical rim samples only the backdrop, never a snapshot of page text.
+    // Use the same CSS-parsed image so it cannot drift after a wallpaper swap.
+    const opticsImage = backdropEl.style.backgroundImage;
+    if (opticsImage) root.style.setProperty("--sh-optical-source", opticsImage);
+    else root.style.removeProperty("--sh-optical-source");
     if (isWallpaperAsset) {
       repaintAfterImage(url);
       if (wallpaperMaterial) wallpaperMaterial(url);
@@ -780,7 +813,7 @@ export async function boot() {
   const reducedMotion = !!(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
   if (reducedMotion) root.setAttribute("data-v22-rm", "on");
 
-  // T65 弦：壳品牌位与全局状态同源（侧栏 + 抽屉各一实例）。
+  // T65 弦：统一侧栏的品牌位与全局状态同源。
   // 构造失败保留原文字徽标——降级不白屏、不报错。
   root.querySelectorAll("[data-xian-brand]").forEach(function (host) {
     host.textContent = "";
@@ -792,27 +825,25 @@ export async function boot() {
   // —— 断点形态：matchMedia 订阅，旋转/拖窗实时切换（不刷新页面）——
   const mqBar = win.matchMedia("(max-width: 639.98px)");
   const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
-  let barThumbRaf = 0;
-  let barThumbTries = 0;
   function syncForm() {
     const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
+    const previous = root.getAttribute("data-shell-form");
     root.setAttribute("data-shell-form", f);
-    if (f !== "bar") closeDrawer();
+    if (previous && previous !== f) {
+      closeDrawer();
+      closeRail({ breakpoint: true });
+    }
+    syncSideForm(f);
+    if (f === "side") refreshSideRecent();
+    else if (sideRecentVisible) {
+      sideRecentVisible = false;
+      sideRecent.close();
+    }
     refreshLens();
-    const activeBarTab = root.querySelector(".sh-bottombar .is-active[data-nav]");
-    if (activeBarTab) syncBarThumb(activeBarTab.getAttribute("data-nav"));
   }
   if (mqBar.addEventListener) mqBar.addEventListener("change", syncForm);
   if (mqRail.addEventListener) mqRail.addEventListener("change", syncForm);
   else { mqBar.addListener(syncForm); mqRail.addListener(syncForm); } // 老 webview 兼容
-  // Route changes can happen before/after a breakpoint change; recomputing the
-  // thumb after layout settles keeps it aligned without a permanent observer.
-  if (typeof win.requestAnimationFrame === "function") {
-    win.requestAnimationFrame(function () {
-      const active = root.querySelector(".sh-bottombar .is-active[data-nav]");
-      if (active) syncBarThumb(active.getAttribute("data-nav"));
-    });
-  }
   // （首次 syncForm 调用延后到装配完成，见「—— 折射层 ——」块之后）
 
   // 键盘防遮挡（FR-23 布局级保证，注释即证据）：
@@ -876,30 +907,165 @@ export async function boot() {
     lensRaf = win.requestAnimationFrame(function () { lensRaf = 0; syncLensTransform(); });
   }, { passive: true });
 
-  // —— 抽屉（仅手机形态）——
-  const drawerEl = doc.getElementById("sh-drawer");
+  // —— One responsive sidebar; the phone bottom bar just acts as its opener ——
   const maskEl = doc.getElementById("sh-drawer-mask");
-  const burger = doc.getElementById("sh-burger");
+  const phoneMenu = doc.getElementById("sh-burger");
+  const railEl = doc.getElementById("sh-side");
+  const drawerEl = railEl;
+  const railMenu = doc.getElementById("sh-rail-menu");
+  const drawerClose = doc.getElementById("sh-drawer-close");
+  let recentSelection = 0;
+  async function showRecentTask(taskId) {
+    const selection = ++recentSelection;
+    closeDrawer();
+    closeRail();
+    await router.navigate("/tasks");
+    const isCurrent = () => selection === recentSelection && router.current === "/tasks";
+    if (isCurrent()) await tasksView.openSheet(taskId, isCurrent);
+  }
+  const sideRecent = mountDrawerRecent({
+    doc,
+    list: doc.getElementById("sh-side-task-list"),
+    note: doc.getElementById("sh-side-task-note"),
+    read: tasksView.readTaskSummaries,
+    select: showRecentTask,
+  });
+  let sideRecentVisible = false;
+  let lastSideRead = -Infinity;
+  // Do not poll the task store from persistent chrome; refresh on navigation
+  // or returning to a wide viewport, and share in-flight library reads.
+  function refreshSideRecent() {
+    if (root.getAttribute("data-shell-form") !== "side" && !railIsOpen() && !drawerEl.classList.contains("open")) return;
+    const now = Date.now();
+    if (sideRecentVisible && now - lastSideRead < 5000) return;
+    sideRecentVisible = true;
+    lastSideRead = now;
+    sideRecent.open();
+  }
+  function syncSideForm(form) {
+    const phone = form === "bar";
+    railEl.classList.toggle("sh-drawer", phone);
+    if (phone && !railEl.classList.contains("open")) {
+      railEl.setAttribute("inert", "");
+      railEl.setAttribute("aria-hidden", "true");
+    } else if (!phone) {
+      railEl.removeAttribute("inert");
+      railEl.removeAttribute("aria-hidden");
+    }
+  }
   function openDrawer() {
+    recentSelection++;
+    drawerEl.removeAttribute("inert");
     drawerEl.setAttribute("aria-hidden", "false");
+    drawerEl.setAttribute("role", "dialog");
+    drawerEl.setAttribute("aria-modal", "true");
     drawerEl.classList.add("open");
-    maskEl.hidden = false;
-    burger.setAttribute("aria-expanded", "true");
+    maskEl.classList.add("open");
+    phoneMenu.setAttribute("aria-expanded", "true");
+    drawerClose.focus({ preventScroll: true });
+    refreshSideRecent();
   }
   function closeDrawer() {
-    if (!drawerEl) return;
+    if (!drawerEl.classList.contains("open")) return;
+    if (drawerEl.contains(doc.activeElement)) {
+      const next = phoneMenu.getClientRects().length ? phoneMenu :
+        railMenu.getClientRects().length ? railMenu : railEl.querySelector(".sh-nav-item.is-active, .sh-nav-item");
+      next?.focus({ preventScroll: true });
+    }
+    drawerEl.setAttribute("inert", "");
     drawerEl.setAttribute("aria-hidden", "true");
+    drawerEl.removeAttribute("role");
+    drawerEl.removeAttribute("aria-modal");
     drawerEl.classList.remove("open");
-    if (maskEl) maskEl.hidden = true;
-    if (burger) burger.setAttribute("aria-expanded", "false");
+    maskEl.classList.remove("open");
+    phoneMenu.setAttribute("aria-expanded", "false");
   }
-  burger.addEventListener("click", function () {
+  function railIsOpen() { return root.hasAttribute("data-rail-open"); }
+  function openRail() {
+    root.setAttribute("data-rail-open", "");
+    railEl.setAttribute("role", "dialog");
+    railEl.setAttribute("aria-modal", "true");
+    railMenu.setAttribute("aria-expanded", "true");
+    railMenu.setAttribute("aria-label", "收起导航");
+    maskEl.classList.add("open");
+    refreshSideRecent();
+  }
+  function closeRail({ breakpoint = false } = {}) {
+    if (!railIsOpen()) return;
+    const containsFocus = railEl.contains(doc.activeElement);
+    root.removeAttribute("data-rail-open");
+    railEl.removeAttribute("role");
+    railEl.removeAttribute("aria-modal");
+    railMenu.setAttribute("aria-expanded", "false");
+    railMenu.setAttribute("aria-label", "展开导航");
+    maskEl.classList.remove("open");
+    if (!containsFocus) return;
+    const form = root.getAttribute("data-shell-form");
+    if (form === "side" && breakpoint && doc.activeElement !== railMenu) return;
+    const next = form === "bar" ? phoneMenu : form === "rail" ? railMenu :
+      railEl.querySelector(".sh-nav-item.is-active, .sh-nav-item");
+    next?.focus({ preventScroll: true });
+  }
+  phoneMenu.addEventListener("click", () => {
     if (drawerEl.classList.contains("open")) closeDrawer();
     else openDrawer();
   });
-  maskEl.addEventListener("click", closeDrawer);
+  railMenu.addEventListener("click", () => {
+    if (railIsOpen()) closeRail();
+    else openRail();
+  });
+  maskEl.addEventListener("click", () => {
+    if (railIsOpen()) closeRail();
+    else closeDrawer();
+  });
+  drawerClose.addEventListener("click", closeDrawer);
+  // A genuine tap on bare glass dismisses the modal sidebar, not its content
+  // or a gesture that happens to end over blank space.
+  const sidebarBlank = target => target === railEl || target?.matches?.(
+    ".sh-brand, .sh-side-body, .sh-side-recent, .sh-side-actions"
+  );
+  let blankPress = null;
+  const cancelBlankPress = () => { blankPress = null; };
+  railEl.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0 ||
+        (!railIsOpen() && !drawerEl.classList.contains("open")) ||
+        !sidebarBlank(e.target)) return cancelBlankPress();
+    blankPress = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  railEl.addEventListener("pointermove", e => {
+    if (blankPress?.pointerId === e.pointerId &&
+        Math.hypot(e.clientX - blankPress.x, e.clientY - blankPress.y) >= 8) cancelBlankPress();
+  });
+  railEl.addEventListener("pointercancel", cancelBlankPress);
+  railEl.addEventListener("scroll", cancelBlankPress, true);
+  railEl.addEventListener("click", e => {
+    const press = blankPress;
+    cancelBlankPress();
+    if (!press || e.detail === 0 || !sidebarBlank(e.target) || e.defaultPrevented ||
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 8 ||
+        win.getSelection?.()?.isCollapsed === false) return;
+    if (railIsOpen()) closeRail();
+    else closeDrawer();
+  });
+
   doc.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") closeDrawer();
+    const activePanel = railIsOpen() ? railEl : drawerEl.classList.contains("open") ? drawerEl : null;
+    if (!activePanel || e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (railIsOpen()) closeRail();
+      else closeDrawer();
+    } else if (e.key === "Tab") {
+      const controls = Array.from(activePanel.querySelectorAll(
+        "a[href], button:not([disabled]), [tabindex='0']"
+      )).filter(el => !el.hidden && el.getClientRects().length > 0);
+      if (!controls.length) return;
+      const index = controls.indexOf(doc.activeElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === controls.length - 1)) {
+        e.preventDefault();
+        controls[e.shiftKey ? controls.length - 1 : 0].focus();
+      }
+    }
   });
 
   // 首次断点形态同步（syncForm 依赖 closeDrawer/refreshLens；其内部引用的
@@ -916,59 +1082,13 @@ export async function boot() {
     root.querySelectorAll("[data-nav]").forEach(function (el) {
       const nm = el.getAttribute("data-nav");
       el.classList.toggle("is-active", nm === name);
+      if (el.tagName === "A") {
+        if (nm === name) el.setAttribute("aria-current", "page");
+        else el.removeAttribute("aria-current");
+      }
       el.setAttribute("href", String(navHref(nm)));
     });
-    syncBarThumb(name);
-  }
-
-  // The mobile bottom bar keeps its existing click-driven IA, but the
-  // selected capsule moves as one continuous object instead of jumping.
-  // Width/position are read once per route change; no scroll or pointer
-  // listener is attached, so content interaction cannot compete for frames.
-  function syncBarThumb(name) {
-    const bar = doc.querySelector(".sh-bottombar");
-    const thumb = bar && bar.querySelector(".sh-bar-thumb");
-    if (!bar || !thumb) return;
-    // The center FAB is a primary action, not a page tab; it already has its
-    // own active ring. Login is a modal route outside the four bar tabs.
-    if (name === "new" || name === "login") {
-      thumb.classList.remove("is-on");
-      return;
-    }
-    let target = null;
-    bar.querySelectorAll(".sh-nav-item[data-nav]").forEach(function (el) {
-      if (el.getAttribute("data-nav") === name) target = el;
-    });
-    if (!target) { thumb.classList.remove("is-on"); return; }
-    const barRect = bar.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    // The shell can mount before WebView2 has laid out the flex row. Do not
-    // flash a zero-width/left-edge capsule; retry on the next layout frame.
-    if (!targetRect.width) {
-      thumb.classList.remove("is-on");
-      scheduleBarThumbSync();
-      return;
-    }
-    barThumbTries = 0;
-    thumb.style.width = targetRect.width + "px";
-    thumb.style.transform =
-      "translateX(" + (targetRect.left - barRect.left) + "px)";
-    thumb.classList.add("is-on");
-  }
-
-  function scheduleBarThumbSync() {
-    if (barThumbRaf || barThumbTries >= 4) return;
-    barThumbTries++;
-    const run = function () {
-      barThumbRaf = 0;
-      const active = root.querySelector(".sh-bottombar .is-active[data-nav]");
-      if (active) syncBarThumb(active.getAttribute("data-nav"));
-    };
-    if (typeof win.requestAnimationFrame === "function") {
-      barThumbRaf = win.requestAnimationFrame(run);
-    } else {
-      setTimeout(run, 16);
-    }
+    root.setAttribute("data-bar-page", name);
   }
 
   const router = createRouter({
@@ -984,8 +1104,10 @@ export async function boot() {
     views: views,
     onNav: function (name) {
       refreshNav(name);
+      refreshSideRecent();
       refreshLens();
       closeDrawer();
+      closeRail();
     },
   });
   win.__t8router = router; // TR-8.1 浏览器级断言探针（只读）
@@ -999,6 +1121,7 @@ export async function boot() {
     if (!t) return;
     e.preventDefault();
     const nm = t.getAttribute("data-nav");
+    recentSelection++;
     router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
   });
 
@@ -1133,10 +1256,10 @@ export async function boot() {
       n.textContent = user || "";
     });
     doc.querySelectorAll(".sh-me-avatar").forEach(function (n) {
-      n.textContent = avatar || "·";
+      n.textContent = avatar && avatar !== "·" ? avatar : "";
     });
   }
-  function meReset() { meSet("未登录", "", "·"); }
+  function meReset() { meSet("未登录", "", ""); }
   // 启动已登录路径补拉资料镜像（bootAuth 就绪两支/登录弹层关闭时调用；
   // 失败静默保默认形态；同步异常兜住不外抛）
   function meSync() {

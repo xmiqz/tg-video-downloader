@@ -18,11 +18,12 @@
 // 在 mount/onEnter 内起、onLeave 全清理）；动效仅 --dur-*/--ease-* 令牌。
 // ============================================================
 
-import { el, createCard, createOverlay, createToaster } from "../ui/index.js";
+import { el, createOverlay, createToaster } from "../ui/index.js";
 // T65 弦：登录徽章与壳品牌位同源（构造失败回退文字徽标）
 import { mountXian } from "../motion/xian.js";
 // 登录页页脚构建信息（与 /auth/status 同源；v2.5 起桌面登录视图也要显示）
-import { buildLabel } from "../build-label.js";
+import { buildLabel, projectLink, PROJECT_LINK_LABEL } from "../build-label.js";
+import { hasBrowserSession, logoutBrowser } from "../browser-session.js";
 
 // ------------------------------------------------------------
 // ① 契约导出（t8_contract.md §1 恰五员）
@@ -419,11 +420,48 @@ function doGuest() {
   });
 }
 
+// Account identity is display-only. Phone fallback never reaches the DOM or
+// the sidebar mirror in full (including hidden and accessible copies).
+function maskedAccountNumber(value) {
+  const digits = value.replace(/\D/g, "");
+  const suffix = digits.length >= 7 ? digits.slice(-4) : "";
+  return { text: suffix ? "•••• " + suffix : "已隐藏", accessible: suffix ? "尾号 " + suffix : "已隐藏" };
+}
+
+function looksLikePhone(value) {
+  return /^\+?[\d .()–-]+$/.test(value) && value.replace(/\D/g, "").length >= 7;
+}
+
+export function accountIdentity(me) {
+  const clean = (value) => typeof value === "string" ? value.trim().normalize("NFKC") : "";
+  const name = clean(me?.name);
+  const user = clean(me?.username).replace(/^@+/, "");
+  const phone = clean(me?.phone);
+  const safeName = name && !looksLikePhone(name) ? name : "Telegram 用户";
+  const masked = user && looksLikePhone(user) ? maskedAccountNumber(user)
+    : !user && (phone || looksLikePhone(name)) ? maskedAccountNumber(phone || name) : null;
+  return {
+    name: safeName,
+    avatar: safeName === "Telegram 用户" ? "TG" : Array.from(safeName)[0],
+    identifier: masked ? masked.text : user ? "@" + user : "",
+    accessible: masked ? "手机号" + masked.accessible : "",
+  };
+}
+
+function setMeIdentifier(value, accessible = "") {
+  $.meUser.textContent = value;
+  if (accessible) $.meUser.setAttribute("aria-hidden", "true");
+  else $.meUser.removeAttribute("aria-hidden");
+  $.meUserAccessible.textContent = accessible;
+  $.meUser.hidden = !value;
+}
+
 // —— 登录成功：账号卡 + me（app.js afterLogin 503-531 / T58 3.3）——
 function renderMeCard(m) {
-  $.meName.textContent = m.name || "已登录";
-  $.meUser.textContent = m.username ? "@" + m.username : (m.phone || "");
-  $.meAvatar.textContent = (m.name || "?").slice(0, 1); // 首字头像（app.js:539）
+  const me = accountIdentity(m);
+  $.meName.textContent = me.name;
+  setMeIdentifier(me.identifier, me.accessible);
+  $.meAvatar.textContent = me.avatar;
   errShowAcct("");
   $.btnRetryMe.hidden = true;
   // T19a：镜像侧底 me-box 三串（router __t8me；2.1 renderMe 同步侧栏口径）
@@ -435,7 +473,7 @@ function renderMeCard(m) {
 
 function renderMePending() {
   $.meName.textContent = "获取账号资料中…";
-  $.meUser.textContent = "";
+  setMeIdentifier("");
   $.meAvatar.textContent = "…";
   errShowAcct("");
   $.btnRetryMe.hidden = true;
@@ -445,7 +483,7 @@ function renderMePending() {
 // （T58 3.3 R5：文案不出现“重启应用”；app.js showMeError 548-558）。
 function showMeError(text) {
   $.meName.textContent = "已登录";
-  $.meUser.textContent = "";
+  setMeIdentifier("");
   $.meAvatar.textContent = "·";
   errShowAcct("获取账号资料失败：" + (text || "未知错误"));
   $.btnRetryMe.hidden = false;
@@ -487,7 +525,7 @@ async function renderCachedMe() {
 
 function showAccountCard() {
   $.loginCard.hidden = true;
-  $.acctCard.el.hidden = false;
+  $.acctCard.hidden = false;
   renderMePending();
   renderCachedMe();
 }
@@ -561,6 +599,7 @@ function confirmAskP(opts) {
       onClose: function () { done(false); },
       ariaLabel: (opts && opts.title) || "确认操作",
     });
+    confirmOv.el.classList.add("lg-confirm");
     document.body.appendChild(confirmOv.el);
     confirmOv.open();
   });
@@ -577,6 +616,19 @@ function destroyConfirm() {
 
 // —— T19f-D：退出登录（settings.js:1207-1285 / app.js:632-693 三态逐字承接；
 //    本弹层内收口：promoted 刷账号卡、logged_out 切登录表单手机步）——
+async function doLogoutBrowser(button, account) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const showError = account ? errShowAcct : errShow;
+  showError("");
+  try {
+    await logoutBrowser();
+  } catch {
+    showError("退出此浏览器失败，请重试。");
+    button.disabled = false;
+  }
+}
+
 let logoutBusy = false;
 async function doLogoutAcct(btn) {
   if (logoutBusy) return;
@@ -605,7 +657,7 @@ async function doLogoutAcct(btn) {
 
     if (hasAlt) {
       const ok = await confirmAskP({
-        title: "退出当前主号？",                        // app.js:593 逐字
+        title: "退出 Telegram 主号？",
         content: "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。",
         confirmLabel: "退出并提升小号",                  // app.js:597 逐字
         danger: true,
@@ -613,13 +665,12 @@ async function doLogoutAcct(btn) {
       if (!ok) return;
     } else {
       const ok = await confirmAskP({
-        title: "退出当前账号？",                        // app.js:650 逐字首行
-        content: el("div", {}, [
-          // app.js:650 confirm 串逐行逐字（换行改节点承载）
-          el("p", { text: "· 本地登录信息将被删除，重新登录需输入手机号与验证码" }),
-          el("p", { text: "· 任务清单与已下载视频不受影响" }),
+        title: "退出 Telegram 账号？",
+        content: el("ul", { class: "lg-logout-details" }, [
+          el("li", { text: "下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。" }),
+          el("li", { text: "任务清单和已下载的视频会保留。" }),
         ]),
-        confirmLabel: "确定",
+        confirmLabel: "退出 Telegram",
         danger: true,
       });
       if (!ok) return;
@@ -703,7 +754,7 @@ async function pollTick() {
 
 // —— 登录卡形态切换 ——
 function showLoginForm(entryState) {
-  $.acctCard.el.hidden = true;
+  $.acctCard.hidden = true;
   $.loginCard.hidden = false;
   isGuestEntry = entryState === "guest";
   // 2.1 #guest-btn 恒显（app.js:66）：guest 态点击=收卡继续浏览；
@@ -789,50 +840,80 @@ function buildDom() {
   // 登录卡（2.1 .login-card 解剖逐序：logo-badge→h1→sub→三步→err→notice→
   // #guest-btn；旧壳 index.html:40-67。步骤指示点/lg-note 为 2.1 所无，不设）
   // T65 弦：徽章内挂同源 XIAN（构造失败回退文字徽标，降级不白屏）
-  const logoBadge = el("div", { class: "lg-logo-badge xian-host", "aria-hidden": "true" });
-  if (!mountXian(logoBadge, { size: 40, state: "idle", decorative: true })) logoBadge.textContent = "TG";
-  const cardTitle = el("h1", { class: "lg-title", text: "TG 视频下载器" });
+  function brandBadge(size) {
+    const badge = el("div", { class: "lg-logo-badge xian-host", "aria-hidden": "true" });
+    if (!mountXian(badge, { size, state: "idle", decorative: true })) badge.textContent = "TG";
+    return badge;
+  }
+  const projectTitle = "TG 视频下载器";
+  const logoBadge = brandBadge(40);
+  const cardTitle = el("h1", { class: "lg-title", text: projectTitle });
   const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
+
+  $.btnBrowserLogoutGuest = el("button", {
+    class: "lg-web-logout", type: "button", hidden: true,
+    text: "退出此浏览器",
+    onClick: function () { doLogoutBrowser(this, false); },
+  });
 
   $.loginCard = el("div", {
     class: "u-card lg-card lg-login-card", role: "dialog",
     "aria-label": "登录", "aria-busy": "false",
   }, [logoBadge, cardTitle, cardSub, $.stepPhone, $.stepCode, $.stepPwd,
-    $.stepQr, $.err, $.notice, $.btnGuestEnter]);
+    $.stepQr, $.err, $.notice, $.btnGuestEnter, $.btnBrowserLogoutGuest]);
 
-  // 账号卡（已登录态渲染账号信息/资料重试；成功态提供“去任务库”导航）。
+  // Only the logged-in presentation is replaced; all account actions preserve
+  // the existing settings, task-library, and logout-confirmation callbacks.
   $.meAvatar = el("div", { class: "lg-avatar", "aria-hidden": "true", text: "…" });
   $.meName = el("div", { class: "lg-me-name", text: "" });
   $.meUser = el("div", { class: "lg-me-user", text: "" });
-  const meRow = el("div", { class: "lg-me" },
-    [$.meAvatar, el("div", { class: "lg-me-meta" }, [$.meName, $.meUser])]);
+  $.meUserAccessible = el("span", { class: "lg-account-sr", text: "" });
+  const meRow = el("div", { class: "lg-me" }, [
+    $.meAvatar,
+    el("div", { class: "lg-me-meta" }, [$.meName, $.meUser, $.meUserAccessible]),
+  ]);
   $.acctErr = el("p", { class: "lg-err", role: "alert", hidden: true, text: "" });
   $.btnRetryMe = el("button", {
-    class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
+    class: "lg-account-link", type: "button", hidden: true,
     text: "重试获取资料",
     onClick: function () { doRetryMe(); },
   });
   $.btnGoTasks = el("button", {
-    class: "u-btn u-btn--primary lg-block", type: "button",
+    class: "lg-account-link", type: "button",
     text: "去任务库",
     onClick: function () { goTasks(); },
   });
-  // T19f-D：添加小号跳转 + 退出登录（文案逐字对齐设置页 st-add-btn/退出钮）
   $.btnAddAcct = el("button", {
-    class: "u-btn u-btn--ghost lg-block", type: "button",
-    text: "＋ 添加小号",
+    class: "u-btn u-btn--primary lg-account-manage", type: "button",
+    "aria-labelledby": "lg-account-manage-title", "aria-describedby": "lg-account-options",
     onClick: function () { goSettings(); },
-  });
+  }, [
+    el("span", { id: "lg-account-manage-title", text: "管理账号" }),
+    el("span", { class: "lg-account-guide", id: "lg-account-options", text: "添加小号、查看账号状态" }),
+    el("span", { class: "lg-account-arrow", "aria-hidden": "true", text: "›" }),
+  ]);
   $.btnLogout = el("button", {
-    class: "u-btn u-btn--danger lg-block", type: "button",
-    text: "退出登录",
+    class: "lg-account-link lg-account-logout", type: "button",
+    text: "退出 Telegram",
     onClick: function () { doLogoutAcct(this); },
   });
-  $.acctCard = createCard({ title: "账号", sub: "已登录", ariaLabel: "账号信息" });
-  $.acctCard.el.classList.add("lg-card"); // 进场动效挂点（login.css §8）
-  $.acctCard.body.append(meRow, $.acctErr, $.btnRetryMe, $.btnGoTasks,
-    $.btnAddAcct, $.btnLogout);
-  $.acctCard.el.hidden = true;
+  $.btnBrowserLogout = el("button", {
+    class: "lg-account-link", type: "button", hidden: true,
+    text: "退出此浏览器",
+    title: "仅结束网页会话，Telegram 和下载任务不受影响",
+    onClick: function () { doLogoutBrowser(this, true); },
+  });
+  $.acctCard = el("section", {
+    class: "u-card lg-card lg-account", role: "dialog", "aria-labelledby": "lg-account-heading", hidden: true,
+  }, [
+    el("header", { class: "lg-account-head" }, [
+      brandBadge(34),
+      el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle }),
+      el("span", { class: "lg-account-status", text: "已登录" }),
+    ]),
+    meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
+    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout, $.btnLogout]),
+  ]);
 
   submitLabels.set($.btnPhone, "发送验证码");
   submitLabels.set($.btnQrFromCode, "收不到验证码？改用扫码登录");
@@ -844,14 +925,21 @@ function buildDom() {
   submitLabels.set($.btnGuestEnter, "暂不登录（游客模式）");
 
   // 构建信息随弹层卡底部走，不再固定在视口底部。
-  $.buildFoot = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
-  $.buildFootAcct = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
+  function buildFooter() {
+    return el("footer", { class: "lg-build", "aria-label": "版本信息", hidden: true }, [
+      el("span", { class: "lg-build-label" }),
+      el("a", { class: "lg-build-link", target: "_blank", rel: "noopener noreferrer",
+        text: PROJECT_LINK_LABEL }),
+    ]);
+  }
+  $.buildFoot = buildFooter();
+  $.buildFootAcct = buildFooter();
   $.loginCard.append($.buildFoot);
-  $.acctCard.body.append($.buildFootAcct);
+  $.acctCard.append($.buildFootAcct);
 
   // 弹层根（2.1 .login-mask：fixed 遮罩盖在当前版面上，只含卡）
   const view = el("div", { class: "lg-view", "data-view-name": "login" },
-    [$.loginCard, $.acctCard.el]);
+    [$.loginCard, $.acctCard]);
   return view;
 }
 
@@ -895,9 +983,15 @@ async function loadBuildFoot() {
     const resp = await fetch("/auth/status", { cache: "no-store" });
     if (!resp.ok) return;
     const st = await resp.json();
-    const label = buildLabel(st);
-    if ($.buildFoot) $.buildFoot.textContent = label;
-    if ($.buildFootAcct) $.buildFootAcct.textContent = label;
+    const browser = hasBrowserSession(st);
+    if ($.btnBrowserLogout) $.btnBrowserLogout.hidden = !browser;
+    if ($.btnBrowserLogoutGuest) $.btnBrowserLogoutGuest.hidden = !browser;
+    for (const foot of [$.buildFoot, $.buildFootAcct]) {
+      if (!foot) continue;
+      foot.querySelector(".lg-build-label").textContent = buildLabel(st);
+      foot.querySelector(".lg-build-link").href = projectLink(st);
+      foot.hidden = false;
+    }
   } catch (e) { /* 页脚只是附加信息 */ }
 }
 

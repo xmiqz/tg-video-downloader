@@ -24,6 +24,9 @@ def main():
     expected = {"version": args.version, "build": args.build[:7].lower()}
     if stamp != expected:
         raise SystemExit(f"GUI build stamp mismatch: {stamp!r} != {expected!r}")
+    ca = [key for key in archive.toc if key.replace(chr(92), "/") == "certifi/cacert.pem"]
+    if len(ca) != 1 or b"-----BEGIN CERTIFICATE-----" not in archive.extract(ca[0]):
+        raise SystemExit("Missing or invalid bundled TLS trust store for daily wallpaper")
     pyz, = [key for key in archive.toc if key.endswith(".pyz")]
     modules = archive.open_embedded_archive(pyz).toc
     missing = {"telegram_login", "segno", "segno.encoder", "segno.writers"} - modules.keys()
