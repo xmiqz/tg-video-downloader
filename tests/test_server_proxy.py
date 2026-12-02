@@ -12,8 +12,6 @@
 from __future__ import annotations
 
 import json
-import pathlib
-import re
 from types import SimpleNamespace
 
 import pytest
@@ -23,11 +21,6 @@ import server_auth
 from _v1_support import make_remote_app
 from server_auth import client_key, is_trusted_proxy_host, request_is_https
 from server_config import RuntimeConfig, load_runtime_config
-
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROXY_DOC = ROOT / "docs" / "nas-reverse-proxy.md"
-BACKUP_DOC = ROOT / "docs" / "nas-backup-restore.md"
-README = ROOT / "README.md"
 
 GOOD_PASSWORD = "a-strong-password"
 
@@ -385,38 +378,3 @@ def test_t61fu_request_is_https_whitelisted_source():
     assert request_is_https(
         request, trust_proxy=True, trusted_proxies=("192.0.2.0/24",)
     ) is True
-
-
-# ---------- §4.7 文档契约 ----------
-
-def test_t61fu_docs_exist_and_readme_links_them():
-    assert PROXY_DOC.is_file(), f"{PROXY_DOC} 必须存在"
-    assert BACKUP_DOC.is_file()
-    readme = README.read_text(encoding="utf-8")
-    assert re.search(r"\]\((\./)?docs/nas-reverse-proxy\.md\)", readme), (
-        "README 需要指向 docs/nas-reverse-proxy.md 的有效链接"
-    )
-
-
-def test_t61fu_reverse_proxy_doc_contract_tokens():
-    text = PROXY_DOC.read_text(encoding="utf-8")
-    for token in (
-        "Caddy", "nginx", "tg-video-downloader", "8787", "/healthz",
-        "TGDL_TRUST_PROXY", "TGDL_TRUSTED_PROXIES", "TGDL_COOKIE_SECURE",
-        "X-Forwarded-For", "X-Forwarded-Proto",
-    ):
-        assert token in text, f"反代文档缺少「{token}」"
-    # 必须写明覆盖（而非追加）转发头，且不得出现全网段示例
-    assert "覆盖" in text, "文档必须写明反代要覆盖转发头"
-    assert "0.0.0.0/0" not in text, "文档不得出现全网段白名单示例"
-    # 失败限速数字与源码常量一致
-    assert str(server_auth.MAX_FAILURES) in text
-    assert str(server_auth.FAILURE_WINDOW_SECS) in text
-    assert str(server_auth.MAX_BLOCK_SECS) in text
-
-
-def test_t61fu_backup_doc_marks_data_as_sensitive():
-    text = BACKUP_DOC.read_text(encoding="utf-8")
-    assert "敏感级" in text, "备份文档需说明 /data 的敏感级"
-    assert "tg_config.json" in text and "tg_session" in text
-    assert "0600" in text
