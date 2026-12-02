@@ -1127,7 +1127,7 @@ html[data-theme="wallpaper"].wp-adaptive #sh-backdrop::after {
   background: linear-gradient(180deg, rgba(8,14,24,.025), rgba(8,14,24,.12));
 }
 html[data-theme="wallpaper"].wp-adaptive body
-  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
+  :is(.tk-card,.st-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
   background:
     linear-gradient(151deg, rgba(238,249,255,.12), transparent 30%),
     rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .76)) !important;
@@ -1137,7 +1137,7 @@ html[data-theme="wallpaper"].wp-adaptive body
     0 9px 30px var(--wp-drop) !important;
 }
 html[data-theme="wallpaper"].wp-adaptive[data-lum] body
-  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar) {
+  :is(.tk-card,.st-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar) {
   /* Slight optical blur on the surface, not the whole image. */
   -webkit-backdrop-filter: blur(7px) saturate(135%) !important;
   backdrop-filter: blur(7px) saturate(135%) !important;
@@ -1149,10 +1149,36 @@ html[data-theme="wallpaper"].wp-adaptive[data-lum] body
     background: linear-gradient(155deg, rgba(215, 233, 252, .10), transparent 60%),
       rgb(var(--wp-local-rgb, 21 29 43) / max(.58, var(--wp-local-alpha, .62))) !important;
   }
-  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .sh-side:not(.sh-drawer) {
-    background: linear-gradient(155deg, rgba(255, 255, 255, .33), transparent 60%),
-      rgb(var(--wp-local-rgb, 241 246 252) / max(.68, var(--wp-local-alpha, .72))) !important;
+  html[data-theme="wallpaper"].wp-adaptive body .nw-wiz > .u-card {
+    -webkit-backdrop-filter: blur(7px) saturate(127%) !important;
+    backdrop-filter: blur(7px) saturate(127%) !important;
   }
+  html[data-theme="wallpaper"].wp-adaptive:not([data-lum="bright"]) body .nw-wiz > .u-card {
+    background: linear-gradient(151deg, rgba(221, 237, 254, .08), transparent 55%),
+      rgb(var(--wp-local-rgb, 21 29 43) / max(.64, var(--wp-local-alpha, .68))) !important;
+    border-color: var(--wp-rim) !important;
+    box-shadow: inset 0 1px 0 var(--wp-specular), 0 9px 30px var(--wp-drop) !important;
+  }
+  /* Near-white samples on bright photos are useful for choosing dark ink,
+     not as paint. Mix their hue into a cooler, lower-luminance substrate. */
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
+    :is(.sh-side:not(.sh-drawer), .nw-wiz > .u-card, .tk-card, .st-card, .ac-group) {
+    --bright-glass-hue: color-mix(in srgb, rgb(var(--wp-local-rgb, 241 246 252)) 35%, #a1b4cc);
+    background:
+      linear-gradient(155deg, rgba(245, 251, 255, .10), transparent 58%),
+      color-mix(in srgb, var(--bright-glass-hue) calc(100% * max(.55, var(--wp-local-alpha, .66))), transparent) !important;
+    border-color: rgba(231, 243, 255, .40) !important;
+    box-shadow: inset 0 1px 0 rgba(251, 253, 255, .33),
+      inset 0 -1px 0 rgba(112, 141, 179, .15), 0 9px 30px var(--wp-drop) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .nw-wiz
+    :is(.nw-input, .nw-adv-toggle) {
+    background: linear-gradient(155deg, rgba(232, 241, 251, .76), rgba(214, 226, 241, .63)) !important;
+    border-color: rgba(246, 251, 255, .46) !important;
+    box-shadow: inset 0 1px 0 rgba(248, 253, 255, .30) !important;
+  }
+  :root[data-theme="wallpaper"].wp-adaptive .sh-side:not(.sh-drawer)
+    :is(.sh-brand-name, .sh-nav-label) { text-shadow: none; }
 }
 html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
   -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
@@ -1176,8 +1202,16 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-theme="wallpaper"].wp-adaptive body
-    :is(.ac-head-main,.tk-head,.nw-head,.st-head,.tk-card,.st-card,.nw-card,.ac-group,
+    :is(.ac-head-main,.tk-head,.nw-head,.st-head,.tk-card,.st-card,.ac-group,
         .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
+    --wp-local-alpha: 1 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@media (min-width: 640px) and (prefers-reduced-transparency: reduce) {
+  html[data-theme="wallpaper"].wp-adaptive body .nw-wiz > .u-card {
     --wp-local-alpha: 1 !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;

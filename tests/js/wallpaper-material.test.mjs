@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { coverPoint, wallpaperGlass } from "../../web/js/wallpaper-material.js";
 
@@ -22,4 +23,15 @@ test("neutral floors retain transparency and a tint inherits photo hue", () => {
   assert.ok(cool.color[2] > cool.color[0]);
   assert.ok(warm.alpha <= .89 && cool.alpha <= .89);
   assert.equal(wallpaperGlass([],true),null);
+});
+
+
+test("the real New Download panel participates in desktop glass adaptation", () => {
+  const material = readFileSync(new URL("../../web/js/wallpaper-material.js", import.meta.url), "utf8");
+  const styles = readFileSync(new URL("../../web/css/glass-system.css", import.meta.url), "utf8");
+  const view = readFileSync(new URL("../../web/js/views/new.js", import.meta.url), "utf8");
+  assert.match(view, /wiz1\.append\(card\.el\)/);
+  assert.match(material, /\.nw-wiz > \.u-card/);
+  assert.match(styles, /@media \(min-width: 640px\) \{[\s\S]*?\.nw-wiz > \.u-card[\s\S]*?--bright-glass-hue/);
+  assert.match(styles, /prefers-reduced-transparency: reduce\)[\s\S]*?\.nw-wiz > \.u-card/);
 });

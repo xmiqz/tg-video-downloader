@@ -36,7 +36,7 @@ export function coverPoint(x, y, width, height, imageW, imageH) {
 const groups = [
   ["caption", ".ac-head-main,.tk-head,.nw-head,.st-head"],
   ["chrome", ".sh-side,.sh-bottombar"],
-  ["panel", ".tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar"],
+  ["panel", ".tk-card,.st-card,.nw-wiz > .u-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar"],
 ];
 
 export function installWallpaperMaterial(win, doc, backdrop) {
