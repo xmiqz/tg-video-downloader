@@ -4,6 +4,7 @@ from __future__ import annotations
 import fnmatch
 import pathlib
 import re
+import shlex
 
 import pytest
 
@@ -52,6 +53,23 @@ def test_workflow_yaml_is_parseable():
         triggers = doc.get("on", doc.get(True))
         assert isinstance(triggers, dict), f"{path.name} 缺少 on 触发定义"
         assert isinstance(doc.get("jobs"), dict), f"{path.name} 缺少 jobs"
+
+
+def test_packaging_pull_request_is_validation_only():
+    from tools.release_preflight import plan_build
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(_read(BUILD))
+    assert not plan_build("pull_request", sha="a" * 40).publish
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["jobs"]["release"]["if"] == "github.event_name != 'pull_request'"
+
+
+def test_windows_release_build_installs_qr_renderer():
+    yaml = pytest.importorskip("yaml")
+    steps = yaml.safe_load(_read(BUILD))["jobs"]["build"]["steps"]
+    install = next(step for step in steps if step.get("name") == "Install deps (Windows GUI)")
+    assert "segno>=1.6,<2" in shlex.split(install["run"]), (
+        "Windows GUI 发布构建必须安装扫码登录所需的 segno")
 
 
 def test_container_release_tag_pattern_covers_every_major():
