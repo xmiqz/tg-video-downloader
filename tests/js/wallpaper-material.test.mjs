@@ -35,3 +35,12 @@ test("the real New Download panel participates in desktop glass adaptation", () 
   assert.match(styles, /@media \(min-width: 640px\) \{[\s\S]*?\.nw-wiz > \.u-card[\s\S]*?--bright-glass-hue/);
   assert.match(styles, /prefers-reduced-transparency: reduce\)[\s\S]*?\.nw-wiz > \.u-card/);
 });
+
+test("bright segments use one modern and legacy recipe without a focus-like ring", () => {
+  const css = readFileSync(new URL("../../web/css/glass-system.css", import.meta.url), "utf8");
+  const light = css.slice(css.indexOf("In light appearances a blue outer stroke"));
+  assert.match(light, /\[data-theme="light"\].*\[data-lum="bright"\]/);
+  assert.match(light, /:is\(\.u-seg-thumb, \.seg-thumb\)\s*\{[^}]*backdrop-filter: none/);
+  assert.doesNotMatch(light, /--color-primary|0 0 0 1px/);
+  assert.match(light, /:focus-visible\s*\{[^}]*outline: 2px/);
+});

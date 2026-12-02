@@ -1230,3 +1230,41 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
     backdrop-filter: none !important;
   }
 }
+
+/* In light appearances a blue outer stroke reads as focus, not selection.
+   Modern chips and the standalone editor use the same satin selection. */
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg, .segmented) {
+  background: rgba(114, 140, 176, .12);
+  border-color: rgba(71, 94, 127, .22);
+  box-shadow: inset 0 1px 1px rgba(47, 71, 107, .08);
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-thumb, .seg-thumb) {
+  background: linear-gradient(150deg, rgba(238, 246, 254, .92), rgba(202, 219, 238, .80));
+  border-color: rgba(66, 90, 125, .27);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .54), 0 1px 4px rgba(45, 69, 104, .15);
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item, .segmented .seg) { color: #43546b; }
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item.is-active, .segmented .seg.active) {
+  color: #1d2b42 !important;
+}
+:root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+  body :is(.u-seg-item, .segmented .seg):focus-visible {
+  outline: 2px solid #325b8c;
+  outline-offset: -2px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+    body :is(.u-seg, .segmented) {
+    background: #e0e8f1;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
+    body :is(.u-seg-thumb, .seg-thumb) { background: #d0dfee; }
+}
