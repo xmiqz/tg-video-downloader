@@ -210,7 +210,7 @@ html body textarea {
 }
 
 /* nav: persistent chrome */
-html body :is(.sh-side, .sh-bar-mat) {
+html body .sh-side {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -582,7 +582,7 @@ html body :is(
 }
 
 /* liquid is a performance fallback, not a different visual language. */
-html.liquid body :is(.sh-side, .sh-bar-mat) {
+html.liquid body .sh-side {
   background: var(--tvg-glass-nav-bg) !important;
   -webkit-backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
   backdrop-filter: blur(var(--tvg-glass-nav-blur)) saturate(var(--tvg-glass-sat)) !important;
@@ -629,7 +629,6 @@ html.liquid body :is(
 html[data-theme="wallpaper"] body :is(
   .sh-side,
   .sh-drawer,
-  .sh-bar-mat,
   .u-card,
   .st-card,
   .ac-group,
@@ -1019,7 +1018,7 @@ html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  html body :is(.sh-side, .sh-bar-mat) {
+  html body .sh-side {
     background: var(--tvg-glass-nav-solid) !important;
   }
   html body :is(
@@ -1128,7 +1127,7 @@ html[data-theme="wallpaper"].wp-adaptive #sh-backdrop::after {
   background: linear-gradient(180deg, rgba(8,14,24,.025), rgba(8,14,24,.12));
 }
 html[data-theme="wallpaper"].wp-adaptive body
-  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side,.sh-bottombar) {
+  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side) {
   background:
     linear-gradient(151deg, rgba(238,249,255,.12), transparent 30%),
     rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .76)) !important;
@@ -1143,7 +1142,7 @@ html[data-theme="wallpaper"].wp-adaptive[data-lum] body
   -webkit-backdrop-filter: blur(7px) saturate(135%) !important;
   backdrop-filter: blur(7px) saturate(135%) !important;
 }
-html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side,.sh-bottombar) {
+html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
   -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
   backdrop-filter: blur(16px) saturate(155%) !important;
 }
@@ -1166,7 +1165,7 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
 @media (prefers-reduced-transparency: reduce) {
   html[data-theme="wallpaper"].wp-adaptive body
     :is(.ac-head-main,.tk-head,.nw-head,.st-head,.tk-card,.st-card,.nw-card,.ac-group,
-        .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side,.sh-bottombar) {
+        .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side) {
     --wp-local-alpha: 1 !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;

@@ -93,15 +93,13 @@ html[data-theme="wallpaper"] #sh-backdrop::after {
    仍走这条基础规则，所以这里直接收成 saturate/contrast（无色散卷积核）。
    磨砂底改由 tokens 的 --glass-card-bg 承担（暗壁纸 .68/.54、亮壁纸近不透白）。 */
 html[data-theme="wallpaper"] .sh-side,
-html[data-theme="wallpaper"] .sh-bar-mat,
 html[data-theme="wallpaper"] .u-card,
 html[data-theme="wallpaper"] .tk-card,
 html[data-theme="wallpaper"] .st-card,
 html[data-theme="wallpaper"] .u-actionbar,
 html[data-theme="wallpaper"] .u-overlay-panel,
 html[data-theme="wallpaper"] .ac-card,
-html[data-theme="wallpaper"] .ac-group-head,
-html[data-theme="wallpaper"] .sh-bottombar {
+html[data-theme="wallpaper"] .ac-group-head {
   -webkit-backdrop-filter: saturate(175%) contrast(1.1);
   backdrop-filter: saturate(175%) contrast(1.1);
 }
@@ -120,15 +118,13 @@ html[data-theme="wallpaper"] .sh-bottombar {
      边缘形成高光条，用户多次复测）。玻璃质感改由「更实的磨砂底 + 噪点 +
      菲涅尔边缘 + 顶缘高光 + 投影」承担，文字可读性靠底材 alpha，不靠模糊。 */
   html[data-theme="wallpaper"] .sh-side,
-  html[data-theme="wallpaper"] .sh-bar-mat,
   html[data-theme="wallpaper"] .u-card,
   html[data-theme="wallpaper"] .tk-card,
   html[data-theme="wallpaper"] .st-card,
   html[data-theme="wallpaper"] .u-actionbar,
   html[data-theme="wallpaper"] .u-overlay-panel,
   html[data-theme="wallpaper"] .ac-card,
-  html[data-theme="wallpaper"] .ac-group-head,
-  html[data-theme="wallpaper"] .sh-bottombar {
+  html[data-theme="wallpaper"] .ac-group-head {
     -webkit-backdrop-filter: saturate(175%) contrast(1.1);
     backdrop-filter: saturate(175%) contrast(1.1);
   }
@@ -195,7 +191,7 @@ html.liquid #sh-frost { display: none; }   /* style.css:122 */
 /* liquid 卡片材质 = 预烘焙模糊帧（镜面渐变 + 内高光），禁实时
    backdrop-filter（2.1 style.css:65-71 口径）。清单 = 全部 backdrop-filter
    消费方（grep 核实），与 9.3 降级块同归零口径。 */
-html.liquid .sh-side, html.liquid .sh-bar-mat,
+html.liquid .sh-side,
 html.liquid .v22-ph-card, html.liquid .u-card, html.liquid .u-actionbar,
 html.liquid .u-overlay-mask, html.liquid .ac-ov-card, html.liquid .ac-bulk,
 html.liquid .ac-group, html.liquid .ac-card, html.liquid .tk-card,
@@ -541,23 +537,50 @@ html.liquid .ev-move-mask {
    材质：T7 --glass-nav-*（blur 24px + 渐变 + 细描边 + 顶部内高光）。
    折射：.sh-lens 内为滚动内容快照层（router.js 维护），叠加
    filter:url(#t8-lens)（feDisplacementMap），仅胶囊包围盒内一个滤镜面。 */
+/* Track and selected capsule share one formula. Resize and keyboard/breakpoint
+   changes never reuse pixel offsets from an earlier layout. */
 .sh-bottombar {
+  --bar-gutter: 5px;
+  --bar-slot: calc((100% - var(--bar-gutter) * 2) / 5);
+  --bar-index: 0;
+  --bar-solid: #172132;
+  --bar-body: var(--glass-nav-bg);
+  --bar-rim: var(--glass-nav-border);
+  --bar-hi: var(--glass-nav-hi);
+  --bar-shadow: var(--glass-nav-shadow);
   position: fixed;
-  left: 12px;
-  right: 12px;
-  bottom: calc(env(safe-area-inset-bottom) + 10px); /* Home 指示条内缩（10px：再抬 2px 给卡片留呼吸） */
+  left: max(clamp(4px, 2.4vw, 12px), env(safe-area-inset-left));
+  right: max(clamp(4px, 2.4vw, 12px), env(safe-area-inset-right));
+  bottom: calc(env(safe-area-inset-bottom) + 10px);
   height: 60px;
   border-radius: var(--radius-pill);
-  display: flex;
-  flex-direction: row;   /* 防御旧壳全局 nav {flex-direction:column} 污染（双壳并存期） */
-  flex: none;
-  gap: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: stretch;
-  justify-content: space-between;
-  padding: 0 var(--space-2);
+  padding-inline: var(--bar-gutter);
   box-sizing: border-box;
   z-index: var(--z-nav);
+  box-shadow: var(--bar-shadow);
+  overflow: hidden;
+  overflow: clip;
 }
+:root[data-theme="light"] .sh-bottombar,
+:root[data-theme="wallpaper"][data-lum="bright"] .sh-bottombar,
+:root.liquid[data-lum="bright"] .sh-bottombar { --bar-solid: #eef4fc; }
+:root[data-theme="wallpaper"] .sh-bottombar {
+  --bar-body: linear-gradient(150deg, rgba(237, 249, 255, .13), transparent 65%),
+    rgb(var(--wp-local-rgb, 21 29 43) / max(.72, var(--wp-local-alpha, .78)));
+  --bar-rim: var(--wp-rim, rgba(191, 216, 250, .28));
+  --bar-hi: inset 0 1px 0 var(--wp-specular, rgba(231, 247, 255, .34));
+  --bar-shadow: 0 6px 22px var(--wp-drop, rgba(4, 12, 24, .28));
+}
+:root[data-theme="wallpaper"][data-lum="bright"] .sh-bottombar {
+  --bar-body: linear-gradient(150deg, rgba(255, 255, 255, .25), transparent 65%),
+    rgb(var(--wp-local-rgb, 241 246 252) / max(.75, var(--wp-local-alpha, .79)));
+}
+#sh-root[data-bar-page="tasks"] .sh-bottombar { --bar-index: 1; }
+#sh-root[data-bar-page="active"] .sh-bottombar { --bar-index: 3; }
+#sh-root[data-bar-page="settings"] .sh-bottombar { --bar-index: 4; }
 .sh-bar-menu, .sh-bottombar .sh-nav-item, .sh-bar-fab {
   -webkit-tap-highlight-color: transparent;
   background: none;
@@ -570,21 +593,24 @@ html.liquid .ev-move-mask {
   z-index: 1;
 }
 .sh-bar-menu, .sh-bottombar .sh-nav-item {
-  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 44px;              /* FR-24：命中区 ≥44×44（高度由底栏 60px 保证） */
+  min-width: 0;
+  margin: 0;
+  box-sizing: border-box;
   min-height: 44px;
   border-radius: var(--radius-lg);
   font-size: var(--text-xs);
   transition: color var(--dur-sm) var(--ease-standard), transform var(--dur-sm) var(--ease-spring);
 }
 .sh-bar-menu { font-size: var(--text-lg); }
-.sh-bottombar .sh-nav-item .sh-nav-ico, .sh-bar-menu span { font-size: var(--text-lg); line-height: 1.2; }
-.sh-bottombar .sh-nav-item.is-active { color: var(--nav-text-active); transform: translateY(-1px); }
+.sh-bottombar .sh-nav-ico { display: grid; place-items: center; }
+.sh-bottombar svg, .sh-side-nav svg { display: block; width: 19px; height: 19px; }
+.sh-side-nav .sh-nav-ico { display: grid; place-items: center; }
+.sh-bottombar .sh-nav-item.is-active { color: var(--nav-text-active); }
 .sh-bottombar .sh-nav-item.is-active .sh-nav-ico {
   filter: drop-shadow(0 0 8px var(--color-primary-soft));
 }
@@ -592,13 +618,13 @@ html.liquid .ev-move-mask {
    data-view="new"，旧壳默认高亮项 + "＋"图标语义），升格为中央主操作。 */
 .sh-bar-fab {
   flex: none;
-  align-self: center;
+  place-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
+  width: min(52px, 100%);
   height: 52px;
-  margin: 0 var(--space-1);
+  margin: 0;
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--color-primary), var(--color-primary-strong));
   color: var(--color-on-primary);
@@ -614,11 +640,12 @@ html.liquid .ev-move-mask {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--glass-nav-bg);
-  /* GPU 占用优化：底栏是整宽的大面板，实时模糊每帧重采样；保留渐变底、描边、
-     顶部高光与投影，去掉 backdrop-filter 后明暗观感不变、占用显著下降。 */
-  border: var(--line-hair) solid var(--glass-nav-border);
-  box-shadow: var(--glass-nav-shadow), var(--glass-nav-hi);
+  pointer-events: none;
+  background: var(--bar-body);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+  border: var(--line-hair) solid var(--bar-rim);
+  box-shadow: var(--bar-hi);
 }
 /* 边缘虹彩（iridescent edge）：上缘窄带的青→绿→粉紫色散（参考图），
    消费本任务 tokens.css 最小追加的 --nav-edge-* 语义令牌。 */
@@ -635,14 +662,15 @@ html.liquid .ev-move-mask {
 }
 /* The bottom navigation is click-driven, but the selected capsule glides
    between slots so page changes read as one continuous navigation surface.
-   This layer is pointer-transparent and only animates transform/width. */
+   This layer is pointer-transparent and never measures or animates width. */
 .sh-bar-thumb {
   position: absolute;
   top: 7px;
   bottom: 7px;
-  left: 0;
-  width: 0;
-  box-sizing: border-box;   /* width comes from the tab box; keep borders inside it */
+  left: var(--bar-gutter);
+  width: var(--bar-slot);
+  transform: translateX(calc(var(--bar-index) * 100%));
+  box-sizing: border-box;
   z-index: 1;
   border-radius: var(--radius-lg);
   border: var(--line-1) solid color-mix(in srgb, var(--color-primary) 52%, var(--color-border-strong));
@@ -657,7 +685,9 @@ html.liquid .ev-move-mask {
     transform var(--dur-md) var(--ease-spring-li),
     opacity var(--dur-sm) var(--ease-standard);
 }
-.sh-bar-thumb.is-on { opacity: 1; }
+#sh-root:is([data-bar-page="tasks"], [data-bar-page="active"], [data-bar-page="settings"]) .sh-bar-thumb {
+  opacity: 1;
+}
 .sh-bottombar .sh-nav-item,
 .sh-bottombar .sh-bar-fab {
   z-index: 2;
@@ -886,7 +916,6 @@ html.liquid .ev-move-mask {
    在壁纸图解码完成后给 <html> 挂两帧 mat-repaint，这里把玻璃模糊临时关掉，
    强制重新采样背景；类移除后材质自动恢复，肉眼无感。 */
 html.mat-repaint .sh-side,
-html.mat-repaint .sh-bar-mat,
 html.mat-repaint .v22-ph-card,
 html.mat-repaint .tk-card,
 html.mat-repaint .st-card,
@@ -924,7 +953,6 @@ html.mat-repaint .u-card {
    真实路径由 tokens.css @supports 块把 --glass-nav-* 全局转为 --raw-solid（本任务
    消化 T7 收割应改②）；v22degrade=1 测试钩子路径由 data-v22-nofrost 显式指定。
    两路汇合为"不透明/纯色 nav 面"，可见可测（TR-8.2 底栏专项截图③）。 */
-#sh-root[data-v22-nofrost] .sh-bar-mat,
 #sh-root[data-v22-nofrost] .sh-side,
 #sh-root[data-v22-nofrost] .sh-drawer,
 #sh-root[data-v22-nofrost] .v22-ph-card {
@@ -932,11 +960,23 @@ html.mat-repaint .u-card {
   backdrop-filter: none;
   background: var(--raw-solid);
 }
+#sh-root[data-v22-nofrost] .sh-bar-mat {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--bar-solid);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sh-bottombar .sh-bar-mat {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--bar-solid);
+  }
+}
 #sh-root[data-v22-nofrost] .sh-lens { display: none; }
 #sh-root[data-v22-nofrost] .sh-drawer { background: var(--drawer-material), var(--raw-solid); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sh-lens { display: none; }
-  .sh-bar-mat, .sh-side, .sh-drawer, .v22-ph-card {
+  .sh-side, .sh-drawer, .v22-ph-card {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--raw-solid); /* tokens 5.2 修复后为不透明实色（深浅两套） */
@@ -1087,8 +1127,7 @@ html.mat-repaint .u-card {
 /* GPU 占用优化：侧栏（.sh-side）已改为零实时模糊，不得再被本块用 !important
    重新加回（整屏高度的大面板代价最高）。 */
 html.liquid .sh-jobdock .job-card,
-html.liquid .sh-jobdock .job-dock-mini,
-html.liquid .sh-bottombar {
+html.liquid .sh-jobdock .job-dock-mini {
   backdrop-filter: blur(20px) saturate(160%) !important;
   -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
 }
@@ -1182,3 +1221,64 @@ html[data-theme="wallpaper"] .sh-jobdock .job-dock-mini {
    html.app-hidden；恢复可见即移除，动画从暂停处继续（不打乱进度）。
    放在文件末尾，且用 !important 才能压过各组件自带的 animation 声明。 */
 html.app-hidden * { animation-play-state: paused !important; }
+
+/* Recent tasks stay inside the drawer scroll area; the action dock never moves. */
+.sh-drawer-recent { margin-top: 24px; }
+.sh-drawer-task-list { list-style: none; margin: 0; padding: 0; }
+.sh-drawer-task-list li + li { border-top: 1px solid color-mix(in srgb, var(--drawer-line) 55%, transparent); }
+.sh-drawer-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sh-drawer-task:hover { background: var(--drawer-pill); }
+.sh-drawer-task-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  align-self: end;
+}
+.sh-drawer-task-detail, .sh-drawer-task-note {
+  color: var(--drawer-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.sh-drawer-task-detail { grid-column: 1; }
+.sh-drawer-task-chevron {
+  grid-area: 1 / 2 / span 2;
+  align-self: center;
+  color: var(--drawer-muted);
+  font-size: 21px;
+}
+.sh-drawer-task-note { margin: 0; padding: 7px 10px; }
+
+/* Wide desktop and mobile use the same rows; the compact rail stays narrow. */
+.sh-side-recent { display: none; }
+@media (min-width: 1024px) {
+  .sh-side-nav { flex: none; }
+  .sh-side-recent {
+    --drawer-muted: var(--color-text-muted);
+    --drawer-line: var(--glass-nav-border);
+    --drawer-pill: var(--nav-item-hover);
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .sh-side-recent .sh-drawer-task:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+}

@@ -29,6 +29,7 @@ import * as tasksView from "./views/tasks.js";
 import * as settingsView from "./views/settings.js";
 import * as editorView from "./views/editor.js";
 import { mountJobDock } from "./jobdock.js";
+import { mountDrawerRecent } from "./drawer-recent.js";
 import { createScrollGuard } from "./motion/scroll-guard.js";
 import { markStill } from "./motion/calm.js";
 import { mountXian } from "./motion/xian.js";
@@ -469,26 +470,28 @@ function lensMapDataUri() {
   return "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
+const NAV_LINE_ICONS = {
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 6h6"/>',
+  active: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  new: '<path d="M12 5v14M5 12h14"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.5 2.2 2 .9 1.9-1.2 2.8 2.8-1.2 1.9.9 2 2.1.5v3.9l-2.1.5-.9 2 1.2 1.9-2.8 2.8-1.9-1.2-2 .9-.5 2.1H10L9.5 22l-2-.9-1.9 1.2-2.8-2.8L4 17.6l-.9-2-2.1-.5v-3.9l2.1-.5.9-2L2.8 6.8 5.6 4l1.9 1.2 2-.9L10 3z" transform="translate(1.5 -.2) scale(.87)"/>',
+};
+function navLineIcon(name) {
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    NAV_LINE_ICONS[name] + '</svg>';
+}
+
 function navLinkHtml(name, label, ico) {
   return '<a class="sh-nav-item" data-nav="' + name + '" href="#" ' +
     'aria-label="' + label + '"><span class="sh-nav-ico" aria-hidden="true">' +
     ico + "</span><span class=\"sh-nav-label\">" + label + "</span></a>";
 }
 
-const DRAWER_ICONS = {
-  active: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
-  tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 6h6"/>',
-  new: '<path d="M12 5v14M5 12h14"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.5 2.2 2 .9 1.9-1.2 2.8 2.8-1.2 1.9.9 2 2.1.5v3.9l-2.1.5-.9 2 1.2 1.9-2.8 2.8-1.9-1.2-2 .9-.5 2.1H10L9.5 22l-2-.9-1.9 1.2-2.8-2.8L4 17.6l-.9-2-2.1-.5v-3.9l2.1-.5.9-2L2.8 6.8 5.6 4l1.9 1.2 2-.9L10 3z" transform="translate(1.5 -.2) scale(.87)"/>',
-  close: '<path d="m6 6 12 12M18 6 6 18"/>',
-};
-function drawerIcon(name) {
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
-    DRAWER_ICONS[name] + '</svg>';
-}
 function drawerLink(it) {
-  return navLinkHtml(it.name, it.label, drawerIcon(it.name));
+  return navLinkHtml(it.name, it.label, navLineIcon(it.name));
 }
 
 // 侧底/抽屉脚 me-box（T19a 布局对标：2.1 index.html:91-111）：me 主体
@@ -508,10 +511,17 @@ function meBoxHtml() {
     "</svg></button></div>";
 }
 
+function recentTaskSection(prefix, extraClass = "") {
+  return '<section class="sh-drawer-recent ' + extraClass + '" aria-labelledby="' + prefix + '-recent-label">' +
+    '<p class="sh-drawer-caption" id="' + prefix + '-recent-label">最近任务</p>' +
+    '<p class="sh-drawer-task-note" id="' + prefix + '-task-note" role="status" hidden></p>' +
+    '<ul id="' + prefix + '-task-list" class="sh-drawer-task-list"></ul></section>';
+}
+
 function buildShellDom() {
   const root = document.createElement("div");
   root.id = "sh-root";
-  const sideNav = NAV_ITEMS.map(function (it) { return navLinkHtml(it.name, it.label, it.ico); }).join("");
+  const sideNav = NAV_ITEMS.map(function (it) { return navLinkHtml(it.name, it.label, navLineIcon(it.name)); }).join("");
   const drawerNav = NAV_ITEMS.filter(it => it.name !== "new" && it.name !== "settings")
     .map(drawerLink).join("");
   const drawerActions = NAV_ITEMS.filter(it => it.name === "new" || it.name === "settings")
@@ -521,12 +531,12 @@ function buildShellDom() {
   // 四槽页签 + ☰ 抽屉（含登录/账号区）；登录不进底栏（模态态路由，T11 实现）。
   const barItems =
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" ' +
-    'aria-haspopup="dialog" aria-controls="sh-drawer" aria-expanded="false"><span aria-hidden="true">☰</span></button>' +
-    navLinkHtml("tasks", "任务库", "◈") +
+    'aria-haspopup="dialog" aria-controls="sh-drawer" aria-expanded="false">' + navLineIcon("menu") + "</button>" +
+    navLinkHtml("tasks", "任务库", navLineIcon("tasks")) +
     '<a class="sh-bar-fab" data-nav="new" href="#" aria-label="新建下载">' +
-    '<span class="sh-nav-ico" aria-hidden="true">＋</span></a>' +
-    navLinkHtml("active", "下载中", "⬇") +
-    navLinkHtml("settings", "设置", "⚙");
+    '<span class="sh-nav-ico" aria-hidden="true">' + navLineIcon("new") + "</span></a>" +
+    navLinkHtml("active", "下载中", navLineIcon("active")) +
+    navLinkHtml("settings", "设置", navLineIcon("settings"));
   root.innerHTML =
     // 液态玻璃折射滤镜 defs：仅新壳 DOM 存在；旧壳（开关关）零出现。
     '<svg class="sh-svgdefs" width="0" height="0" aria-hidden="true" focusable="false">' +
@@ -541,7 +551,8 @@ function buildShellDom() {
     '<aside class="sh-side" aria-label="主导航">' +
     '<div class="sh-brand"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
     '<span class="sh-brand-name">视频下载器</span></div>' +
-    '<nav class="sh-side-nav">' + sideNav + "</nav>" +
+    '<nav class="sh-side-nav" aria-label="主导航">' + sideNav + "</nav>" +
+    recentTaskSection("sh-side", "sh-side-recent") +
     // 侧底 me-box（T19a 布局对标：2.1 index.html:91-111）
     '<div class="sh-side-foot">' + meBoxHtml() + "</div>" +
     "</aside>" +
@@ -551,10 +562,11 @@ function buildShellDom() {
     '<div class="sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
     '<span class="sh-brand-name">视频下载器</span>' +
     '<button class="sh-drawer-close" id="sh-drawer-close" type="button" aria-label="关闭导航">' +
-    drawerIcon("close") + '</button></div>' +
+    navLineIcon("close") + '</button></div>' +
     '<div class="sh-drawer-scroll">' +
     '<p class="sh-drawer-caption">下载</p>' +
     '<nav class="sh-drawer-nav" aria-label="下载导航">' + drawerNav + '</nav>' +
+    recentTaskSection("sh-drawer") +
     '<section class="sh-drawer-account" aria-label="Telegram 账号">' +
     '<p class="sh-drawer-caption">Telegram 账号</p>' + meBoxHtml() + '</section></div>' +
     '<nav class="sh-drawer-foot" aria-label="快捷操作">' + drawerActions + '</nav>' +
@@ -816,27 +828,20 @@ export async function boot() {
   // —— 断点形态：matchMedia 订阅，旋转/拖窗实时切换（不刷新页面）——
   const mqBar = win.matchMedia("(max-width: 639.98px)");
   const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
-  let barThumbRaf = 0;
-  let barThumbTries = 0;
   function syncForm() {
     const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
     root.setAttribute("data-shell-form", f);
     if (f !== "bar") closeDrawer();
+    if (f === "side") refreshSideRecent();
+    else if (sideRecentVisible) {
+      sideRecentVisible = false;
+      sideRecent.close();
+    }
     refreshLens();
-    const activeBarTab = root.querySelector(".sh-bottombar .is-active[data-nav]");
-    if (activeBarTab) syncBarThumb(activeBarTab.getAttribute("data-nav"));
   }
   if (mqBar.addEventListener) mqBar.addEventListener("change", syncForm);
   if (mqRail.addEventListener) mqRail.addEventListener("change", syncForm);
   else { mqBar.addListener(syncForm); mqRail.addListener(syncForm); } // 老 webview 兼容
-  // Route changes can happen before/after a breakpoint change; recomputing the
-  // thumb after layout settles keeps it aligned without a permanent observer.
-  if (typeof win.requestAnimationFrame === "function") {
-    win.requestAnimationFrame(function () {
-      const active = root.querySelector(".sh-bottombar .is-active[data-nav]");
-      if (active) syncBarThumb(active.getAttribute("data-nav"));
-    });
-  }
   // （首次 syncForm 调用延后到装配完成，见「—— 折射层 ——」块之后）
 
   // 键盘防遮挡（FR-23 布局级保证，注释即证据）：
@@ -905,16 +910,50 @@ export async function boot() {
   const maskEl = doc.getElementById("sh-drawer-mask");
   const burger = doc.getElementById("sh-burger");
   const drawerClose = doc.getElementById("sh-drawer-close");
+  let recentSelection = 0;
+  async function showRecentTask(taskId) {
+    const selection = ++recentSelection;
+    closeDrawer();
+    await router.navigate("/tasks");
+    const isCurrent = () => selection === recentSelection && router.current === "/tasks";
+    if (isCurrent()) await tasksView.openSheet(taskId, isCurrent);
+  }
+  function recentTasksIn(prefix) {
+    return mountDrawerRecent({
+      doc,
+      list: doc.getElementById(prefix + "-task-list"),
+      note: doc.getElementById(prefix + "-task-note"),
+      read: tasksView.readTaskSummaries,
+      select: showRecentTask,
+    });
+  }
+  const drawerRecent = recentTasksIn("sh-drawer");
+  const sideRecent = recentTasksIn("sh-side");
+  let sideRecentVisible = false;
+  let lastSideRead = -Infinity;
+  // Do not poll the task store from persistent chrome; refresh on navigation
+  // or returning to a wide viewport, and share in-flight library reads.
+  function refreshSideRecent() {
+    if (root.getAttribute("data-shell-form") !== "side") return;
+    const now = Date.now();
+    if (sideRecentVisible && now - lastSideRead < 5000) return;
+    sideRecentVisible = true;
+    lastSideRead = now;
+    sideRecent.open();
+  }
   function openDrawer() {
+    recentSelection++;
     drawerEl.removeAttribute("inert");
     drawerEl.setAttribute("aria-hidden", "false");
     drawerEl.classList.add("open");
     maskEl.classList.add("open");
     burger.setAttribute("aria-expanded", "true");
     drawerClose.focus({ preventScroll: true });
+    drawerRecent.open();
   }
   function closeDrawer() {
     if (!drawerEl.classList.contains("open")) return;
+    drawerRecent.close();
     if (drawerEl.contains(doc.activeElement)) burger.focus({ preventScroll: true });
     drawerEl.setAttribute("inert", "");
     drawerEl.setAttribute("aria-hidden", "true");
@@ -960,63 +999,13 @@ export async function boot() {
     root.querySelectorAll("[data-nav]").forEach(function (el) {
       const nm = el.getAttribute("data-nav");
       el.classList.toggle("is-active", nm === name);
-      if (el.tagName === "A" && drawerEl.contains(el)) {
+      if (el.tagName === "A") {
         if (nm === name) el.setAttribute("aria-current", "page");
         else el.removeAttribute("aria-current");
       }
       el.setAttribute("href", String(navHref(nm)));
     });
-    syncBarThumb(name);
-  }
-
-  // The mobile bottom bar keeps its existing click-driven IA, but the
-  // selected capsule moves as one continuous object instead of jumping.
-  // Width/position are read once per route change; no scroll or pointer
-  // listener is attached, so content interaction cannot compete for frames.
-  function syncBarThumb(name) {
-    const bar = doc.querySelector(".sh-bottombar");
-    const thumb = bar && bar.querySelector(".sh-bar-thumb");
-    if (!bar || !thumb) return;
-    // The center FAB is a primary action, not a page tab; it already has its
-    // own active ring. Login is a modal route outside the four bar tabs.
-    if (name === "new" || name === "login") {
-      thumb.classList.remove("is-on");
-      return;
-    }
-    let target = null;
-    bar.querySelectorAll(".sh-nav-item[data-nav]").forEach(function (el) {
-      if (el.getAttribute("data-nav") === name) target = el;
-    });
-    if (!target) { thumb.classList.remove("is-on"); return; }
-    const barRect = bar.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    // The shell can mount before WebView2 has laid out the flex row. Do not
-    // flash a zero-width/left-edge capsule; retry on the next layout frame.
-    if (!targetRect.width) {
-      thumb.classList.remove("is-on");
-      scheduleBarThumbSync();
-      return;
-    }
-    barThumbTries = 0;
-    thumb.style.width = targetRect.width + "px";
-    thumb.style.transform =
-      "translateX(" + (targetRect.left - barRect.left) + "px)";
-    thumb.classList.add("is-on");
-  }
-
-  function scheduleBarThumbSync() {
-    if (barThumbRaf || barThumbTries >= 4) return;
-    barThumbTries++;
-    const run = function () {
-      barThumbRaf = 0;
-      const active = root.querySelector(".sh-bottombar .is-active[data-nav]");
-      if (active) syncBarThumb(active.getAttribute("data-nav"));
-    };
-    if (typeof win.requestAnimationFrame === "function") {
-      barThumbRaf = win.requestAnimationFrame(run);
-    } else {
-      setTimeout(run, 16);
-    }
+    root.setAttribute("data-bar-page", name);
   }
 
   const router = createRouter({
@@ -1032,6 +1021,7 @@ export async function boot() {
     views: views,
     onNav: function (name) {
       refreshNav(name);
+      refreshSideRecent();
       refreshLens();
       closeDrawer();
     },
@@ -1047,6 +1037,7 @@ export async function boot() {
     if (!t) return;
     e.preventDefault();
     const nm = t.getAttribute("data-nav");
+    recentSelection++;
     router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
   });
 

@@ -97,7 +97,7 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
 
   // navLinkHtml 生成的页签名来自 NAV_ITEMS（单一数据源）
   ok(/function navLinkHtml\(name, label, ico\)/.test(ROUTER), "navLinkHtml 签名");
-  ok(/NAV_ITEMS\.map\(function \(it\) \{ return navLinkHtml\(it\.name, it\.label, it\.ico\); \}\)/.test(SHELL),
+  ok(/NAV_ITEMS\.map\(function \(it\) \{ return navLinkHtml\(it\.name, it\.label, navLineIcon\(it\.name\)\); \}\)/.test(SHELL),
     "侧栏页签由 NAV_ITEMS.map(navLinkHtml) 生成（集合不可能漂移）");
 
   // 底栏四槽只取 tasks/new/active/settings，不含 login
@@ -124,8 +124,8 @@ test("TR3-C 窄栏与底栏互斥（CSS 断点）", () => {
   ok(phone.length > 0, "存在 max-width:639.98px 断点块");
   ok(/\.sh-side\s*\{[^}]*display:\s*none/.test(phone), "<640px 隐藏 .sh-side");
 
-  // 底栏基础规则为 flex（手机形态显示），桌面被上条 !important 关掉
-  ok(/\.sh-bottombar\s*\{[^}]*display:\s*flex/.test(SHELL_CSS), "底栏基础 display:flex");
+  // 底栏为等宽五列，桌面被上条 !important 关掉
+  ok(/\.sh-bottombar\s*\{[^}]*display:\s*grid/.test(SHELL_CSS), "底栏基础 display:grid");
 
   // 运行时同步：非 bar 形态关闭抽屉；bar 形态才刷新折射快照
   ok(/const f = mqBar\.matches \? "bar" : \(mqRail\.matches \? "rail" : "side"\);/.test(ROUTER),
@@ -163,16 +163,14 @@ test("TR3-D 引导顺序与页面契约", () => {
   ok(/router\.navigate\(nm === "editor" \? "\/task\/-\/edit" : "\/" \+ nm\);/.test(ROUTER),
     "委托统一转 router.navigate");
 
-  // Bottom-bar selected capsule: route-driven transform, no scroll listener.
-  ok(/function syncBarThumb\(name\)/.test(ROUTER), "底栏 thumb 同步函数存在");
-  ok(/thumb\.style\.transform[\s\S]{0,120}translateX/.test(ROUTER),
-    "底栏 thumb 使用 transform 位移");
-  ok(/if \(!targetRect\.width\)[\s\S]{0,140}scheduleBarThumbSync\(\)/.test(ROUTER),
-    "底栏 thumb 没有布局尺寸时不得显示");
-  ok(!/\.sh-bar-thumb\s*\{[\s\S]*?width var\(--dur-md\)/.test(SHELL_CSS),
-    "底栏 thumb 只滑 transform，不插值 width");
-  ok(/name === "new" \|\| name === "login"[\s\S]{0,100}thumb\.classList\.remove\("is-on"\)/.test(ROUTER),
-    "FAB/登录不参与页签 thumb");
+  // The bar and capsule derive geometry from the same CSS grid, never an old rect.
+  ok(/root\.setAttribute\("data-bar-page", name\)/.test(ROUTER), "route selects the capsule");
+  ok(!/syncBarThumb|thumb\.style\.width/.test(ROUTER), "no cached viewport coordinates");
+  ok(/grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\)/.test(SHELL_CSS), "permanent five-track grid");
+  ok(/--bar-slot:\s*calc\(\(100% - var\(--bar-gutter\) \* 2\) \/ 5\)/.test(SHELL_CSS), "capsule width uses the same track");
+  ok(/translateX\(calc\(var\(--bar-index\) \* 100%\)\)/.test(SHELL_CSS), "capsule transform uses track units");
+  ok(/data-bar-page="tasks"[^\n]*data-bar-page="active"[^\n]*data-bar-page="settings"[^\n]*\.sh-bar-thumb/.test(SHELL_CSS),
+    "FAB and login do not use the page capsule");
 });
 
 after(() => {
@@ -187,4 +185,14 @@ test("mobile drawer remains a live glass layer with reduced-motion support", () 
   ok(/@property --drawer-reveal/.test(SHELL_CSS), "sweep progress can interpolate");
   ok(/--drawer-mask:\s*linear-gradient\(to right/.test(SHELL_CSS), "sweep feathers from left to right");
   ok(/\.sh-drawer, \.sh-drawer-mask,[\s\S]*?transition:\s*none/.test(SHELL_CSS), "reduced motion applies to panel and scrim");
+});
+
+test("wide and mobile navigation share the same recent-task destination", () => {
+  ok(/recentTaskSection\("sh-side", "sh-side-recent"\)/.test(SHELL), "wide layout has a task list");
+  ok(/recentTaskSection\("sh-drawer"\)/.test(SHELL), "drawer has a task list");
+  ok(/const drawerRecent = recentTasksIn\("sh-drawer"\);[\s\S]*const sideRecent = recentTasksIn\("sh-side"\);/.test(ROUTER),
+    "same list and selection handler on both surfaces");
+  ok(/\.sh-side-recent\s*\{\s*display:\s*none/.test(SHELL_CSS), "compact rail has no task rows");
+  ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-side-nav[^}]*\}[\s\S]*?\.sh-side-recent\s*\{[^}]*display:\s*block/.test(SHELL_CSS),
+    "wide sidebar can show task rows");
 });
