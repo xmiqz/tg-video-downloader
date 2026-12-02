@@ -19,7 +19,7 @@ Windows 原生桌面、浏览器 / NAS 与命令行，使用同一套任务数�
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
 
-**[下载](https://github.com/xmiqz/tg-video-downloader/releases/latest)** · **[快速开始](#快速开始)** · **[Docker 部署](#docker--nas)** · **[NAS 部署](./docs/docker-nas.md)** · **[常见问题](#常见问题)**
+**[下载](https://github.com/xmiqz/tg-video-downloader/releases/latest)** · **[快速开始](#快速开始)** · **[容器镜像](#容器镜像)** · **[常见问题](#常见问题)**
 
 <br>
 
@@ -193,74 +193,9 @@ TG视频下载器数据/
 
 把整个目录随程序一起迁移，就能保留任务、设置和登录状态。`.session` 等同于登录凭证，不要分享给他人。
 
-## Docker / NAS
+## 容器镜像
 
-镜像地址为 `ghcr.io/xmiqz/tg-video-downloader`，支持 `linux/amd64` 与 `linux/arm64`。
-镜像内已写入版本号与 7 位构建 SHA，`/healthz` 可直接核对；Compose 不再用空环境变量覆盖它们。
-
-| 标签 | 用途 |
-| :-- | :-- |
-| `v2.7.2` | 固定版本，生产推荐 |
-| `stable` | 稳定通道移动标签，后续发布更新 |
-| `latest` | 最新正式版别名 |
-
-> `stable` / `latest` 由正式发布工作流维护，始终指向最近一个非 prerelease 版本。
-
-### 在线 Compose
-
-优先使用 jsDelivr（部分网络无法访问 `raw.githubusercontent.com`）：
-
-```bash
-mkdir -p /volume1/docker/tg-video-downloader/data
-sudo chown -R 10001:10001 /volume1/docker/tg-video-downloader/data
-TGVD_DATA_DIR=/volume1/docker/tg-video-downloader/data \
-  docker compose -p tg-video-downloader -f https://cdn.jsdelivr.net/gh/xmiqz/tg-video-downloader@v2.7.2/compose.yaml up -d
-docker compose -p tg-video-downloader -f https://cdn.jsdelivr.net/gh/xmiqz/tg-video-downloader@v2.7.2/compose.yaml ps
-```
-
-群晖 / 飞牛的目录、GUI 项目、SSH compose、权限修正、反代与常见错误见 [Docker / NAS 部署手册](./docs/docker-nas.md)。发布后升级与验收见 [NAS 部署与测试规范手册](./docs/nas-deploy-test-runbook.md)。
-
-### 首次启动与健康检查
-
-```bash
-docker exec tg-video-downloader cat /data/.setup-token
-curl -fsS http://127.0.0.1:8787/healthz
-```
-
-浏览器打开 `http://主机地址:8787`，输入令牌并设置管理员密码。令牌设置成功后自动删除；内置 HTTP 不提供 TLS。
-
-### 备份、升级与回滚
-
-```bash
-# 手动升级：固定 tag 不会自行变化
-docker compose pull && docker compose up -d
-curl -fsS http://127.0.0.1:8787/healthz
-
-# 回滚到上一版（数据目录不变；<上一版本> 替换为实际 tag）
-TGVD_IMAGE='ghcr.io/xmiqz/tg-video-downloader:<上一版本>' docker compose up -d
-```
-
-正式升级前先备份 `/data`：命名卷或 bind mount 的具体命令见 [备份 / 升级 / 回滚手册](./docs/nas-backup-restore.md)。
-
-> **GHCR 本身不是更新器。** GHCR 只保存镜像；容器不会自动切换到新版本。自动更新要么手动执行 `docker compose pull && docker compose up -d`，要么使用 Watchtower 等更新器；固定 `v2.7.2` 标签不会自动变化，需改用 `stable` 或手动修改 Tag。
-
-> 内置 HTTP 不提供 TLS。仅在本机或可信局域网直接使用 HTTP；跨网络访问时请置于 HTTPS 反向代理之后，并设置 `TGDL_COOKIE_SECURE=1`。
-
-反向代理示例：[docs/nas-reverse-proxy.md](./docs/nas-reverse-proxy.md)
-
-### 常用环境变量
-
-| 变量 | 默认值 | 说明 |
-| :-- | :-- | :-- |
-| `TGDL_DATA_DIR` | 桌面为程序同级数据目录，容器为 `/data` | 数据目录 |
-| `TGDL_HOST` | `127.0.0.1` | 监听地址；远程访问设为 `0.0.0.0` |
-| `TGDL_PORT` | `8787` | 服务端口 |
-| `TGDL_ALLOWED_ROOTS` | 数据目录 | 允许写入的下载根目录 |
-| `TGDL_COOKIE_SECURE` | `0` | HTTPS 反向代理后设为 `1` |
-| `TGDL_TRUST_PROXY` | `0` | 可信反向代理后设为 `1` |
-| `TGDL_TRUSTED_PROXIES` | 空 | `TGDL_TRUST_PROXY=1` 时的可信反代 IP / CIDR 白名单 |
-
-正式 `compose.yaml` 固定使用 `10001:10001`，不提供 `PUID` / `PGID` 覆盖；这样可避免只读容器因无法 chown 而启动失败。配置优先级：命令行参数 > `TGDL_*` 环境变量 > `tg_config.json` / `server.json` > 默认值。
+公开镜像与平台信息见 [GitHub Packages](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader)。请用管理员提供的地址访问已配置的服务，不要在公开问题中粘贴部署参数或访问凭据。
 
 ## 命令行
 
