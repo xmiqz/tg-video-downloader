@@ -566,9 +566,9 @@ function buildShellDom() {
     '<div class="sh-drawer-head"><span class="sh-logo" aria-hidden="true" data-xian-brand>TG</span>' +
     '<span class="sh-brand-name">视频下载器</span>' +
     '<button class="sh-drawer-close" id="sh-drawer-close" type="button" aria-label="关闭导航">' +
-    navLineIcon("close") + '</button></div>' +
+    navLineIcon("close") + '</button><span class="sh-rail-close-label">收起导航</span></div>' +
     '<div class="sh-drawer-scroll">' +
-    '<p class="sh-drawer-caption">下载</p>' +
+    '<p class="sh-drawer-caption sh-drawer-nav-caption">下载</p>' +
     '<nav class="sh-drawer-nav" aria-label="下载导航">' + drawerNav + '</nav>' +
     recentTaskSection("sh-drawer") +
     '<section class="sh-drawer-account" aria-label="Telegram 账号">' +
@@ -952,54 +952,6 @@ export async function boot() {
     lastSideRead = now;
     sideRecent.open();
   }
-  // Match the visible rail anchors on demand. Only three small elements
-  // travel; the wallpaper and glass remain fixed behind the reveal mask.
-  let railMotion = [];
-  function moveRailElements(opening) {
-    railMotion.forEach(animation => animation.cancel());
-    railMotion = [];
-    if (drawerOpener?.id !== "sh-rail-menu" ||
-        root.getAttribute("data-shell-form") !== "rail" ||
-        win.matchMedia("(prefers-reduced-motion: reduce)").matches ||
-        typeof drawerEl.animate !== "function") return;
-    const pairs = [
-      [".sh-drawer-head .sh-logo", ".sh-side .sh-logo"],
-      ['[data-nav="active"] .sh-nav-ico', '.sh-side [data-nav="active"] .sh-nav-ico'],
-      ['[data-nav="tasks"] .sh-nav-ico', '.sh-side [data-nav="tasks"] .sh-nav-ico'],
-    ];
-    for (const [from, to] of pairs) {
-      const node = drawerEl.querySelector(from);
-      const anchor = root.querySelector(to);
-      if (!node || !anchor) continue;
-      const a = node.getBoundingClientRect();
-      const b = anchor.getBoundingClientRect();
-      if (!(a.width > 0 && b.width > 0)) continue;
-      const dx = b.left + b.width / 2 - a.left - a.width / 2;
-      const dy = b.top + b.height / 2 - a.top - a.height / 2;
-      const docked = {transform: "translate(" + dx + "px," + dy + "px) scale(" + b.width / a.width + ")"};
-      const expanded = {transform: "none"};
-      railMotion.push(node.animate(opening ? [docked, expanded] : [expanded, docked], {
-        id: "rail-glass-anchor",
-        duration: opening ? 260 : 210,
-        easing: "cubic-bezier(.23,.68,.23,1)",
-        fill: "both",
-      }));
-    }
-    drawerEl.querySelectorAll(".sh-brand-name, .sh-drawer-caption, .sh-drawer-nav .sh-nav-label, " +
-      ".sh-drawer-task-list, .sh-drawer-account .sh-me, .sh-drawer-foot").forEach(node => {
-      const concealed = { opacity: 0, transform: "translateX(-7px)" };
-      const shown = { opacity: 1, transform: "none" };
-      const delay = node.closest(".sh-drawer-account, .sh-drawer-foot") ? 104 :
-        node.closest(".sh-drawer-recent") ? 76 : 36;
-      railMotion.push(node.animate(opening ? [concealed, shown] : [shown, concealed], {
-        id: "rail-glass-label",
-        duration: opening ? 170 : 130,
-        delay: opening ? delay : 0,
-        easing: "ease-out",
-        fill: "both",
-      }));
-    });
-  }
   function openDrawer(opener) {
     drawerOpener = opener;
     recentSelection++;
@@ -1009,12 +961,11 @@ export async function boot() {
     maskEl.classList.add("open");
     opener.setAttribute("aria-expanded", "true");
     drawerClose.focus({ preventScroll: true });
-    moveRailElements(true);
+    if (opener.id === "sh-rail-menu") drawerEl.querySelector(".sh-drawer-scroll").scrollTop = 0;
     drawerRecent.open();
   }
   function closeDrawer() {
     if (!drawerEl.classList.contains("open")) return;
-    moveRailElements(false);
     drawerRecent.close();
     if (drawerEl.contains(doc.activeElement)) {
       const visibleOpener = drawerOpener?.getClientRects().length ? drawerOpener :

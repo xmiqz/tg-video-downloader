@@ -767,8 +767,6 @@ html.liquid .ev-move-mask {
   --drawer-focus: #a5ccff;
   --drawer-solid: #172437;
   --drawer-material: linear-gradient(155deg, rgba(23, 40, 63, .59), rgba(12, 23, 40, .40) 64%, rgba(13, 25, 44, .61));
-  --drawer-rim-light: rgba(223, 245, 255, .45);
-  --drawer-rim-cast: rgba(129, 192, 247, .17);
   position: fixed;
   inset: 0;
   width: 100%;
@@ -807,7 +805,7 @@ html.liquid .ev-move-mask {
     padding-inline: clamp(20px, 3vw, 26px);
     border-radius: 0 24px 24px 0;
   }
-  /* Leave the glass visible long enough to see the icons meet their anchors. */
+  /* Retire the glass after the labels, keeping the shared anchors still. */
   .sh-drawer:not(.open) {
     transition: --drawer-reveal 325ms cubic-bezier(.48,.06,.36,1),
                 opacity 110ms ease 205ms, visibility 0s 330ms;
@@ -822,8 +820,7 @@ html.liquid .ev-move-mask {
   filter: none;
   transform: none;
 }
-/* On the rail, movements come from real icon anchors rather than the
-   generic phone text entrance. The feathered material uses the same mask. */
+/* The compact rail already supplies the icon anchors. Only labels enter. */
 #sh-root[data-shell-form="rail"] .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
   filter: none;
   transform: none;
@@ -841,8 +838,6 @@ html.liquid .ev-move-mask {
   --drawer-focus: #175495;
   --drawer-solid: #ecf5ff;
   --drawer-material: linear-gradient(155deg, rgba(250, 253, 255, .71), rgba(231, 242, 255, .46) 64%, rgba(234, 245, 254, .66));
-  --drawer-rim-light: rgba(255, 255, 255, .73);
-  --drawer-rim-cast: rgba(139, 192, 248, .23);
 }
 
 /* Single narrow optical strip. The real wallpaper/capture retains its
@@ -854,7 +849,7 @@ html.liquid .ev-move-mask {
   width: 28px;
   overflow: hidden;
   border-radius: inherit;
-  mask-image: linear-gradient(to right, transparent, #000 78%);
+  mask-image: linear-gradient(to right, transparent, #000 65%, rgba(0, 0, 0, .46));
   pointer-events: none;
 }
 :root[data-theme="wallpaper"] .sh-drawer-optics,
@@ -868,15 +863,7 @@ html.liquid .ev-move-mask {
   transform: translateX(9px) scale(1.021);
   transform-origin: left center;
   filter: blur(1px) saturate(135%);
-  opacity: .54;
-}
-.sh-drawer-optics::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(to right, transparent, var(--drawer-rim-cast) 81%, var(--drawer-rim-light));
-  box-shadow: inset -1px 0 var(--drawer-rim-light);
+  opacity: .39;
 }
 /* The reading plane stays above the optical strip. */
 .sh-drawer > :is(.sh-drawer-head, .sh-drawer-scroll, .sh-drawer-foot) { position: relative; }
@@ -1389,5 +1376,97 @@ html.app-hidden * { animation-play-state: paused !important; }
   .sh-side-recent .sh-drawer-task:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: -2px;
+  }
+}
+
+/* One coordinate system for compact navigation and its expanded contents.
+   Artwork is centered on the icon track; words start on the next track. */
+.sh-rail-close-label { display: none; }
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  #sh-root {
+    --rail-column: 72px;
+    --rail-top: 10px;
+    --rail-brand-row: 52px;
+    --rail-menu-row: 44px;
+    --rail-route-row: 56px;
+    grid-template-columns: var(--rail-column) 1fr;
+  }
+  .sh-side { padding: var(--rail-top) 0 12px; }
+  .sh-side .sh-brand { height: var(--rail-brand-row); padding: 0; flex: none; }
+  .sh-rail-menu { height: var(--rail-menu-row); margin: 0; }
+  .sh-side-nav { gap: 0; }
+  .sh-side-nav .sh-nav-item {
+    height: var(--rail-route-row);
+    min-height: var(--rail-route-row);
+    margin-inline: 4px;
+    padding: 0;
+    position: relative;
+  }
+  .sh-side-nav .sh-nav-ico { position: absolute; inset-block-start: 50%; transform: translateY(-50%); }
+  .sh-side-nav .sh-nav-label { position: absolute; inset-block-start: calc(50% + 12px); }
+  .sh-drawer {
+    padding: var(--rail-top) 0 max(14px, env(safe-area-inset-bottom));
+  }
+  .sh-drawer .sh-drawer-head {
+    display: grid;
+    grid-template-columns: var(--rail-column) minmax(0, 1fr);
+    grid-template-rows: var(--rail-brand-row) var(--rail-menu-row);
+    gap: 0;
+    margin: 0;
+    align-items: center;
+    flex: none;
+  }
+  .sh-drawer-head .sh-logo {
+    grid-area: 1 / 1; justify-self: center; width: 38px; height: 38px;
+    border-radius: 11px; box-shadow: var(--badge-glow);
+  }
+  .sh-drawer-head .sh-brand-name { grid-area: 1 / 2; }
+  .sh-drawer-close { grid-area: 2 / 1; justify-self: center; }
+  .sh-rail-close-label { display: block; grid-area: 2 / 2; color: var(--drawer-muted); font-size: 13px; }
+  .sh-drawer-nav-caption { display: none; }
+  .sh-drawer .sh-drawer-nav { gap: 0; }
+  .sh-drawer-nav .sh-nav-item {
+    display: grid;
+    grid-template-columns: var(--rail-column) minmax(0, 1fr);
+    gap: 0;
+    height: var(--rail-route-row);
+    min-height: var(--rail-route-row);
+    padding: 0 18px 0 0;
+  }
+  .sh-drawer-nav .sh-nav-ico { justify-self: center; }
+  .sh-drawer-nav .sh-nav-ico svg { width: 19px; height: 19px; }
+  .sh-drawer .sh-drawer-recent { padding-inline: var(--rail-column) 24px; }
+  .sh-drawer .sh-drawer-caption { margin-inline-start: 0; }
+  .sh-drawer .sh-drawer-task, .sh-drawer .sh-drawer-task-note { padding-inline-start: 0; }
+  .sh-drawer-account .sh-drawer-caption { padding-inline-start: var(--rail-column); }
+  .sh-drawer-account .sh-me {
+    display: grid;
+    grid-template-columns: var(--rail-column) minmax(0, 1fr) 44px;
+    gap: 0;
+    padding-inline: 0 24px;
+  }
+  .sh-drawer-account .sh-me-avatar { justify-self: center; }
+  .sh-drawer-foot { padding-inline: 14px; }
+
+  .sh-drawer :is(.sh-brand-name, .sh-rail-close-label, .sh-drawer-nav .sh-nav-label,
+    .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
+    opacity: 0;
+    transform: translateX(-8px);
+    transition: opacity 110ms ease, transform 130ms ease;
+  }
+  .sh-drawer.open :is(.sh-brand-name, .sh-rail-close-label, .sh-drawer-nav .sh-nav-label,
+    .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
+    opacity: 1;
+    transform: none;
+    transition-duration: 180ms;
+    transition-delay: 35ms;
+  }
+  .sh-drawer.open .sh-drawer-recent { transition-delay: 65ms; }
+  .sh-drawer.open :is(.sh-drawer-account, .sh-drawer-foot) { transition-delay: 90ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sh-drawer:is(.open, :not(.open)) :is(.sh-brand-name, .sh-rail-close-label,
+    .sh-drawer-nav .sh-nav-label, .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
+    transition: none;
   }
 }

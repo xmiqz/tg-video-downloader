@@ -206,10 +206,11 @@ test("drawer optics use the current background, with a no-transparency fallback"
 });
 
 
-test("compact rail morphs only real anchors and keeps the account near the dock", () => {
-  ok(/function moveRailElements\(opening\)/.test(ROUTER), "rail has a shared-element transition");
-  ok(/id: "rail-glass-anchor"/.test(ROUTER) && /id: "rail-glass-label"/.test(ROUTER), "icons and labels animate independently");
-  ok(/prefers-reduced-motion: reduce\)"\)\.matches/.test(ROUTER), "honors reduced motion");
-  ok(/\.sh-drawer-account\s*\{[^}]*margin-top:\s*auto/.test(SHELL_CSS), "account consumes available space above dock");
-  ok(/\.sh-drawer-scroll\s*\{[^}]*overflow-y:\s*auto/.test(SHELL_CSS), "short screens still scroll");
+test("compact navigation and drawer share geometry without JS measurements", () => {
+  ok(/--rail-column:\s*72px/.test(SHELL_CSS), "one rail icon track");
+  ok(/grid-template-columns:\s*var\(--rail-column\) minmax\(0, 1fr\)/.test(SHELL_CSS), "expanded labels share the rail track");
+  ok(/--rail-route-row/.test(SHELL_CSS), "both layouts use the same row height");
+  ok(!/moveRailElements|rail-glass-anchor/.test(ROUTER), "no measured anchor translations");
+  ok(!/drawer-rim-light|drawer-rim-cast|\.sh-drawer-optics::after/.test(SHELL_CSS), "no fixed optical highlight");
+  ok(/\.sh-drawer-account\s*\{[^}]*margin-top:\s*auto/.test(SHELL_CSS), "account stays near the dock when space allows");
 });
