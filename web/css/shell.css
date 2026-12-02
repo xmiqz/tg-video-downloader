@@ -376,79 +376,19 @@ html.liquid .ev-move-mask {
               0 2px 8px rgba(30,40,80,.10);
 }
 
-/* The bottom bar is phone-only; the same drawer may open on the compact rail. */
-.sh-rail-menu { display: none; }
+/* The phone drawer is not used in compact or wide desktop. */
+.sh-rail-menu, .sh-side:not(.sh-drawer) .sh-drawer-close { display: none; }
 @media (min-width: 640px) {
   .sh-bottombar { display: none !important; }
 }
 @media (min-width: 1024px) {
-  .sh-drawer,
   .sh-drawer-mask { display: none !important; }
-}
-
-/* ---------- 3. 平板窄栏（640–1023.98）：icon rail ---------- */
-@media (min-width: 640px) and (max-width: 1023.98px) {
-  #sh-root { grid-template-columns: 72px 1fr; --sh-side-w: 72px; }
-  .sh-side { padding: var(--space-3) var(--space-1); align-items: stretch; }
-  .sh-brand { justify-content: center; padding: var(--space-1) 0 var(--space-3); gap: 0; }
-  .sh-side .sh-brand-name { display: none; }
-  .sh-side .sh-nav-item { flex-direction: column; justify-content: center; gap: 2px; padding: var(--space-2) 0; }
-  .sh-side .sh-nav-item .sh-nav-label { font-size: var(--text-xs); }
-  .sh-side-foot .sh-nav-item { flex-direction: column; gap: 2px; padding: var(--space-2) 0; }
-  .sh-side .sh-me { flex-direction: column; gap: 4px; padding: 2px 0; }
-  .sh-side .sh-me-meta { display: block; width: 100%; text-align: center; }
-  .sh-side .sh-me-name { font-size: 11px; text-align: center; }
-  .sh-side .sh-me-user { display: none; }
-  .sh-side .sh-me-logout { margin-left: 0; }
-  .sh-rail-menu {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    flex: none;
-    align-self: center;
-    margin-bottom: 6px;
-    border: 1px solid var(--glass-nav-border);
-    border-radius: 13px;
-    background: var(--nav-item-hover);
-    color: var(--nav-text-active);
-    cursor: pointer;
-  }
-  .sh-rail-menu svg { display: block; width: 19px; height: 19px; }
 }
 
 /* FR-24 / T19a 口径：桌面逐值 2.1 紧凑形态（power 28px），<768 断点回补
    ≥44px 命中区（与 new.css 任务选号 seg 同一口径） */
 @media (max-width: 767.98px) {
   .sh-me-logout { width: 44px; height: 44px; }
-}
-
-/* ---------- 3b. 桌面（≥1024）：2.1 浮起面板口径 ----------
-   .app padding:14px gap:14px（style.css:263）+ .sidebar 浮起玻璃面板
-   padding:22px 16px / 全描边 / r-xl=28px（style.css:265-266）。
-   仅 ≥1024 生效，避开 640–1023.98 rail 块的 padding 覆盖冲突。 */
-@media (min-width: 1024px) {
-  #sh-root { padding: 14px; gap: 14px; }
-  .sh-side {
-    padding: 22px 16px;
-    border: var(--line-1) solid var(--glass-nav-border);
-    border-radius: var(--radius-xl);
-    /* T19a：2.1 浮起侧栏=.glass 全材质（style.css:138-149 box-shadow 随材质） */
-    box-shadow: var(--glass-nav-hi), var(--glass-nav-shadow);
-  }
-  /* 2.1 侧栏导航逐值（style.css:270-273/277/289）：gap 5px / 项 gap 13px /
-     padding 12px 14px / r-md 14px / 14px 字 / ico 18px 15px；命中区自然高
-     ≈46px ≥44（FR-24），min-height 44 仅兜底不触高。 */
-  .sh-side-nav { gap: 5px; }
-  .sh-side .sh-nav-item {
-    gap: 13px;
-    min-height: 44px;
-    padding: 12px 14px;
-    border-radius: var(--radius-md);
-    font-size: 14px;
-  }
-  .sh-side .sh-nav-ico { width: 18px; font-size: 15px; opacity: .85; }
-  .sh-side-foot { padding-top: 15px; }
 }
 
 /* ---------- 4. 手机形态（<640）：沉浸内容 + 悬浮液态玻璃底栏 + 抽屉 ---------- */
@@ -458,7 +398,7 @@ html.liquid .ev-move-mask {
      内容可滚出（旧 block 形态百分比高度失效 → 整页不滚被 body 裁切）。 */
   #sh-root { display: flex; flex-direction: column; }
   .sh-main { flex: 1 1 auto; }
-  .sh-side { display: none; }
+  #sh-root:not([data-shell-form="bar"]) .sh-side { visibility: hidden; }
   /* .sh-scroll 底部避让见下方基础规则后的补块（简写级序坑） */
 }
 
@@ -797,20 +737,6 @@ html.liquid .ev-move-mask {
   transition: --drawer-reveal 370ms cubic-bezier(.19, .66, .24, 1),
               opacity 140ms ease, visibility 0s;
 }
-@media (min-width: 640px) and (max-width: 1023.98px) {
-  .sh-drawer {
-    right: auto;
-    --drawer-width: min(420px, calc(100vw - 56px));
-    width: var(--drawer-width);
-    padding-inline: clamp(20px, 3vw, 26px);
-    border-radius: 0 24px 24px 0;
-  }
-  /* Retire the glass after the labels, keeping the shared anchors still. */
-  .sh-drawer:not(.open) {
-    transition: --drawer-reveal 325ms cubic-bezier(.48,.06,.36,1),
-                opacity 110ms ease 205ms, visibility 0s 330ms;
-  }
-}
 .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
   filter: blur(4px);
   transform: translateX(-9px);
@@ -820,13 +746,6 @@ html.liquid .ev-move-mask {
   filter: none;
   transform: none;
 }
-/* The compact rail already supplies the icon anchors. Only labels enter. */
-#sh-root[data-shell-form="rail"] .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
-  filter: none;
-  transform: none;
-  transition: none;
-}
-
 :root[data-theme="light"] .sh-drawer,
 :root[data-theme="wallpaper"][data-lum="bright"] .sh-drawer,
 :root.liquid[data-lum="bright"] .sh-drawer {
@@ -852,8 +771,8 @@ html.liquid .ev-move-mask {
   mask-image: linear-gradient(to right, transparent, #000 65%, rgba(0, 0, 0, .46));
   pointer-events: none;
 }
-:root[data-theme="wallpaper"] .sh-drawer-optics,
-:root.liquid .sh-drawer-optics { display: block; }
+:root[data-theme="wallpaper"] .sh-drawer .sh-drawer-optics,
+:root.liquid .sh-drawer .sh-drawer-optics { display: block; }
 .sh-drawer-optics::before {
   content: "";
   position: absolute;
@@ -874,8 +793,8 @@ html.liquid .ev-move-mask {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  :root[data-theme="wallpaper"] .sh-drawer-optics,
-  :root.liquid .sh-drawer-optics { display: none; }
+  :root[data-theme="wallpaper"] .sh-drawer .sh-drawer-optics,
+  :root.liquid .sh-drawer .sh-drawer-optics { display: none; }
 }
 .sh-drawer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
 .sh-drawer-head .sh-logo { width: 34px; height: 34px; border-radius: 10px; box-shadow: none; }
@@ -958,8 +877,8 @@ html.liquid .ev-move-mask {
   padding-top: 14px;
   flex: none;
 }
-.sh-drawer-foot .sh-nav-item { border-radius: 999px; }
-.sh-drawer-foot [data-nav="new"] {
+.sh-drawer .sh-drawer-foot .sh-nav-item { border-radius: 999px; }
+.sh-drawer .sh-drawer-foot [data-nav="new"] {
   color: #fff;
   font-weight: 650;
   padding-inline: 15px;
@@ -967,16 +886,16 @@ html.liquid .ev-move-mask {
   border: 1px solid rgba(214, 239, 255, .23);
   box-shadow: inset 0 1px 0 rgba(230, 248, 255, .16), 0 4px 14px rgba(0, 52, 120, .24);
 }
-.sh-drawer-foot [data-nav="new"]:hover,
-.sh-drawer-foot [data-nav="new"].is-active { color: #fff; background: #0754a4; }
-.sh-drawer-foot [data-nav="settings"] {
+.sh-drawer .sh-drawer-foot [data-nav="new"]:hover,
+.sh-drawer .sh-drawer-foot [data-nav="new"].is-active { color: #fff; background: #0754a4; }
+.sh-drawer .sh-drawer-foot [data-nav="settings"] {
   width: 48px;
   justify-content: center;
   padding: 0;
   background: var(--drawer-pill);
   border: 1px solid var(--drawer-line);
 }
-.sh-drawer-foot [data-nav="settings"] .sh-nav-label { display: none; }
+.sh-drawer .sh-drawer-foot [data-nav="settings"] .sh-nav-label { display: none; }
 .sh-drawer :is(button, a, [role="button"]):focus-visible {
   outline: 2px solid var(--drawer-focus);
   outline-offset: -3px;
@@ -1360,113 +1279,139 @@ html.app-hidden * { animation-play-state: paused !important; }
 }
 .sh-drawer-task-note { margin: 0; padding: 7px 10px; }
 
-/* Wide desktop and mobile use the same rows; the compact rail stays narrow. */
-.sh-side-recent { display: none; }
-@media (min-width: 1024px) {
-  .sh-side-nav { flex: none; }
-  .sh-side-recent {
+/* Compact and wide desktop are one sidebar. The track reserves space in
+   the layout; the sidebar itself may temporarily expand over the page. */
+@media (min-width: 640px) {
+  #sh-root {
+    --side-track: 72px;
+    --side-width: var(--side-track);
+    --side-inset: 0px;
+    --side-gap: 0px;
+    --side-icon-track: 68px;
+    --side-toggle-track: 44px;
+    grid-template-columns: var(--side-track) minmax(0, 1fr);
+    padding: var(--side-inset);
+    column-gap: var(--side-gap);
+    transition: grid-template-columns 280ms var(--ease-out), padding 280ms var(--ease-out),
+      column-gap 280ms var(--ease-out);
+  }
+  #sh-root[data-shell-form="side"] {
+    --side-track: 232px;
+    --side-inset: 14px;
+    --side-gap: 14px;
+    --side-toggle-track: 0px;
+  }
+  #sh-root[data-shell-form="rail"][data-rail-open] { --side-width: 420px; }
+  #sh-root .sh-side {
     --drawer-muted: var(--color-text-muted);
     --drawer-line: var(--glass-nav-border);
     --drawer-pill: var(--nav-item-hover);
+    width: var(--side-width);
+    margin: 0;
+    padding: 14px 0 10px;
+    overflow: hidden;
+    grid-area: 1 / 1;
+    z-index: var(--z-nav);
+    min-height: 0;
+    transition: width 280ms var(--ease-out), border-radius 280ms var(--ease-out);
+  }
+  #sh-root .sh-main { grid-area: 1 / 2; }
+  #sh-root[data-shell-form="side"] .sh-side { border-radius: var(--radius-xl); }
+  #sh-root[data-shell-form="rail"][data-rail-open] .sh-side {
+    z-index: calc(var(--z-overlay) + 1);
+    border-radius: 0 20px 20px 0;
+  }
+  .sh-side .sh-brand {
+    display: grid;
+    grid-template-columns: var(--side-icon-track) minmax(0, 1fr);
+    grid-template-rows: 50px var(--side-toggle-track);
+    transition: grid-template-rows 280ms var(--ease-out);
+    align-items: center;
+    flex: none;
+    padding: 0;
+    gap: 0;
+    min-height: 50px;
+  }
+  .sh-side .sh-logo { justify-self: center; grid-area: 1 / 1; }
+  .sh-side .sh-brand-name { grid-area: 1 / 2; padding-inline-end: 12px; }
+  .sh-side .sh-side-nav { flex: none; gap: 4px; margin: 6px 0; }
+  .sh-side-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+  .sh-side .sh-side-actions { display: flex; flex-direction: column; gap: 3px; }
+  .sh-side .sh-side-foot .sh-drawer-caption { margin-inline-start: 16px; }
+  .sh-side .sh-side-foot .sh-me { min-height: 44px; }
+  .sh-side .sh-nav-item {
+    display: grid;
+    grid-template-columns: var(--side-icon-track) minmax(0, 1fr);
+    align-items: center;
+    gap: 0;
+    padding: 0 9px 0 0;
+    min-height: 48px;
+  }
+  .sh-side .sh-nav-ico { justify-self: center; }
+  .sh-side-recent {
     display: block;
     flex: 1 1 auto;
     min-height: 0;
-    overflow-y: auto;
+    margin: 18px 12px 0 18px;
+    overflow: auto;
   }
   .sh-side-recent .sh-drawer-task:focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: -2px;
   }
-}
-
-/* One coordinate system for compact navigation and its expanded contents.
-   Artwork is centered on the icon track; words start on the next track. */
-.sh-rail-close-label { display: none; }
-@media (min-width: 640px) and (max-width: 1023.98px) {
-  #sh-root {
-    --rail-column: 72px;
-    --rail-top: 10px;
-    --rail-brand-row: 52px;
-    --rail-menu-row: 44px;
-    --rail-route-row: 56px;
-    grid-template-columns: var(--rail-column) 1fr;
-  }
-  .sh-side { padding: var(--rail-top) 0 12px; }
-  .sh-side .sh-brand { height: var(--rail-brand-row); padding: 0; flex: none; }
-  .sh-rail-menu { height: var(--rail-menu-row); margin: 0; }
-  .sh-side-nav { gap: 0; }
-  .sh-side-nav .sh-nav-item {
-    height: var(--rail-route-row);
-    min-height: var(--rail-route-row);
-    margin-inline: 4px;
-    padding: 0;
-    position: relative;
-  }
-  .sh-side-nav .sh-nav-ico { position: absolute; inset-block-start: 50%; transform: translateY(-50%); }
-  .sh-side-nav .sh-nav-label { position: absolute; inset-block-start: calc(50% + 12px); }
-  .sh-drawer {
-    padding: var(--rail-top) 0 max(14px, env(safe-area-inset-bottom));
-  }
-  .sh-drawer .sh-drawer-head {
+  .sh-side .sh-side-foot { padding-top: 8px; }
+  .sh-side .sh-me {
     display: grid;
-    grid-template-columns: var(--rail-column) minmax(0, 1fr);
-    grid-template-rows: var(--rail-brand-row) var(--rail-menu-row);
+    grid-template-columns: var(--side-icon-track) minmax(0, 1fr) auto;
     gap: 0;
-    margin: 0;
-    align-items: center;
-    flex: none;
+    padding: 0 10px 0 0;
   }
-  .sh-drawer-head .sh-logo {
-    grid-area: 1 / 1; justify-self: center; width: 38px; height: 38px;
-    border-radius: 11px; box-shadow: var(--badge-glow);
-  }
-  .sh-drawer-head .sh-brand-name { grid-area: 1 / 2; }
-  .sh-drawer-close { grid-area: 2 / 1; justify-self: center; }
-  .sh-rail-close-label { display: block; grid-area: 2 / 2; color: var(--drawer-muted); font-size: 13px; }
-  .sh-drawer-nav-caption { display: none; }
-  .sh-drawer .sh-drawer-nav { gap: 0; }
-  .sh-drawer-nav .sh-nav-item {
+  .sh-side .sh-me-avatar { justify-self: center; }
+  .sh-side .sh-me-name, .sh-side .sh-me-user { text-align: left; }
+  #sh-root[data-shell-form="rail"] .sh-rail-menu {
     display: grid;
-    grid-template-columns: var(--rail-column) minmax(0, 1fr);
-    gap: 0;
-    height: var(--rail-route-row);
-    min-height: var(--rail-route-row);
-    padding: 0 18px 0 0;
+    grid-area: 2 / 1;
+    place-items: center;
+    justify-self: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--nav-item-hover);
+    color: var(--nav-text-active);
+    cursor: pointer;
   }
-  .sh-drawer-nav .sh-nav-ico { justify-self: center; }
-  .sh-drawer-nav .sh-nav-ico svg { width: 19px; height: 19px; }
-  .sh-drawer .sh-drawer-recent { padding-inline: var(--rail-column) 24px; }
-  .sh-drawer .sh-drawer-caption { margin-inline-start: 0; }
-  .sh-drawer .sh-drawer-task, .sh-drawer .sh-drawer-task-note { padding-inline-start: 0; }
-  .sh-drawer-account .sh-drawer-caption { padding-inline-start: var(--rail-column); }
-  .sh-drawer-account .sh-me {
-    display: grid;
-    grid-template-columns: var(--rail-column) minmax(0, 1fr) 44px;
-    gap: 0;
-    padding-inline: 0 24px;
+  .sh-rail-menu svg { width: 19px; height: 19px; display: block; }
+  .sh-rail-collapse, #sh-root[data-rail-open] .sh-rail-expand { display: none; }
+  #sh-root[data-rail-open] .sh-rail-collapse { display: inline-flex; }
+  .sh-side :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-me-meta) {
+    transition: opacity 150ms ease, visibility 0s;
   }
-  .sh-drawer-account .sh-me-avatar { justify-self: center; }
-  .sh-drawer-foot { padding-inline: 14px; }
-
-  .sh-drawer :is(.sh-brand-name, .sh-rail-close-label, .sh-drawer-nav .sh-nav-label,
-    .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
+  #sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side
+    :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-side-foot .sh-drawer-caption, .sh-me-meta, .sh-me-logout) {
+    visibility: hidden;
     opacity: 0;
-    transform: translateX(-8px);
-    transition: opacity 110ms ease, transform 130ms ease;
   }
-  .sh-drawer.open :is(.sh-brand-name, .sh-rail-close-label, .sh-drawer-nav .sh-nav-label,
-    .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
-    opacity: 1;
-    transform: none;
-    transition-duration: 180ms;
-    transition-delay: 35ms;
+  #sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side .sh-nav-item {
+    margin-inline: 2px;
   }
-  .sh-drawer.open .sh-drawer-recent { transition-delay: 65ms; }
-  .sh-drawer.open :is(.sh-drawer-account, .sh-drawer-foot) { transition-delay: 90ms; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .sh-drawer:is(.open, :not(.open)) :is(.sh-brand-name, .sh-rail-close-label,
-    .sh-drawer-nav .sh-nav-label, .sh-drawer-recent, .sh-drawer-account, .sh-drawer-foot) {
+@media (min-width: 640px) and (prefers-reduced-motion: reduce) {
+  #sh-root, #sh-root .sh-side, .sh-side .sh-brand,
+  .sh-side :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-me-meta) {
     transition: none;
   }
+}
+
+
+@media (max-width: 639.98px) {
+  #sh-root[data-shell-form="bar"] .sh-side {
+    border: 0;
+    padding: max(18px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
+    view-transition-name: none;
+  }
+  .sh-drawer .sh-brand { padding: 0; }
+  .sh-drawer .sh-side-nav { flex: none; }
+  .sh-drawer .sh-side-foot::before { display: none; }
+  .sh-drawer .sh-side-foot { margin-top: auto; }
 }

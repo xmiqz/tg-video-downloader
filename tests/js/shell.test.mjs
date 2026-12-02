@@ -52,7 +52,7 @@ function mediaBlock(query) {
 }
 
 test("TR3-A 六个外壳锚点存在", () => {
-  const ids = ["sh-root", "sh-side", "sh-drawer", "sh-viewhost", "sh-bottombar", "sh-jobdock"];
+  const ids = ["sh-root", "sh-side", "sh-drawer-mask", "sh-viewhost", "sh-bottombar", "sh-jobdock"];
   for (const id of ids) {
     const esc = id.replace(/-/g, "\\-");
     const asId = new RegExp('id="' + esc + '"').test(SHELL);
@@ -63,7 +63,7 @@ test("TR3-A 六个外壳锚点存在", () => {
   ok(/root\.id = "sh-root";/.test(SHELL), "根容器 id 为 sh-root");
   ok(SHELL.indexOf('id="sh-viewhost"') >= 0, "视图宿主 id 为 sh-viewhost");
   ok(SHELL.indexOf('id="sh-jobdock"') >= 0, "作业浮层宿主 id 为 sh-jobdock");
-  ok(SHELL.indexOf('id="sh-drawer"') >= 0, "抽屉 id 为 sh-drawer");
+  ok(SHELL.indexOf('id="sh-side"') >= 0, "all forms share the same sidebar id");
   ok(SHELL.indexOf('class="sh-side"') >= 0, "侧栏 class 为 sh-side");
   ok(SHELL.indexOf('class="sh-bottombar"') >= 0, "底栏 class 为 sh-bottombar");
   ok(SHELL.indexOf('class="sh-bar-thumb"') >= 0, "底栏含独立滑动指示器");
@@ -77,14 +77,13 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
   const nav = navItems();
   deep(nav, ["active", "tasks", "new", "settings"], "NAV_ITEMS 四页签且顺序冻结");
 
-  // Mobile keeps the four routes, but puts New and Settings in a separate dock.
-  eq((SHELL.match(/\+\s*sideNav\s*\+/g) || []).length, 1, "desktop still uses sideNav");
-  ok(/sh-drawer-nav[^\n]*\+ drawerNav/.test(SHELL), "drawer list contains the main routes");
-  ok(/sh-drawer-foot[^\n]*\+ drawerActions/.test(SHELL), "drawer footer contains the quick actions");
-  ok(/const drawerNav = NAV_ITEMS\.filter\(it => it\.name !== "new" && it\.name !== "settings"\)/.test(SHELL),
-    "drawer list excludes New and Settings");
-  ok(/const drawerActions = NAV_ITEMS\.filter\(it => it\.name === "new" \|\| it\.name === "settings"\)/.test(SHELL),
-    "drawer footer uses New and Settings from the same route definitions");
+  eq((SHELL.match(/\+\s*sideNav\s*\+/g) || []).length, 1, "one group of main links");
+  ok(/sh-side-nav[^\n]*\+ sideNav/.test(SHELL), "sidebar contains the main routes");
+  ok(/sh-side-actions[^\n]*\+ actions/.test(SHELL), "same sidebar contains the action routes");
+  ok(/const sideNav = NAV_ITEMS\.filter\(it => it\.name === "active" \|\| it\.name === "tasks"\)/.test(SHELL),
+    "main routes come from NAV_ITEMS");
+  ok(/const actions = NAV_ITEMS\.filter\(it => it\.name === "new" \|\| it\.name === "settings"\)/.test(SHELL),
+    "action routes come from the same source");
 
   // 静态 data-nav 字面量（底栏 FAB + me-box 登录）；排除 navLinkHtml 的拼接模板
   const literals = [...SHELL.matchAll(/data-nav="([^"'+]+)"/g)].map((x) => x[1]);
@@ -97,8 +96,7 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
 
   // navLinkHtml 生成的页签名来自 NAV_ITEMS（单一数据源）
   ok(/function navLinkHtml\(name, label, ico\)/.test(ROUTER), "navLinkHtml 签名");
-  ok(/NAV_ITEMS\.map\(function \(it\) \{ return navLinkHtml\(it\.name, it\.label, navLineIcon\(it\.name\)\); \}\)/.test(SHELL),
-    "侧栏页签由 NAV_ITEMS.map(navLinkHtml) 生成（集合不可能漂移）");
+  ok(/function drawerLink\(it\)[\s\S]*?navLinkHtml\(it\.name, it\.label, navLineIcon/.test(SHELL), "links share icon rendering");
 
   // 底栏四槽只取 tasks/new/active/settings，不含 login
   const bar = SHELL.slice(SHELL.indexOf("const barItems"), SHELL.indexOf("root.innerHTML"));
@@ -113,15 +111,14 @@ test("TR3-C 窄栏与底栏互斥（CSS 断点）", () => {
   ok(desktop.length > 0, "存在 min-width:640px 断点块");
   ok(/\.sh-bottombar[^{]*\{[^}]*display:\s*none\s*!important/.test(desktop),
     "≥640px 隐藏 .sh-bottombar");
-  ok(!/\.sh-drawer/.test(desktop), "640 px does not disable the shared drawer");
-  ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-drawer,\s*\.sh-drawer-mask\s*\{\s*display:\s*none\s*!important/.test(SHELL_CSS),
-    "wide desktop hides the drawer and mask");
-  ok(/id="sh-rail-menu"[^\n]+/.test(SHELL) && /drawerOpeners[\s\S]*"sh-rail-menu"/.test(ROUTER),
-    "rail includes a second opener for the same drawer");
+  ok(!/\.sh-drawer\s/.test(desktop), "responsive sidebar is not disabled above phone width");
+  ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-drawer-mask\s*\{\s*display:\s*none\s*!important/.test(SHELL_CSS),
+    "wide desktop hides the modal mask");
+  ok(/aria-controls="sh-side" aria-expanded="false"/.test(SHELL), "compact switch points to the desktop sidebar itself");
 
   const phone = mediaBlock("(max-width: 639.98px)");
   ok(phone.length > 0, "存在 max-width:639.98px 断点块");
-  ok(/\.sh-side\s*\{[^}]*display:\s*none/.test(phone), "<640px 隐藏 .sh-side");
+  ok(/data-shell-form="bar"\]\) \.sh-side/.test(phone), "phone sidebar is hidden until initial form is computed");
 
   // 底栏为等宽五列，桌面被上条 !important 关掉
   ok(/\.sh-bottombar\s*\{[^}]*display:\s*grid/.test(SHELL_CSS), "底栏基础 display:grid");
@@ -129,7 +126,7 @@ test("TR3-C 窄栏与底栏互斥（CSS 断点）", () => {
   // 运行时同步：非 bar 形态关闭抽屉；bar 形态才刷新折射快照
   ok(/const f = mqBar\.matches \? "bar" : \(mqRail\.matches \? "rail" : "side"\);/.test(ROUTER),
     "syncForm 三档判定 bar/rail/side");
-  ok(/if \(previous && previous !== f\) closeDrawer\(\);/.test(ROUTER), "跨布局关闭上一层抽屉");
+  ok(/if \(previous && previous !== f\) \{\s*closeDrawer\(\);\s*closeRail/.test(ROUTER), "跨布局关闭上一层抽屉");
   ok(/if \(root\.getAttribute\("data-shell-form"\) !== "bar"\) \{ lensContent\.innerHTML = ""; return; \}/.test(ROUTER),
     "折射快照仅在 bar 形态建立");
   ok(/data-v22-kbd="on"\] \.sh-bottombar \{ display: none; \}/.test(SHELL_CSS),
@@ -178,22 +175,19 @@ after(() => {
 
 
 test("mobile drawer remains a live glass layer with reduced-motion support", () => {
-  ok(/class="sh-drawer"[^\n]+role="dialog"[^\n]+\binert/.test(SHELL), "closed dialog is inert");
-  ok(/aria-controls="sh-drawer"/.test(SHELL), "menu identifies its drawer");
+  ok(/syncSideForm\(form\)[\s\S]*?railEl\.setAttribute\("inert"/.test(ROUTER), "closed phone sidebar is inert");
+  ok(/aria-controls="sh-side"/.test(SHELL), "both menus identify the same sidebar");
   ok(/\.sh-drawer\s*\{[\s\S]*?backdrop-filter:\s*blur/.test(SHELL_CSS), "drawer uses translucent glass");
   ok(/@property --drawer-reveal/.test(SHELL_CSS), "sweep progress can interpolate");
   ok(/--drawer-mask:\s*linear-gradient\(to right/.test(SHELL_CSS), "sweep feathers from left to right");
   ok(/\.sh-drawer,[^\n]*\.sh-drawer-mask,[\s\S]*?transition:\s*none/.test(SHELL_CSS), "reduced motion applies to panel and scrim");
 });
 
-test("wide and mobile navigation share the same recent-task destination", () => {
-  ok(/recentTaskSection\("sh-side", "sh-side-recent"\)/.test(SHELL), "wide layout has a task list");
-  ok(/recentTaskSection\("sh-drawer"\)/.test(SHELL), "drawer has a task list");
-  ok(/const drawerRecent = recentTasksIn\("sh-drawer"\);[\s\S]*const sideRecent = recentTasksIn\("sh-side"\);/.test(ROUTER),
-    "same list and selection handler on both surfaces");
-  ok(/\.sh-side-recent\s*\{\s*display:\s*none/.test(SHELL_CSS), "compact rail has no task rows");
-  ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-side-nav[^}]*\}[\s\S]*?\.sh-side-recent\s*\{[^}]*display:\s*block/.test(SHELL_CSS),
-    "wide sidebar can show task rows");
+test("all navigation forms use the same recent list and destination", () => {
+  eq((SHELL.match(/id="sh-side-task-list"/g) || []).length, 1, "one recent list");
+  eq((ROUTER.match(/mountDrawerRecent\(\{/g) || []).length, 1, "one render and selection controller");
+  ok(/railEl\.classList\.toggle\("sh-drawer", phone\)/.test(ROUTER), "phone changes presentation only");
+  ok(/data-shell-form="rail"\]:not\(\[data-rail-open\]\)[\s\S]*?\.sh-side-recent[\s\S]*?visibility:\s*hidden/.test(SHELL_CSS), "collapsed rail conceals but retains task rows");
 });
 
 test("drawer optics use the current background, with a no-transparency fallback", () => {
@@ -206,11 +200,11 @@ test("drawer optics use the current background, with a no-transparency fallback"
 });
 
 
-test("compact navigation and drawer share geometry without JS measurements", () => {
-  ok(/--rail-column:\s*72px/.test(SHELL_CSS), "one rail icon track");
-  ok(/grid-template-columns:\s*var\(--rail-column\) minmax\(0, 1fr\)/.test(SHELL_CSS), "expanded labels share the rail track");
-  ok(/--rail-route-row/.test(SHELL_CSS), "both layouts use the same row height");
-  ok(!/moveRailElements|rail-glass-anchor/.test(ROUTER), "no measured anchor translations");
+test("compact and wide layouts keep a single sidebar and animate its track", () => {
+  eq((SHELL.match(/id="sh-side"/g) || []).length, 1, "one desktop side element");
+  ok(/function openRail\(\)[\s\S]*?railEl\.setAttribute\("role", "dialog"\)/.test(ROUTER),
+    "same sidebar is temporarily a dialog when expanded");
+  ok(/transition:\s*grid-template-columns 280ms/.test(SHELL_CSS), "main grid animates across the desktop breakpoint");
+  ok(/transition:\s*width 280ms/.test(SHELL_CSS), "sidebar width animates independently from the reserved track");
   ok(!/drawer-rim-light|drawer-rim-cast|\.sh-drawer-optics::after/.test(SHELL_CSS), "no fixed optical highlight");
-  ok(/\.sh-drawer-account\s*\{[^}]*margin-top:\s*auto/.test(SHELL_CSS), "account stays near the dock when space allows");
 });
