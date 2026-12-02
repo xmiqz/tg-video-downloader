@@ -1100,3 +1100,75 @@ html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
     border-color: rgba(20, 30, 60, .18) !important;
   }
 }
+
+/* Bing only: these overrides activate once the current photo has been decoded.
+   Leave the fallback, static themes and native live-capture materials alone. */
+:root[data-theme="wallpaper"].wp-adaptive {
+  --wp-rim: rgba(193,223,250,.27);
+  --wp-specular: rgba(226,244,255,.33);
+  --wp-drop: rgba(5,12,25,.28);
+  --raw-ink-dim: #e0e9f4;
+  --raw-ink-mute: #c6d6e7;
+}
+:root[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] {
+  --wp-rim: rgba(255,255,255,.60);
+  --wp-specular: rgba(255,255,255,.73);
+  --wp-drop: rgba(27,43,62,.19);
+  --raw-ink-dim: #26364b;
+  --raw-ink-mute: #36465d;
+  --raw-ok: #0a654a;
+  --raw-warn: #754e0d;
+}
+html[data-theme="wallpaper"] #sh-backdrop {
+  background-position: center;
+  transform: none;
+}
+html[data-theme="wallpaper"].wp-adaptive #sh-frost { display: none; }
+html[data-theme="wallpaper"].wp-adaptive #sh-backdrop::after {
+  background: linear-gradient(180deg, rgba(8,14,24,.025), rgba(8,14,24,.12));
+}
+html[data-theme="wallpaper"].wp-adaptive body
+  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side,.sh-bottombar) {
+  background:
+    linear-gradient(151deg, rgba(238,249,255,.12), transparent 30%),
+    rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .76)) !important;
+  border-color: var(--wp-rim) !important;
+  box-shadow: inset 0 1px 0 var(--wp-specular),
+    inset 0 -1px 0 rgba(152,191,229,.13),
+    0 9px 30px var(--wp-drop) !important;
+}
+html[data-theme="wallpaper"].wp-adaptive[data-lum] body
+  :is(.tk-card,.st-card,.nw-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar) {
+  /* Slight optical blur on the surface, not the whole image. */
+  -webkit-backdrop-filter: blur(7px) saturate(135%) !important;
+  backdrop-filter: blur(7px) saturate(135%) !important;
+}
+html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side,.sh-bottombar) {
+  -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
+  backdrop-filter: blur(16px) saturate(155%) !important;
+}
+html[data-theme="wallpaper"].wp-adaptive body :is(.ac-head-main,.tk-head,.nw-head,.st-head) {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px;
+  border-radius: 13px;
+  background: rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .78));
+  box-shadow: inset 0 1px 0 var(--wp-specular);
+}
+html[data-theme="wallpaper"].wp-adaptive body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
+  :is(h2,p,.ac-sub,.tk-sub,.nw-sub,.st-sub) { text-shadow: none; }
+html[data-theme="wallpaper"].wp-adaptive .sh-guestbar { color: var(--color-text-strong); }
+html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme="wallpaper"].wp-adaptive body
+    :is(.ac-head-main,.tk-head,.nw-head,.st-head,.tk-card,.st-card,.nw-card,.ac-group,
+        .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side,.sh-bottombar) {
+    --wp-local-alpha: 1 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
