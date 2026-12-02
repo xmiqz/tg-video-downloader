@@ -22,7 +22,8 @@ import { el, createOverlay, createToaster } from "../ui/index.js";
 // T65 弦：登录徽章与壳品牌位同源（构造失败回退文字徽标）
 import { mountXian } from "../motion/xian.js";
 // 登录页页脚构建信息（与 /auth/status 同源；v2.5 起桌面登录视图也要显示）
-import { buildLabel } from "../build-label.js";
+import { buildLabel, projectLink, PROJECT_LINK_LABEL } from "../build-label.js";
+import { hasBrowserSession, logoutBrowser } from "../browser-session.js";
 
 // ------------------------------------------------------------
 // ① 契约导出（t8_contract.md §1 恰五员）
@@ -614,6 +615,19 @@ function destroyConfirm() {
 
 // —— T19f-D：退出登录（settings.js:1207-1285 / app.js:632-693 三态逐字承接；
 //    本弹层内收口：promoted 刷账号卡、logged_out 切登录表单手机步）——
+async function doLogoutBrowser(button, account) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const showError = account ? errShowAcct : errShow;
+  showError("");
+  try {
+    await logoutBrowser();
+  } catch {
+    showError("退出此浏览器失败，请重试。");
+    button.disabled = false;
+  }
+}
+
 let logoutBusy = false;
 async function doLogoutAcct(btn) {
   if (logoutBusy) return;
@@ -831,11 +845,17 @@ function buildDom() {
   const cardTitle = el("h1", { class: "lg-title", text: "TG 视频下载器" });
   const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
 
+  $.btnBrowserLogoutGuest = el("button", {
+    class: "lg-web-logout", type: "button", hidden: true,
+    text: "退出此浏览器",
+    onClick: function () { doLogoutBrowser(this, false); },
+  });
+
   $.loginCard = el("div", {
     class: "u-card lg-card lg-login-card", role: "dialog",
     "aria-label": "登录", "aria-busy": "false",
   }, [logoBadge, cardTitle, cardSub, $.stepPhone, $.stepCode, $.stepPwd,
-    $.stepQr, $.err, $.notice, $.btnGuestEnter]);
+    $.stepQr, $.err, $.notice, $.btnGuestEnter, $.btnBrowserLogoutGuest]);
 
   // Only the logged-in presentation is replaced; all account actions preserve
   // the existing settings, task-library, and logout-confirmation callbacks.
@@ -869,8 +889,14 @@ function buildDom() {
   ]);
   $.btnLogout = el("button", {
     class: "lg-account-link lg-account-logout", type: "button",
-    text: "退出登录",
+    text: "退出 Telegram",
     onClick: function () { doLogoutAcct(this); },
+  });
+  $.btnBrowserLogout = el("button", {
+    class: "lg-account-link", type: "button", hidden: true,
+    text: "退出此浏览器",
+    title: "仅结束网页会话，Telegram 和下载任务不受影响",
+    onClick: function () { doLogoutBrowser(this, true); },
   });
   $.acctCard = el("section", {
     class: "lg-account", role: "dialog", "aria-labelledby": "lg-account-heading", hidden: true,
@@ -880,7 +906,7 @@ function buildDom() {
       el("span", { class: "lg-account-status", text: "已登录" }),
     ]),
     meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
-    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnLogout]),
+    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout, $.btnLogout]),
   ]);
 
   submitLabels.set($.btnPhone, "发送验证码");
@@ -893,8 +919,15 @@ function buildDom() {
   submitLabels.set($.btnGuestEnter, "暂不登录（游客模式）");
 
   // 构建信息随弹层卡底部走，不再固定在视口底部。
-  $.buildFoot = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
-  $.buildFootAcct = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
+  function buildFooter() {
+    return el("footer", { class: "lg-build", "aria-label": "版本信息", hidden: true }, [
+      el("span", { class: "lg-build-label" }),
+      el("a", { class: "lg-build-link", target: "_blank", rel: "noopener noreferrer",
+        text: PROJECT_LINK_LABEL }),
+    ]);
+  }
+  $.buildFoot = buildFooter();
+  $.buildFootAcct = buildFooter();
   $.loginCard.append($.buildFoot);
   $.acctCard.append($.buildFootAcct);
 
@@ -944,9 +977,15 @@ async function loadBuildFoot() {
     const resp = await fetch("/auth/status", { cache: "no-store" });
     if (!resp.ok) return;
     const st = await resp.json();
-    const label = buildLabel(st);
-    if ($.buildFoot) $.buildFoot.textContent = label;
-    if ($.buildFootAcct) $.buildFootAcct.textContent = label;
+    const browser = hasBrowserSession(st);
+    if ($.btnBrowserLogout) $.btnBrowserLogout.hidden = !browser;
+    if ($.btnBrowserLogoutGuest) $.btnBrowserLogoutGuest.hidden = !browser;
+    for (const foot of [$.buildFoot, $.buildFootAcct]) {
+      if (!foot) continue;
+      foot.querySelector(".lg-build-label").textContent = buildLabel(st);
+      foot.querySelector(".lg-build-link").href = projectLink(st);
+      foot.hidden = false;
+    }
   } catch (e) { /* 页脚只是附加信息 */ }
 }
 

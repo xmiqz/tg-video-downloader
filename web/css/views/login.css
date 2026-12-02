@@ -382,6 +382,15 @@ html.liquid .lg-login-card {
   color: var(--la-muted);
   background: transparent;
 }
+.lg-web-logout {
+  display: block;
+  min-height: 44px;
+  margin: 4px auto 0;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+}
 .lg-account .lg-account-logout { margin-inline-start: auto; }
 @media (hover: hover) and (pointer: fine) {
   .lg-account .lg-account-manage:hover { background: color-mix(in srgb, var(--la-button), var(--la-action) 12%); }
@@ -434,9 +443,14 @@ html body .lg-view .u-card.lg-card {
     inset 0 1px 0 rgba(255, 255, 255, .34) !important;
 }
 
-/* 页脚构建信息（版本号 + 构建号）：跟随弹层卡底部，不脱离弹层。 */
+/* 页脚构建信息（版本号、构建号和项目链接）：跟随弹层卡底部，不脱离弹层。 */
 .lg-build {
   position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 10px;
   margin-top: 22px;
   padding-top: 13px;
   border-top: 1px solid rgba(255, 255, 255, .12);
@@ -445,7 +459,6 @@ html body .lg-view .u-card.lg-card {
   font-size: 11.5px;
   line-height: 1.45;
   letter-spacing: .2px;
-  pointer-events: none;
   text-shadow: none;
 }
 
@@ -454,10 +467,20 @@ html body .lg-view .u-card.lg-card {
   padding-top: 8px;
   border-color: var(--la-line);
   color: var(--la-muted);
-  text-align: left;
-  font-size: 10px;
+  font-size: 11.5px;
 }
-.lg-account .lg-build:empty { display: none; }
+.lg-build[hidden] { display: none; }
+.lg-build-label { min-width: 0; overflow-wrap: anywhere; }
+.lg-build-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lg-build-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 /* ---------- 7. 减弱动效双路归零 ----------
    弹层节点挂 body（#sh-root 兄弟位），归零选择器两处齐配；

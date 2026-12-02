@@ -13,3 +13,15 @@ export function buildLabel(status) {
   }
   return build ? `${version} · build ${build}` : version;
 }
+
+export const DEFAULT_PROJECT_URL = "https://github.com/xmiqz/tg-video-downloader";
+export const PROJECT_LINK_LABEL = "GitHub ↗";
+
+export function projectLink(status) {
+  try {
+    const url = new URL(status?.project);
+    if (url.protocol === "https:" && url.hostname === "github.com"
+        && !url.username && !url.password && !url.port) return url.href;
+  } catch { /* use the public project link */ }
+  return DEFAULT_PROJECT_URL;
+}

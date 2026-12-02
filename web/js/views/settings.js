@@ -71,6 +71,7 @@
 import {
   el, createSegmented, createOverlay, createToaster,
 } from "../ui/index.js";
+import { logoutBrowser } from "../browser-session.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
 import { attachEdgeBack, attachFocusKeep } from "../gestures.js";
@@ -659,7 +660,7 @@ function buildDom() {
   ]));
 
   const btnWebLogout = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "退出 Web 服务登录",
+    class: "u-btn u-btn--ghost", type: "button", text: "退出此浏览器",
     hidden: true,
     onclick: logoutWeb,
   });
@@ -773,16 +774,15 @@ async function loadAll() {
   } catch (e) { /* 引导容错空 catch（app.js:2592 原状） */ }
 }
 
-async function logoutWeb() {
+async function logoutWeb(event) {
+  const button = event?.currentTarget;
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
   try {
-    await fetch("/auth/logout", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-  } finally {
-    location.replace("/login");
+    await logoutBrowser();
+  } catch {
+    toast("error", "退出此浏览器失败", "请重试。");
+    if (button) button.disabled = false;
   }
 }
 

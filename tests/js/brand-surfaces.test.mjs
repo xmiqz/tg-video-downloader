@@ -29,7 +29,7 @@ test("setup uses the shared XIAN app icon instead of a text badge", () => {
 });
 
 test("login build label lives inside the dialog and includes the build field", () => {
-  assert.match(LOGIN_JS, /import \{ buildLabel \} from "\.\.\/build-label\.js"/);
+  assert.match(LOGIN_JS, /import \{ buildLabel, projectLink, PROJECT_LINK_LABEL \} from "\.\.\/build-label\.js"/);
   assert.match(LOGIN_JS, /\$\.loginCard\.append\(\$\.buildFoot\)/,
     "版本信息必须挂在登录弹层卡内");
   assert.match(LOGIN_JS, /\$\.acctCard\.append\(\$\.buildFootAcct\)/,
