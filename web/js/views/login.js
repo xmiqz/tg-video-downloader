@@ -845,8 +845,9 @@ function buildDom() {
     if (!mountXian(badge, { size, state: "idle", decorative: true })) badge.textContent = "TG";
     return badge;
   }
+  const projectTitle = "TG 视频下载器";
   const logoBadge = brandBadge(40);
-  const cardTitle = el("h1", { class: "lg-title", text: "TG 视频下载器" });
+  const cardTitle = el("h1", { class: "lg-title", text: projectTitle });
   const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
 
   $.btnBrowserLogoutGuest = el("button", {
@@ -907,7 +908,7 @@ function buildDom() {
   }, [
     el("header", { class: "lg-account-head" }, [
       brandBadge(34),
-      el("h1", { id: "lg-account-heading", class: "lg-title", text: "Telegram 账号" }),
+      el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle }),
       el("span", { class: "lg-account-status", text: "已登录" }),
     ]),
     meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
