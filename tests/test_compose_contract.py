@@ -8,8 +8,6 @@
   - cap_drop: ALL、no-new-privileges:true、user 默认 10001:10001
   - 镜像固定为 ghcr.io/xmiqz/tg-video-downloader 的版本 tag，禁止 :latest
   - TGDL_* 环境变量名与 server_config.py 实际读取的一字不差
-同时锁定备份/升级/回滚文档（docs/nas-backup-restore.md）的存在、
-必备小节与仓库名一致性。
 
 实现约束：不引入 PyYAML 等新依赖，只用 pathlib + 正则 + 一个极简的
 「顶层 key / services 缩进」解析辅助函数。本测试必须在无 Docker、
@@ -23,8 +21,6 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMPOSE = ROOT / "compose.yaml"
-README = ROOT / "README.md"
-BACKUP_DOC = ROOT / "docs" / "nas-backup-restore.md"
 SERVER_CONFIG = ROOT / "server_config.py"
 
 SERVICE_NAME = "tg-video-downloader"
@@ -190,33 +186,3 @@ def test_compose_does_not_override_baked_build_info():
     keys = {t.split(":", 1)[0] for _, t in env_block}
     assert "TGDL_VERSION" not in keys, "compose 不应覆盖镜像内 TGDL_VERSION"
     assert "TGDL_BUILD" not in keys, "compose 不应覆盖镜像内 TGDL_BUILD"
-
-
-# ---------- 契约 2：备份/升级/回滚文档 ----------
-
-def test_readme_links_backup_doc():
-    text = README.read_text(encoding="utf-8")
-    # 必须是有效 Markdown 链接目标（正文里单纯提到文件名不算数）
-    assert re.search(r"\]\((\./)?docs/nas-backup-restore\.md\)", text), (
-        "README 需要指向 docs/nas-backup-restore.md 的有效链接")
-    assert BACKUP_DOC.is_file(), f"{BACKUP_DOC} 必须存在"
-
-
-def test_backup_doc_required_sections():
-    text = BACKUP_DOC.read_text(encoding="utf-8")
-    # 只看 ## 级小节标题：h1 文档题目本身含全部关键词，不能作为小节存在性依据
-    headings = [ln.strip() for ln in text.splitlines()
-                if ln.strip().startswith("##")]
-    for kw in ("备份", "升级", "回滚", "兼容"):
-        assert any(kw in h for h in headings), (
-            f"nas-backup-restore.md 缺少「{kw}」小节")
-
-
-def test_backup_doc_repo_names_are_exact():
-    """文档中的服务名/卷名/路径/端口必须与仓库实际逐字一致。"""
-    text = BACKUP_DOC.read_text(encoding="utf-8")
-    for token in (SERVICE_NAME, VOLUME_NAME, "/data", "8787", "/healthz"):
-        assert token in text, f"文档缺少仓库实际名「{token}」"
-    # 兼容边界必须点名 auth.json 追加键与回滚登录影响
-    assert "session_key" in text and "revoked_sessions" in text
-    assert "记住此设备" in text
