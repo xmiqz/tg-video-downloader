@@ -85,6 +85,9 @@ def plan_build(
                 f"Tag {ref_name!r} 不是 vX.Y.Z 形式，拒绝构建正式 Release")
         return Plan(True, ref_name, sha)
 
+    if event == "pull_request":
+        return Plan(False, "", sha)
+
     if event != "workflow_dispatch":
         raise PreflightError(f"build.yml 不支持的事件：{event}")
 
