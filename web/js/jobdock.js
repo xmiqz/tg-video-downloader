@@ -60,6 +60,7 @@ export function summarizeJobs(items) {
       title: one.kind === "下载" && (one.label === "下载中" || one.label === "准备下载")
         ? one.label : one.kind + " · " + one.label,
       metric: one.itemCount || one.bytes,
+      compact: one.itemCount || one.label,
       pct: one.pct, moving: one.state === "running" && !one.wait,
       tone: one.wait ? "waiting" : one.state,
     };
@@ -70,6 +71,7 @@ export function summarizeJobs(items) {
     title: running ? running + " 项进行中" : waiting ? waiting + " 项等待处理" : recent + " 项已结束",
     metric: running && waiting ? waiting + " 项等待" : current.length && recent ? recent + " 项已结束" : "",
     // Jobs have different units and scopes. No aggregate progress percentage.
+    compact: items.length + " 项作业",
     pct: null, moving: false, tone: running ? "running" : waiting ? "waiting" : items[0]?.state,
   };
 }
@@ -102,6 +104,8 @@ function refresh() {
   mini.dataset.tone = info.tone;
   setText(mini.querySelector(".jd-mini-label"), info.title);
   setText(mini.querySelector(".jd-mini-value"), info.metric);
+  setText(mini.querySelector(".jd-mini-mobile"), info.compact);
+  mini.setAttribute("aria-label", ["展开作业进度", info.title, info.metric].filter(Boolean).join("，"));
   setBar(mini.querySelector(".jd-bar"), info.pct, info.moving, info.tone);
   setText(summary, items.length + " 项");
 }
@@ -313,8 +317,8 @@ export function mountJobDock() {
   host = document.getElementById("sh-jobdock");
   if (!host) return;
   host.innerHTML = '<button class="jd-dock-mini" type="button" aria-controls="sh-job-panel" aria-expanded="false" hidden>' +
-    '<span class="jd-mini-row"><span class="jd-dot"></span><span class="jd-mini-label"></span><span class="jd-mini-value"></span>' + DOWN + '</span>' +
-    '<span class="jd-bar" aria-hidden="true" hidden><span></span></span></button>' +
+    '<span class="jd-mini-surface" aria-hidden="true"><span class="jd-mini-row"><span class="jd-dot"></span><span class="jd-mini-label"></span><span class="jd-mini-value"></span><span class="jd-mini-mobile"></span>' + DOWN + '</span>' +
+    '<span class="jd-bar" hidden><span></span></span></span></button>' +
     '<section id="sh-job-panel" class="jd-panel" aria-labelledby="sh-job-title" hidden>' +
     '<header class="jd-panel-head"><h2 id="sh-job-title">作业进度</h2><span class="jd-summary"></span>' +
     '<button type="button" class="jd-collapse-btn jd-icon" aria-label="收起作业进度">' + DOWN + '</button></header>' +

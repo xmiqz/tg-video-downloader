@@ -1002,15 +1002,15 @@ html.mat-repaint .u-card {
    Fixed above the bottom nav but below the shared navigation drawer. */
 .sh-jobdock {
   --jd-ink: #f3f7fe;
-  --jd-sub: #c4d2e3;
-  --jd-film-top: rgba(29, 43, 61, .91);
-  --jd-film-bottom: rgba(20, 30, 46, .86);
+  --jd-sub: #e3ecfa;
+  --jd-film-top: rgba(17, 28, 46, .80);
+  --jd-film-bottom: rgba(14, 24, 39, .78);
   --jd-solid: #202d40;
   --jd-line: rgba(230, 241, 255, .20);
   --jd-tint: rgba(219, 234, 255, .08);
   --jd-shadow: 0 8px 24px rgba(8, 15, 26, .32);
-  --jd-highlight: rgba(241, 249, 255, .12);
-  --jd-active: #9ecbff;
+  --jd-rim-film: rgba(22, 37, 57, .26);
+  --jd-active: #b8d8ff;
   --jd-waiting: #ffd79a;
   --jd-done: #8ddec5;
   --jd-danger: #ffc2c7;
@@ -1028,33 +1028,64 @@ html.mat-repaint .u-card {
 :root[data-theme="wallpaper"][data-lum="bright"] .sh-jobdock,
 :root.liquid[data-lum="bright"] .sh-jobdock {
   --jd-ink: #15273b;
-  --jd-sub: #40536a;
-  --jd-film-top: rgba(229, 239, 247, .94);
-  --jd-film-bottom: rgba(215, 230, 242, .88);
+  --jd-sub: #30445b;
+  --jd-film-top: rgba(231, 240, 248, .83);
+  --jd-film-bottom: rgba(219, 232, 244, .74);
   --jd-solid: #e0ebf4;
   --jd-line: rgba(47, 75, 109, .23);
   --jd-tint: rgba(40, 77, 116, .08);
   --jd-shadow: 0 8px 22px rgba(27, 53, 75, .19);
-  --jd-highlight: rgba(250, 254, 255, .53);
+  --jd-rim-film: rgba(226, 238, 248, .23);
   --jd-active: #23558b;
   --jd-waiting: #775016;
   --jd-done: #146351;
   --jd-danger: #8c2e41;
 }
 .sh-jobdock [hidden] { display: none !important; }
-.sh-jobdock :is(.jd-panel, .jd-dock-mini) {
-  pointer-events: auto;
+.sh-jobdock :is(.jd-panel, .jd-mini-surface) {
   color: var(--jd-ink);
   background: var(--jd-solid);
   border: 1px solid var(--jd-line);
-  box-shadow: var(--jd-shadow), inset 0 1px 0 var(--jd-highlight);
+  box-shadow: var(--jd-shadow);
+  position: relative;
+  isolation: isolate;
   box-sizing: border-box;
 }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .sh-jobdock :is(.jd-panel, .jd-dock-mini) {
-    background: linear-gradient(145deg, var(--jd-film-top), var(--jd-film-bottom));
-    -webkit-backdrop-filter: blur(22px) saturate(114%);
-    backdrop-filter: blur(22px) saturate(114%);
+/* Use only the shell's current Bing/capture image, never pixels from
+   the app UI. The reading film holds contrast; a narrow inset meniscus
+   shows the same scene shifted by a few pixels instead of a white outline. */
+@supports (background-attachment: fixed) and (mask-composite: exclude) {
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root:not([data-v22-nofrost]) .sh-jobdock :is(.jd-panel, .jd-mini-surface)::before,
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root:not([data-v22-nofrost]) .sh-jobdock :is(.jd-panel, .jd-mini-surface)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background-attachment: scroll, fixed;
+    background-size: auto, cover;
+    background-repeat: no-repeat;
+  }
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root:not([data-v22-nofrost]) .sh-jobdock :is(.jd-panel, .jd-mini-surface)::before {
+    background-image: linear-gradient(145deg, var(--jd-film-top), var(--jd-film-bottom)),
+                      var(--sh-optical-source, none);
+    background-position: 0 0, 0 0;
+    clip-path: inset(0 round calc(var(--jd-radius) - 1px));
+    filter: blur(1.5px);
+  }
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root:not([data-v22-nofrost]) .sh-jobdock :is(.jd-panel, .jd-mini-surface)::after {
+    background-image: linear-gradient(var(--jd-rim-film), var(--jd-rim-film)),
+                      var(--sh-optical-source, none);
+    background-position: 0 0, -5px 4px;
+    padding: 3px;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: .64;
   }
 }
 .sh-jobdock button {
@@ -1073,15 +1104,28 @@ html.mat-repaint .u-card {
 .sh-jobdock [data-tone="cancelled"] { --jd-tone: var(--jd-sub); }
 .sh-jobdock .jd-dock-mini {
   display: grid;
+  justify-items: end;
+  align-items: center;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: auto;
+}
+.sh-jobdock .jd-mini-surface {
+  display: grid;
   align-content: center;
   gap: 5px;
   width: fit-content;
   max-width: 100%;
   min-height: 43px;
   padding: 7px 12px;
-  border-radius: 15px;
+  --jd-radius: 15px;
+  border-radius: var(--jd-radius);
   font-size: 12px;
 }
+.sh-jobdock .jd-mini-mobile { display: none; }
 .sh-jobdock .jd-mini-row {
   display: flex;
   align-items: center;
@@ -1104,12 +1148,14 @@ html.mat-repaint .u-card {
 .sh-jobdock .jd-mini-row svg { flex: none; transform: rotate(180deg); color: var(--jd-sub); }
 .sh-jobdock .jd-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--jd-tone, var(--jd-sub)); }
 .sh-jobdock .jd-panel {
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
   width: 100%;
   max-height: min(420px, 62vh);
-  border-radius: 18px;
+  --jd-radius: 18px;
+  border-radius: var(--jd-radius);
   animation: jd-rise .19s var(--ease-standard);
 }
 @keyframes jd-rise { from { transform: translateY(5px); opacity: .84; } }
@@ -1232,11 +1278,10 @@ html.mat-repaint .u-card {
   .sh-jobdock :is(.jd-panel, .jd-card, .jd-bar span) { animation: none; transition: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .sh-jobdock :is(.jd-panel, .jd-dock-mini) {
-    background: var(--jd-solid);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root .sh-jobdock :is(.jd-panel, .jd-mini-surface)::before,
+  :root:is([data-theme="wallpaper"], .liquid)
+    #sh-root .sh-jobdock :is(.jd-panel, .jd-mini-surface)::after { display: none; }
 }
 .vw-active { padding-bottom: calc(var(--job-dock-h, 0px) + 24px); }
 @media (max-width: 639.98px) {
@@ -1248,6 +1293,25 @@ html.mat-repaint .u-card {
   .sh-jobdock .jd-panel { max-height: max(130px, min(55dvh, calc(100dvh - 132px))); }
   .sh-jobdock .jd-icon { width: 42px; height: 42px; }
   .sh-jobdock .jd-dock-mini, .sh-jobdock .jd-actions button { min-height: 44px; }
+  .sh-jobdock .jd-mini-surface {
+    min-height: 27px;
+    max-width: 106px;
+    border-radius: 10px;
+    --jd-radius: 10px;
+    gap: 2px;
+    padding: 3px 8px;
+  }
+  .sh-jobdock .jd-mini-row { gap: 5px; }
+  .sh-jobdock .jd-mini-row :is(.jd-mini-label, .jd-mini-value, svg) { display: none; }
+  .sh-jobdock .jd-mini-mobile {
+    display: block;
+    font-size: 11px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .sh-jobdock .jd-mini-row .jd-dot { width: 5px; height: 5px; }
+  .sh-jobdock .jd-mini-surface .jd-bar { height: 2px; }
 }
 
 /* 页面不可见（切后台/最小化）时冻结全部 CSS 动画：无限循环的脉冲、漂移、

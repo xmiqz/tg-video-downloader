@@ -45,3 +45,11 @@ test("summarizes jobs by activity without mixing units or counting completions a
   assert.equal(summarizeJobs(views.slice(1)).title, "1 项等待处理");
   assert.equal(summarizeJobs([views[2], views[2]]).title, "2 项已结束");
 });
+
+test("offers a genuinely short mobile label without sacrificing the descriptive label", () => {
+  const known = describeJob({ kind: "download", state: "running", phase: "downloading", done: 695, total: 922 });
+  assert.equal(summarizeJobs([known]).compact, "695/922");
+  const unknown = describeJob({ kind: "download", state: "queued" });
+  assert.equal(summarizeJobs([unknown]).compact, "排队中");
+  assert.equal(summarizeJobs([known, unknown]).compact, "2 项作业");
+});
