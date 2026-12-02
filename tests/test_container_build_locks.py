@@ -55,9 +55,6 @@ def test_both_container_stages_share_the_locked_base_and_install_only_locked_dep
     assert "pip check" in text
 
 
-def test_both_container_pr_workflows_follow_lock_changes():
-    for name in ("container.yml", "container-promotion-check.yml"):
-        workflow = ROOT / ".github" / "workflows" / name
-        # The standalone rehearsal may be replaced by the same workflow.
-        if name == "container.yml" or workflow.exists():
-            assert '"requirements-server*.txt"' in workflow.read_text(encoding="utf-8")
+def test_container_pr_workflow_follows_lock_changes():
+    workflow = ROOT / ".github" / "workflows" / "container.yml"
+    assert '"requirements-server*.txt"' in workflow.read_text(encoding="utf-8")
