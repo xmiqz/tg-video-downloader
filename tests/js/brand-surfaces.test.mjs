@@ -32,7 +32,7 @@ test("login build label lives inside the dialog and includes the build field", (
   assert.match(LOGIN_JS, /import \{ buildLabel \} from "\.\.\/build-label\.js"/);
   assert.match(LOGIN_JS, /\$\.loginCard\.append\(\$\.buildFoot\)/,
     "版本信息必须挂在登录弹层卡内");
-  assert.match(LOGIN_JS, /\$\.acctCard\.body\.append\(\$\.buildFootAcct\)/,
+  assert.match(LOGIN_JS, /\$\.acctCard\.append\(\$\.buildFootAcct\)/,
     "账号态弹层也要显示同源构建信息");
   assert.doesNotMatch(LOGIN_JS, /\[\$\.loginCard, \$\.acctCard\.el, \$\.buildFoot\]/,
     "版本信息不能再作为弹层外的孤立节点");

@@ -18,7 +18,7 @@
 // 在 mount/onEnter 内起、onLeave 全清理）；动效仅 --dur-*/--ease-* 令牌。
 // ============================================================
 
-import { el, createCard, createOverlay, createToaster } from "../ui/index.js";
+import { el, createOverlay, createToaster } from "../ui/index.js";
 // T65 弦：登录徽章与壳品牌位同源（构造失败回退文字徽标）
 import { mountXian } from "../motion/xian.js";
 // 登录页页脚构建信息（与 /auth/status 同源；v2.5 起桌面登录视图也要显示）
@@ -419,11 +419,48 @@ function doGuest() {
   });
 }
 
+// Account identity is display-only. Phone fallback never reaches the DOM or
+// the sidebar mirror in full (including hidden and accessible copies).
+function maskedAccountNumber(value) {
+  const digits = value.replace(/\D/g, "");
+  const suffix = digits.length >= 7 ? digits.slice(-4) : "";
+  return { text: suffix ? "•••• " + suffix : "已隐藏", accessible: suffix ? "尾号 " + suffix : "已隐藏" };
+}
+
+function looksLikePhone(value) {
+  return /^\+?[\d .()–-]+$/.test(value) && value.replace(/\D/g, "").length >= 7;
+}
+
+export function accountIdentity(me) {
+  const clean = (value) => typeof value === "string" ? value.trim().normalize("NFKC") : "";
+  const name = clean(me?.name);
+  const user = clean(me?.username).replace(/^@+/, "");
+  const phone = clean(me?.phone);
+  const safeName = name && !looksLikePhone(name) ? name : "Telegram 用户";
+  const masked = user && looksLikePhone(user) ? maskedAccountNumber(user)
+    : !user && (phone || looksLikePhone(name)) ? maskedAccountNumber(phone || name) : null;
+  return {
+    name: safeName,
+    avatar: safeName === "Telegram 用户" ? "TG" : Array.from(safeName)[0],
+    identifier: masked ? masked.text : user ? "@" + user : "",
+    accessible: masked ? "手机号" + masked.accessible : "",
+  };
+}
+
+function setMeIdentifier(value, accessible = "") {
+  $.meUser.textContent = value;
+  if (accessible) $.meUser.setAttribute("aria-hidden", "true");
+  else $.meUser.removeAttribute("aria-hidden");
+  $.meUserAccessible.textContent = accessible;
+  $.meUser.hidden = !value;
+}
+
 // —— 登录成功：账号卡 + me（app.js afterLogin 503-531 / T58 3.3）——
 function renderMeCard(m) {
-  $.meName.textContent = m.name || "已登录";
-  $.meUser.textContent = m.username ? "@" + m.username : (m.phone || "");
-  $.meAvatar.textContent = (m.name || "?").slice(0, 1); // 首字头像（app.js:539）
+  const me = accountIdentity(m);
+  $.meName.textContent = me.name;
+  setMeIdentifier(me.identifier, me.accessible);
+  $.meAvatar.textContent = me.avatar;
   errShowAcct("");
   $.btnRetryMe.hidden = true;
   // T19a：镜像侧底 me-box 三串（router __t8me；2.1 renderMe 同步侧栏口径）
@@ -435,7 +472,7 @@ function renderMeCard(m) {
 
 function renderMePending() {
   $.meName.textContent = "获取账号资料中…";
-  $.meUser.textContent = "";
+  setMeIdentifier("");
   $.meAvatar.textContent = "…";
   errShowAcct("");
   $.btnRetryMe.hidden = true;
@@ -445,7 +482,7 @@ function renderMePending() {
 // （T58 3.3 R5：文案不出现“重启应用”；app.js showMeError 548-558）。
 function showMeError(text) {
   $.meName.textContent = "已登录";
-  $.meUser.textContent = "";
+  setMeIdentifier("");
   $.meAvatar.textContent = "·";
   errShowAcct("获取账号资料失败：" + (text || "未知错误"));
   $.btnRetryMe.hidden = false;
@@ -487,7 +524,7 @@ async function renderCachedMe() {
 
 function showAccountCard() {
   $.loginCard.hidden = true;
-  $.acctCard.el.hidden = false;
+  $.acctCard.hidden = false;
   renderMePending();
   renderCachedMe();
 }
@@ -703,7 +740,7 @@ async function pollTick() {
 
 // —— 登录卡形态切换 ——
 function showLoginForm(entryState) {
-  $.acctCard.el.hidden = true;
+  $.acctCard.hidden = true;
   $.loginCard.hidden = false;
   isGuestEntry = entryState === "guest";
   // 2.1 #guest-btn 恒显（app.js:66）：guest 态点击=收卡继续浏览；
@@ -800,39 +837,51 @@ function buildDom() {
   }, [logoBadge, cardTitle, cardSub, $.stepPhone, $.stepCode, $.stepPwd,
     $.stepQr, $.err, $.notice, $.btnGuestEnter]);
 
-  // 账号卡（已登录态渲染账号信息/资料重试；成功态提供“去任务库”导航）。
+  // Only the logged-in presentation is replaced; all account actions preserve
+  // the existing settings, task-library, and logout-confirmation callbacks.
   $.meAvatar = el("div", { class: "lg-avatar", "aria-hidden": "true", text: "…" });
   $.meName = el("div", { class: "lg-me-name", text: "" });
   $.meUser = el("div", { class: "lg-me-user", text: "" });
-  const meRow = el("div", { class: "lg-me" },
-    [$.meAvatar, el("div", { class: "lg-me-meta" }, [$.meName, $.meUser])]);
+  $.meUserAccessible = el("span", { class: "lg-account-sr", text: "" });
+  const meRow = el("div", { class: "lg-me" }, [
+    $.meAvatar,
+    el("div", { class: "lg-me-meta" }, [$.meName, $.meUser, $.meUserAccessible]),
+  ]);
   $.acctErr = el("p", { class: "lg-err", role: "alert", hidden: true, text: "" });
   $.btnRetryMe = el("button", {
-    class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
+    class: "lg-account-link", type: "button", hidden: true,
     text: "重试获取资料",
     onClick: function () { doRetryMe(); },
   });
   $.btnGoTasks = el("button", {
-    class: "u-btn u-btn--primary lg-block", type: "button",
+    class: "lg-account-link", type: "button",
     text: "去任务库",
     onClick: function () { goTasks(); },
   });
-  // T19f-D：添加小号跳转 + 退出登录（文案逐字对齐设置页 st-add-btn/退出钮）
   $.btnAddAcct = el("button", {
-    class: "u-btn u-btn--ghost lg-block", type: "button",
-    text: "＋ 添加小号",
+    class: "lg-account-manage", type: "button",
+    "aria-labelledby": "lg-account-manage-title", "aria-describedby": "lg-account-options",
     onClick: function () { goSettings(); },
-  });
+  }, [
+    el("span", { id: "lg-account-manage-title", text: "管理账号" }),
+    el("span", { class: "lg-account-guide", id: "lg-account-options", text: "添加小号、查看账号状态" }),
+    el("span", { class: "lg-account-arrow", "aria-hidden": "true", text: "›" }),
+  ]);
   $.btnLogout = el("button", {
-    class: "u-btn u-btn--danger lg-block", type: "button",
+    class: "lg-account-link lg-account-logout", type: "button",
     text: "退出登录",
     onClick: function () { doLogoutAcct(this); },
   });
-  $.acctCard = createCard({ title: "账号", sub: "已登录", ariaLabel: "账号信息" });
-  $.acctCard.el.classList.add("lg-card"); // 进场动效挂点（login.css §8）
-  $.acctCard.body.append(meRow, $.acctErr, $.btnRetryMe, $.btnGoTasks,
-    $.btnAddAcct, $.btnLogout);
-  $.acctCard.el.hidden = true;
+  $.acctCard = el("section", {
+    class: "lg-account", role: "dialog", "aria-labelledby": "lg-account-heading", hidden: true,
+  }, [
+    el("header", { class: "lg-account-head" }, [
+      el("h1", { id: "lg-account-heading", text: "Telegram 账号" }),
+      el("span", { class: "lg-account-status", text: "已登录" }),
+    ]),
+    meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
+    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnLogout]),
+  ]);
 
   submitLabels.set($.btnPhone, "发送验证码");
   submitLabels.set($.btnQrFromCode, "收不到验证码？改用扫码登录");
@@ -847,11 +896,11 @@ function buildDom() {
   $.buildFoot = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
   $.buildFootAcct = el("div", { class: "lg-build", "aria-label": "构建版本", text: "" });
   $.loginCard.append($.buildFoot);
-  $.acctCard.body.append($.buildFootAcct);
+  $.acctCard.append($.buildFootAcct);
 
   // 弹层根（2.1 .login-mask：fixed 遮罩盖在当前版面上，只含卡）
   const view = el("div", { class: "lg-view", "data-view-name": "login" },
-    [$.loginCard, $.acctCard.el]);
+    [$.loginCard, $.acctCard]);
   return view;
 }
 

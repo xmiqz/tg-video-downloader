@@ -221,44 +221,178 @@ html.liquid .lg-login-card {
 /* 游客按钮（2.1 #guest-btn：style.css:1018 margin-top 6px） */
 .lg-guest-btn { margin-top: 6px; }
 
-/* ---------- 6. 账号卡（已登录态，v2.2 自有） ---------- */
-.lg-me {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
+/* ---------- 6. Signed-in account panel. Authentication form is unchanged. */
+.lg-account {
+  --la-ink: #f2f6fe;
+  --la-muted: #bbcadd;
+  --la-line: rgba(219, 236, 255, .19);
+  --la-top: rgba(37, 48, 68, .94);
+  --la-bottom: rgba(21, 29, 45, .95);
+  --la-solid: #253149;
+  --la-interior: rgba(199, 221, 249, .075);
+  --la-button: rgba(132, 179, 243, .17);
+  --la-action: #d4e6ff;
+  --la-good: #9ce1c7;
+  --la-warn: #ffc2ca;
+  --la-rim: rgba(229, 241, 255, .23);
+  --la-shadow: 0 22px 64px rgba(4, 9, 23, .38);
+  width: min(354px, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+  padding: 17px 18px 12px;
+  overflow: auto;
+  border: 1px solid var(--la-line);
+  border-radius: 22px;
+  background: var(--la-solid);
+  color: var(--la-ink);
+  box-shadow: var(--la-shadow), inset 0 1px 0 var(--la-rim);
+  animation: la-rise .24s var(--ease-out, ease-out);
 }
-.lg-avatar {
-  width: var(--space-10);
-  height: var(--space-10);
-  flex: none;
+.lg-account[hidden], .lg-account [hidden] { display: none; }
+:root[data-theme="light"] .lg-account,
+:root[data-theme="wallpaper"][data-lum="bright"] .lg-account,
+:root.liquid[data-lum="bright"] .lg-account {
+  --la-ink: #14273b;
+  --la-muted: #40556c;
+  --la-line: rgba(47, 78, 116, .25);
+  --la-top: rgba(238, 246, 252, .97);
+  --la-bottom: rgba(221, 234, 246, .96);
+  --la-solid: #e5eef7;
+  --la-interior: rgba(63, 102, 144, .075);
+  --la-button: rgba(72, 124, 180, .14);
+  --la-action: #214a78;
+  --la-good: #14634f;
+  --la-warn: #86293b;
+  --la-rim: rgba(255, 255, 255, .68);
+  --la-shadow: 0 20px 54px rgba(12, 30, 54, .28);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .lg-account {
+    background: linear-gradient(152deg, var(--la-top), var(--la-bottom));
+    -webkit-backdrop-filter: blur(24px) saturate(116%);
+    backdrop-filter: blur(24px) saturate(116%);
+  }
+}
+@keyframes la-rise { from { opacity: .75; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .lg-account { animation: none; } }
+#sh-root[data-v22-rm="on"] ~ .lg-view .lg-account { animation: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .lg-account {
+    background: var(--la-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.lg-account-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  background: var(--btn-primary-bg);
-  color: var(--color-on-primary);
-  font-size: var(--text-lg);
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 13px;
+}
+.lg-account-head h1 { margin: 0; color: var(--la-ink); font-size: 17px; line-height: 1.35; font-weight: 700; }
+.lg-account-status {
+  color: var(--la-good);
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+.lg-account-status::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  vertical-align: 2px;
+  margin-right: 5px;
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+}
+.lg-account .lg-me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  min-width: 0;
+  border-radius: 13px;
+  background: var(--la-interior);
+}
+.lg-account .lg-avatar {
+  width: 39px;
+  height: 39px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--la-button);
+  color: var(--la-action);
+  font-size: 14px;
   font-weight: 700;
   text-transform: uppercase;
 }
-.lg-me-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+.lg-account .lg-me-meta {
+  display: grid;
+  align-content: center;
+  gap: 2px;
   min-width: 0;
 }
-.lg-me-name {
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--color-text-strong);
-  overflow-wrap: anywhere;
+.lg-account .lg-me-name { color: var(--la-ink); font-size: 14px; font-weight: 660; overflow-wrap: anywhere; }
+.lg-account .lg-me-user { color: var(--la-muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.lg-account-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
-.lg-me-user {
-  font-size: var(--text-sm);
-  color: var(--color-text-faint);
-  overflow-wrap: anywhere;
+.lg-account .lg-err { color: var(--la-warn); margin-top: 8px; }
+.lg-account button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 35px;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
 }
+.lg-account button:focus-visible { outline: 2px solid var(--la-action); outline-offset: 2px; }
+.lg-account button:disabled { opacity: .65; cursor: default; }
+.lg-account .lg-account-manage {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  grid-template-columns: 1fr auto;
+  gap: 2px 6px;
+  margin: 11px 0 3px;
+  padding: 8px 11px;
+  border: 1px solid var(--la-line);
+  border-radius: 12px;
+  background: var(--la-button);
+  color: var(--la-action);
+  text-align: left;
+  font-weight: 700;
+}
+.lg-account-guide { grid-area: 2 / 1; color: var(--la-muted); font-size: 11px; font-weight: 400; }
+.lg-account-arrow { grid-area: 1 / 2 / 3 / 3; align-self: center; font-size: 18px; line-height: 1; }
+.lg-account-links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; }
+.lg-account .lg-account-link {
+  padding: 3px 7px;
+  border-radius: 8px;
+  color: var(--la-muted);
+  background: transparent;
+}
+.lg-account .lg-account-logout { margin-inline-start: auto; }
+@media (hover: hover) and (pointer: fine) {
+  .lg-account .lg-account-manage:hover { background: color-mix(in srgb, var(--la-button), var(--la-action) 12%); }
+  .lg-account .lg-account-link:hover { color: var(--la-action); background: var(--la-interior); }
+  .lg-account .lg-account-logout:hover { color: var(--la-warn); }
+}
+@media (max-width: 767.98px) {
+  .lg-account { padding: 15px 14px 10px; }
+  .lg-account button { min-height: 44px; }
+}
+
 .lg-card { animation: lg-pop .5s var(--ease-spring); }
 .lg-card[hidden] { display: none; }
 
@@ -314,6 +448,16 @@ html body .lg-view .u-card.lg-card {
   pointer-events: none;
   text-shadow: none;
 }
+
+.lg-account .lg-build {
+  margin: 0;
+  padding-top: 8px;
+  border-color: var(--la-line);
+  color: var(--la-muted);
+  text-align: left;
+  font-size: 10px;
+}
+.lg-account .lg-build:empty { display: none; }
 
 /* ---------- 7. 减弱动效双路归零 ----------
    弹层节点挂 body（#sh-root 兄弟位），归零选择器两处齐配；
