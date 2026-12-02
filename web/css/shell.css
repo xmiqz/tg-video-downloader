@@ -742,7 +742,7 @@ html.liquid .ev-move-mask {
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
-  background: rgba(8, 12, 21, .20);
+  background: rgba(8, 12, 21, .10);
   opacity: 0;
   transition: opacity 230ms ease;
 }
@@ -758,13 +758,17 @@ html.liquid .ev-move-mask {
 }
 .sh-drawer {
   --drawer-reveal: -16%;
+  --drawer-width: 100vw;
   --drawer-ink: #f4f7ff;
   --drawer-muted: #c5cfde;
   --drawer-line: rgba(222, 235, 255, .21);
   --drawer-pill: rgba(220, 237, 255, .095);
   --drawer-selected: rgba(154, 189, 244, .18);
   --drawer-focus: #a5ccff;
-  --drawer-material: linear-gradient(155deg, rgba(27, 42, 62, .72), rgba(14, 22, 36, .82));
+  --drawer-solid: #172437;
+  --drawer-material: linear-gradient(155deg, rgba(23, 40, 63, .59), rgba(12, 23, 40, .40) 64%, rgba(13, 25, 44, .61));
+  --drawer-rim-light: rgba(223, 245, 255, .45);
+  --drawer-rim-cast: rgba(129, 192, 247, .17);
   position: fixed;
   inset: 0;
   width: 100%;
@@ -775,8 +779,8 @@ html.liquid .ev-move-mask {
   padding: max(18px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
   color: var(--drawer-ink);
   background: var(--drawer-material);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
-  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(9px) saturate(133%);
+  backdrop-filter: blur(9px) saturate(133%);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -798,8 +802,15 @@ html.liquid .ev-move-mask {
 @media (min-width: 640px) and (max-width: 1023.98px) {
   .sh-drawer {
     right: auto;
-    width: min(420px, calc(100% - 56px));
+    --drawer-width: min(420px, calc(100vw - 56px));
+    width: var(--drawer-width);
+    padding-inline: clamp(20px, 3vw, 26px);
     border-radius: 0 24px 24px 0;
+  }
+  /* Leave the glass visible long enough to see the icons meet their anchors. */
+  .sh-drawer:not(.open) {
+    transition: --drawer-reveal 325ms cubic-bezier(.48,.06,.36,1),
+                opacity 110ms ease 205ms, visibility 0s 330ms;
   }
 }
 .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
@@ -811,6 +822,13 @@ html.liquid .ev-move-mask {
   filter: none;
   transform: none;
 }
+/* On the rail, movements come from real icon anchors rather than the
+   generic phone text entrance. The feathered material uses the same mask. */
+#sh-root[data-shell-form="rail"] .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
+  filter: none;
+  transform: none;
+  transition: none;
+}
 
 :root[data-theme="light"] .sh-drawer,
 :root[data-theme="wallpaper"][data-lum="bright"] .sh-drawer,
@@ -821,9 +839,57 @@ html.liquid .ev-move-mask {
   --drawer-pill: rgba(255, 255, 255, .54);
   --drawer-selected: rgba(49, 109, 183, .14);
   --drawer-focus: #175495;
-  --drawer-material: linear-gradient(155deg, rgba(250, 253, 255, .79), rgba(230, 240, 252, .72));
+  --drawer-solid: #ecf5ff;
+  --drawer-material: linear-gradient(155deg, rgba(250, 253, 255, .71), rgba(231, 242, 255, .46) 64%, rgba(234, 245, 254, .66));
+  --drawer-rim-light: rgba(255, 255, 255, .73);
+  --drawer-rim-cast: rgba(139, 192, 248, .23);
 }
 
+/* Single narrow optical strip. The real wallpaper/capture retains its
+   viewport-sized cover crop, and only the rim bends the sampled pixels. */
+.sh-drawer-optics {
+  display: none;
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 28px;
+  overflow: hidden;
+  border-radius: inherit;
+  mask-image: linear-gradient(to right, transparent, #000 78%);
+  pointer-events: none;
+}
+:root[data-theme="wallpaper"] .sh-drawer-optics,
+:root.liquid .sh-drawer-optics { display: block; }
+.sh-drawer-optics::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 calc(28px - var(--drawer-width));
+  width: 100vw;
+  background: var(--sh-optical-source, none) center / cover no-repeat;
+  transform: translateX(9px) scale(1.021);
+  transform-origin: left center;
+  filter: blur(1px) saturate(135%);
+  opacity: .54;
+}
+.sh-drawer-optics::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(to right, transparent, var(--drawer-rim-cast) 81%, var(--drawer-rim-light));
+  box-shadow: inset -1px 0 var(--drawer-rim-light);
+}
+/* The reading plane stays above the optical strip. */
+.sh-drawer > :is(.sh-drawer-head, .sh-drawer-scroll, .sh-drawer-foot) { position: relative; }
+#sh-root[data-v22-nofrost] .sh-drawer-optics { display: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .sh-drawer {
+    background: var(--drawer-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-theme="wallpaper"] .sh-drawer-optics,
+  :root.liquid .sh-drawer-optics { display: none; }
+}
 .sh-drawer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
 .sh-drawer-head .sh-logo { width: 34px; height: 34px; border-radius: 10px; box-shadow: none; }
 .sh-drawer .sh-brand-name { flex: 1; color: inherit; font-size: 15px; font-weight: 650; }
@@ -842,7 +908,17 @@ html.liquid .ev-move-mask {
   cursor: pointer;
 }
 .sh-drawer-close:hover { background: var(--drawer-pill); }
-.sh-drawer-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Main links, recent tasks and account have distinct vertical sections.
+   Auto margin consumes only spare space; short windows still scroll. */
+.sh-drawer-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sh-drawer-scroll > * { flex-shrink: 0; }
 .sh-drawer-caption {
   color: var(--drawer-muted);
   font-size: var(--text-xs);
@@ -859,7 +935,17 @@ html.liquid .ev-move-mask {
   box-shadow: none;
 }
 .sh-drawer .sh-nav-ico { display: grid; place-items: center; width: 24px; color: inherit; }
-.sh-drawer-account { margin-top: 28px; }
+.sh-drawer-account {
+  margin-top: auto;
+  padding: 25px 0 3px;
+}
+@media (min-height: 680px) {
+  .sh-drawer-head { margin-bottom: 26px; }
+  .sh-drawer .sh-drawer-nav { gap: 7px; }
+  .sh-drawer .sh-drawer-recent { margin-top: 32px; }
+  .sh-drawer .sh-drawer-task { min-height: 58px; }
+  .sh-drawer-account { padding-top: 32px; }
+}
 .sh-drawer-account .sh-me {
   min-height: 52px;
   padding: 4px 6px 4px 9px;
@@ -966,7 +1052,7 @@ html.mat-repaint .u-card {
 /* 9.1 关折射动效（reduced-motion）：折射层整体淡出（保材质与虹彩） */
 #sh-root[data-v22-rm] .sh-lens { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .sh-drawer, .sh-drawer-mask,
+  .sh-drawer, .sh-drawer:not(.open), .sh-drawer-mask,
   .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) { transition: none; }
   .sh-bar-fab, .sh-nav-item { transition: none; }
 }
@@ -996,7 +1082,7 @@ html.mat-repaint .u-card {
   }
 }
 #sh-root[data-v22-nofrost] .sh-lens { display: none; }
-#sh-root[data-v22-nofrost] .sh-drawer { background: var(--drawer-material), var(--raw-solid); }
+#sh-root[data-v22-nofrost] .sh-drawer { background: var(--drawer-solid); }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sh-lens { display: none; }
   .sh-side, .sh-drawer, .v22-ph-card {

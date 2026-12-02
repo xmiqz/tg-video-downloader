@@ -183,7 +183,7 @@ test("mobile drawer remains a live glass layer with reduced-motion support", () 
   ok(/\.sh-drawer\s*\{[\s\S]*?backdrop-filter:\s*blur/.test(SHELL_CSS), "drawer uses translucent glass");
   ok(/@property --drawer-reveal/.test(SHELL_CSS), "sweep progress can interpolate");
   ok(/--drawer-mask:\s*linear-gradient\(to right/.test(SHELL_CSS), "sweep feathers from left to right");
-  ok(/\.sh-drawer, \.sh-drawer-mask,[\s\S]*?transition:\s*none/.test(SHELL_CSS), "reduced motion applies to panel and scrim");
+  ok(/\.sh-drawer,[^\n]*\.sh-drawer-mask,[\s\S]*?transition:\s*none/.test(SHELL_CSS), "reduced motion applies to panel and scrim");
 });
 
 test("wide and mobile navigation share the same recent-task destination", () => {
@@ -194,4 +194,22 @@ test("wide and mobile navigation share the same recent-task destination", () => 
   ok(/\.sh-side-recent\s*\{\s*display:\s*none/.test(SHELL_CSS), "compact rail has no task rows");
   ok(/@media \(min-width: 1024px\)\s*\{\s*\.sh-side-nav[^}]*\}[\s\S]*?\.sh-side-recent\s*\{[^}]*display:\s*block/.test(SHELL_CSS),
     "wide sidebar can show task rows");
+});
+
+test("drawer optics use the current background, with a no-transparency fallback", () => {
+  ok(/class="sh-drawer-optics" aria-hidden="true"/.test(SHELL), "rim does not create an input target");
+  ok(/root\.style\.setProperty\("--sh-optical-source", opticsImage\)/.test(ROUTER), "rim uses the applied background image");
+  ok(/\.sh-drawer-optics::before\s*\{[^}]*background:\s*var\(--sh-optical-source,[^}]*transform:\s*translateX/.test(SHELL_CSS),
+    "rim uses a shifted copy of that backdrop, not flat decoration");
+  ok(/prefers-reduced-transparency:[\s\S]*?\.sh-drawer-optics\s*\{\s*display:\s*none/.test(SHELL_CSS),
+    "transparency preference suppresses the optical rim");
+});
+
+
+test("compact rail morphs only real anchors and keeps the account near the dock", () => {
+  ok(/function moveRailElements\(opening\)/.test(ROUTER), "rail has a shared-element transition");
+  ok(/id: "rail-glass-anchor"/.test(ROUTER) && /id: "rail-glass-label"/.test(ROUTER), "icons and labels animate independently");
+  ok(/prefers-reduced-motion: reduce\)"\)\.matches/.test(ROUTER), "honors reduced motion");
+  ok(/\.sh-drawer-account\s*\{[^}]*margin-top:\s*auto/.test(SHELL_CSS), "account consumes available space above dock");
+  ok(/\.sh-drawer-scroll\s*\{[^}]*overflow-y:\s*auto/.test(SHELL_CSS), "short screens still scroll");
 });
