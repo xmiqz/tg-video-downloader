@@ -34,7 +34,7 @@ def main():
     svg = ET.fromstring(qr_svg("tg://login?token=tvd-build-synthetic-token"))
     if svg.tag != "{http://www.w3.org/2000/svg}svg" or not svg.get("viewBox"):
         raise SystemExit("QR renderer did not produce a usable SVG")
-    print(f"{packages[0].name}: {stamp['version']} / {stamp['build']}; QR bundle verified")
+    print(f"Windows GUI: {stamp['version']} / {stamp['build']}; QR bundle verified")
 
 
 if __name__ == "__main__":
