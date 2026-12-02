@@ -41,7 +41,7 @@ docker compose config       # 涉及 Compose 时
 - 构建号统一使用 7 位提交短 SHA。
 - 发布前核对：Tag 指向、Release 的 prerelease 状态、资产 SHA-256、GHCR manifest 的 amd64/arm64。
 - 未经最终确认，不得创建正式 Tag、发布 Release 或推送正式 Docker 镜像。
-- 手动触发发布必须显式指定目标 Tag：桌面端需 `release_tag` + `source_ref` + `rebuild_existing=true`，Docker 需 `publish=true` + `tag`；默认手动运行只做验证。
+- 手动触发发布必须显式指定目标 Tag：桌面端需 `release_tag` + `source_ref` + `rebuild_existing=true`，Docker 需 `publish=true` + `tag`；默认手动运行只保留 Actions 内的构建产物；须显式开启 `publish_dev=true` 才创建公开开发预发布。
 - 发布规则以 `tools/release_preflight.py` 为准，修改规则必须同步 `tests/test_release_preflight.py`。
 - 不得把 Token、密码、`.session`、`auth.json`、`.setup-token` 或内网地址写入仓库与截图。
 

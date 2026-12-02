@@ -61,7 +61,18 @@ def test_packaging_pull_request_is_validation_only():
     workflow = yaml.safe_load(_read(BUILD))
     assert not plan_build("pull_request", sha="a" * 40).publish
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["jobs"]["release"]["if"] == "github.event_name != 'pull_request'"
+    job = workflow["jobs"]["release"]
+    publish = "needs.preflight.outputs.publish == 'true'"
+    manual_opt_in = "github.event_name == 'workflow_dispatch' && inputs.publish_dev == true"
+    assert job["if"] == "${{ " + publish + " || (" + manual_opt_in + ") }}"
+
+    triggers = workflow.get("on", workflow.get(True))
+    opt_in = triggers["workflow_dispatch"]["inputs"]["publish_dev"]
+    assert opt_in["type"] == "boolean" and opt_in["default"] is False
+    dev_release = next(step for step in job["steps"] if "Create pre-release" in step.get("name", ""))
+    assert dev_release["if"] == (
+        "${{ " + manual_opt_in + " && needs.preflight.outputs.publish != 'true' }}"
+    )
 
 
 def test_windows_release_build_installs_qr_renderer():
@@ -286,3 +297,17 @@ def test_agents_file_has_release_guardrails():
     text = _read(AGENTS)
     for needle in ("main", "Tag", "SHA", "测试", "数据卷"):
         assert needle in text, f"AGENTS.md 缺少「{needle}」相关约束"
+
+@pytest.mark.parametrize(("workflow_path", "changed_files"), (
+    (CONTAINER, ["host.py", "wallpaper.py", "telegram_login.py", "LICENSE"]),
+    (BUILD, ["gui.py", "host.py", "host_pywebview.py", "wv2_native.py",
+             "telegram_login.py", "folderpicker.cs", "lib/windows/loader.dll",
+             "requirements-server.txt"]),
+))
+def test_packaging_pr_validation_covers_direct_inputs(workflow_path, changed_files):
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(_read(workflow_path))
+    triggers = workflow.get("on", workflow.get(True))
+    globs = triggers["pull_request"]["paths"]
+    for name in changed_files:
+        assert any(fnmatch.fnmatchcase(name, glob) for glob in globs), name

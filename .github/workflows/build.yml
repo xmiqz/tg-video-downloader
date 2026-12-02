@@ -10,10 +10,22 @@ on:
     paths:
       - ".github/workflows/build.yml"
       - "build.py"
+      - "gui.py"
+      - "host*.py"
+      - "wv2_*.py"
+      - "telegram_login.py"
+      - "folderpicker.cs"
+      - "lib/**"
+      - "requirements-server.txt"
       - "tools/check_windows_gui_package.py"
       - "tools/release_preflight.py"
   workflow_dispatch:
     inputs:
+      publish_dev:
+        description: "Publish a public dev pre-release (default: keep Actions artifacts only)"
+        required: false
+        type: boolean
+        default: false
       release_tag:
         description: "Existing release tag to rebuild (e.g. v2.5.1)"
         required: false
@@ -186,7 +198,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name != 'pull_request'
+    if: ${{ needs.preflight.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true) }}
     needs: [preflight, build]
     permissions:
       contents: write
@@ -328,7 +340,7 @@ jobs:
           test "$failed" = "0"
 
       - name: Create pre-release (manual dispatch)
-        if: needs.preflight.outputs.publish != 'true'
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_dev == true && needs.preflight.outputs.publish != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
