@@ -218,3 +218,10 @@ test("tablet rail shares the mobile wipe timing and keeps the collapsed track", 
   ok(/width:\s*calc\(var\(--side-track\) \+ var\(--rail-reveal\)\)/.test(SHELL_CSS),
     "tablet reveals over the layout instead of moving the content track");
 });
+
+test("compact footer centers real SVG boxes and uses a geometric account dot", () => {
+  ok(/\.sh-side-actions \.sh-nav-ico svg \{ display: block;/.test(SHELL_CSS),
+    "footer SVG has no inline baseline gap");
+  ok(/\.sh-me-avatar:empty::before \{[\s\S]*?width: 4px;[\s\S]*?height: 4px;/.test(SHELL_CSS),
+    "guest avatar uses a geometric, font-independent dot");
+});

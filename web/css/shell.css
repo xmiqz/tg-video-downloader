@@ -280,6 +280,10 @@ html.liquid .ev-move-mask {
   box-shadow: inset 0 0 0 var(--line-1) var(--glass-nav-border);
 }
 .sh-nav-ico { flex: none; width: var(--space-5); text-align: center; font-size: var(--text-lg); }
+/* Action icons must not participate in a line box: the text descent that
+   inline SVG reserves is visible as a lift inside a compact circular button. */
+.sh-side-actions .sh-nav-ico { display: grid; place-items: center; }
+.sh-side-actions .sh-nav-ico svg { display: block; width: 20px; height: 20px; }
 .sh-nav-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .sh-side-foot {
@@ -324,6 +328,13 @@ html.liquid .ev-move-mask {
   display: flex; align-items: center; justify-content: center;
   font-weight: 700; text-transform: uppercase;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.4); /* 2.1 style.css:296 */
+}
+.sh-me-avatar:empty::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .sh-me-name {
   font-size: var(--text-sm); font-weight: 600; /* 2.1 13px/600（style.css:298） */
@@ -1443,6 +1454,13 @@ html.app-hidden * { animation-play-state: paused !important; }
     visibility: hidden;
     opacity: 0;
   }
+  #sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side .sh-me {
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    padding: 0;
+  }
+  #sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side .sh-me
+    :is(.sh-me-meta, .sh-me-logout) { display: none; }
   #sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side .sh-side-actions {
     grid-template-columns: 1fr;
   }

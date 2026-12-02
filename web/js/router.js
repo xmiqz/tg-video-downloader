@@ -501,7 +501,7 @@ function drawerLink(it) {
 function meBoxHtml() {
   return '<div class="sh-me" data-nav="login" role="button" tabindex="0" ' +
     'aria-label="账号与登录">' +
-    '<div class="sh-me-avatar" aria-hidden="true">·</div>' +
+    '<div class="sh-me-avatar" aria-hidden="true"></div>' +
     '<div class="sh-me-meta"><div class="sh-me-name">未登录</div>' +
     '<div class="sh-me-user"></div></div>' +
     '<button class="sh-me-logout" type="button" ' +
@@ -1256,10 +1256,10 @@ export async function boot() {
       n.textContent = user || "";
     });
     doc.querySelectorAll(".sh-me-avatar").forEach(function (n) {
-      n.textContent = avatar || "·";
+      n.textContent = avatar && avatar !== "·" ? avatar : "";
     });
   }
-  function meReset() { meSet("未登录", "", "·"); }
+  function meReset() { meSet("未登录", "", ""); }
   // 启动已登录路径补拉资料镜像（bootAuth 就绪两支/登录弹层关闭时调用；
   // 失败静默保默认形态；同步异常兜住不外抛）
   function meSync() {
