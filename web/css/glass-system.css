@@ -1142,6 +1142,18 @@ html[data-theme="wallpaper"].wp-adaptive[data-lum] body
   -webkit-backdrop-filter: blur(7px) saturate(135%) !important;
   backdrop-filter: blur(7px) saturate(135%) !important;
 }
+/* Larger nav surfaces need independent readability from the photo. Keep
+   the locally sampled hue, but use a steady tint floor on the desktop only. */
+@media (min-width: 640px) {
+  html[data-theme="wallpaper"].wp-adaptive body .sh-side:not(.sh-drawer) {
+    background: linear-gradient(155deg, rgba(215, 233, 252, .10), transparent 60%),
+      rgb(var(--wp-local-rgb, 21 29 43) / max(.58, var(--wp-local-alpha, .62))) !important;
+  }
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .sh-side:not(.sh-drawer) {
+    background: linear-gradient(155deg, rgba(255, 255, 255, .33), transparent 60%),
+      rgb(var(--wp-local-rgb, 241 246 252) / max(.68, var(--wp-local-alpha, .72))) !important;
+  }
+}
 html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
   -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
   backdrop-filter: blur(16px) saturate(155%) !important;
