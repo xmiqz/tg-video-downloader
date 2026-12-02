@@ -476,7 +476,7 @@ const NAV_LINE_ICONS = {
   tasks: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8m-8 6h6"/>',
   active: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   new: '<path d="M12 5v14M5 12h14"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.5 2.2 2 .9 1.9-1.2 2.8 2.8-1.2 1.9.9 2 2.1.5v3.9l-2.1.5-.9 2 1.2 1.9-2.8 2.8-1.9-1.2-2 .9-.5 2.1H10L9.5 22l-2-.9-1.9 1.2-2.8-2.8L4 17.6l-.9-2-2.1-.5v-3.9l2.1-.5.9-2L2.8 6.8 5.6 4l1.9 1.2 2-.9L10 3z" transform="translate(1.5 -.2) scale(.87)"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M10.42 4.57 10.56 2.91 13.44 2.91 13.58 4.57 16.14 5.63 17.41 4.56 19.44 6.59 18.37 7.86 19.43 10.42 21.09 10.56 21.09 13.44 19.43 13.58 18.37 16.14 19.44 17.41 17.41 19.44 16.14 18.37 13.58 19.43 13.44 21.09 10.56 21.09 10.42 19.43 7.86 18.37 6.59 19.44 4.56 17.41 5.63 16.14 4.57 13.58 2.91 13.44 2.91 10.56 4.57 10.42 5.63 7.86 4.56 6.59 6.59 4.56 7.86 5.63z"/>',
 };
 function navLineIcon(name) {
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
@@ -1019,6 +1019,35 @@ export async function boot() {
     else closeDrawer();
   });
   drawerClose.addEventListener("click", closeDrawer);
+  // A genuine tap on bare glass dismisses the modal sidebar, not its content
+  // or a gesture that happens to end over blank space.
+  const sidebarBlank = target => target === railEl || target?.matches?.(
+    ".sh-brand, .sh-side-body, .sh-side-recent, .sh-side-actions"
+  );
+  let blankPress = null;
+  const cancelBlankPress = () => { blankPress = null; };
+  railEl.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button !== 0 ||
+        (!railIsOpen() && !drawerEl.classList.contains("open")) ||
+        !sidebarBlank(e.target)) return cancelBlankPress();
+    blankPress = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  railEl.addEventListener("pointermove", e => {
+    if (blankPress?.pointerId === e.pointerId &&
+        Math.hypot(e.clientX - blankPress.x, e.clientY - blankPress.y) >= 8) cancelBlankPress();
+  });
+  railEl.addEventListener("pointercancel", cancelBlankPress);
+  railEl.addEventListener("scroll", cancelBlankPress, true);
+  railEl.addEventListener("click", e => {
+    const press = blankPress;
+    cancelBlankPress();
+    if (!press || e.detail === 0 || !sidebarBlank(e.target) || e.defaultPrevented ||
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 8 ||
+        win.getSelection?.()?.isCollapsed === false) return;
+    if (railIsOpen()) closeRail();
+    else closeDrawer();
+  });
+
   doc.addEventListener("keydown", function (e) {
     const activePanel = railIsOpen() ? railEl : drawerEl.classList.contains("open") ? drawerEl : null;
     if (!activePanel || e.defaultPrevented) return;

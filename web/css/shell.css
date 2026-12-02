@@ -678,6 +678,12 @@ html.liquid .ev-move-mask {
 }
 
 /* ---------- 7. 手机导航：轻量列表 + 底部悬浮快捷操作 ---------- */
+#sh-root {
+  --nav-wipe-in: 370ms cubic-bezier(.19, .66, .24, 1);
+  --nav-wipe-out: 310ms cubic-bezier(.25, .62, .24, 1);
+  --nav-content-focus: 240ms ease;
+  --nav-content-slide: 310ms cubic-bezier(.19, .66, .24, 1);
+}
 .sh-drawer-mask {
   position: fixed;
   inset: 0;
@@ -726,7 +732,7 @@ html.liquid .ev-move-mask {
     #000 calc(var(--drawer-reveal) - 15%), transparent calc(var(--drawer-reveal) + 15%));
   -webkit-mask-image: var(--drawer-mask);
   mask-image: var(--drawer-mask);
-  transition: --drawer-reveal 310ms cubic-bezier(.25, .62, .24, 1),
+  transition: --drawer-reveal var(--nav-wipe-out),
               opacity 240ms ease, visibility 0s 310ms;
 }
 .sh-drawer.open {
@@ -734,13 +740,13 @@ html.liquid .ev-move-mask {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transition: --drawer-reveal 370ms cubic-bezier(.19, .66, .24, 1),
+  transition: --drawer-reveal var(--nav-wipe-in),
               opacity 140ms ease, visibility 0s;
 }
 .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) {
   filter: blur(4px);
   transform: translateX(-9px);
-  transition: filter 240ms ease, transform 310ms cubic-bezier(.19, .66, .24, 1);
+  transition: filter var(--nav-content-focus), transform var(--nav-content-slide);
 }
 .sh-drawer.open :is(.sh-drawer-head, .sh-drawer-scroll) {
   filter: none;
@@ -889,8 +895,11 @@ html.liquid .ev-move-mask {
 .sh-drawer .sh-drawer-foot [data-nav="new"]:hover,
 .sh-drawer .sh-drawer-foot [data-nav="new"].is-active { color: #fff; background: #0754a4; }
 .sh-drawer .sh-drawer-foot [data-nav="settings"] {
+  display: grid;
+  place-items: center;
+  flex: 0 0 48px;
   width: 48px;
-  justify-content: center;
+  height: 48px;
   padding: 0;
   background: var(--drawer-pill);
   border: 1px solid var(--drawer-line);
@@ -958,7 +967,7 @@ html.mat-repaint .u-card {
 /* 9.1 关折射动效（reduced-motion）：折射层整体淡出（保材质与虹彩） */
 #sh-root[data-v22-rm] .sh-lens { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .sh-drawer, .sh-drawer:not(.open), .sh-drawer-mask,
+  .sh-drawer, .sh-drawer.open, .sh-drawer:not(.open), .sh-drawer-mask,
   .sh-drawer :is(.sh-drawer-head, .sh-drawer-scroll) { transition: none; }
   .sh-bar-fab, .sh-nav-item { transition: none; }
 }
@@ -1447,9 +1456,49 @@ html.app-hidden * { animation-play-state: paused !important; }
     position: absolute;
   }
 }
+/* Keep the compact 72px rail present. Its glass edge spreads only into
+   the overlay area, without pushing the page or changing the 344px end size. */
+@property --rail-reveal {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  #sh-root[data-shell-form="rail"] .sh-side {
+    --rail-reveal: 0px;
+    --rail-travel: 272px;
+    --rail-feather: clamp(0px, min(var(--rail-reveal), var(--rail-travel) - var(--rail-reveal)) / 3, 34px);
+    width: calc(var(--side-track) + var(--rail-reveal));
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--rail-feather)), transparent calc(100% + .1px));
+    transition: --rail-reveal var(--nav-wipe-out), border-radius var(--nav-wipe-out);
+  }
+  #sh-root[data-shell-form="rail"][data-rail-open] .sh-side {
+    --rail-reveal: var(--rail-travel);
+    transition: --rail-reveal var(--nav-wipe-in), border-radius var(--nav-wipe-in);
+  }
+  #sh-root[data-shell-form="rail"] .sh-side
+    :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-drawer-caption, .sh-me-meta) {
+    filter: blur(4px);
+    transform: translateX(-9px);
+    transition: opacity var(--nav-content-focus), filter var(--nav-content-focus),
+      transform var(--nav-content-slide);
+  }
+  #sh-root[data-shell-form="rail"][data-rail-open] .sh-side
+    :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-drawer-caption, .sh-me-meta) {
+    filter: none;
+    transform: none;
+  }
+
+}
 @media (min-width: 640px) and (prefers-reduced-motion: reduce) {
   #sh-root, #sh-root .sh-side, .sh-side .sh-brand,
   .sh-side :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-me-meta) {
+    transition: none;
+  }
+  #sh-root[data-shell-form="rail"] .sh-side,
+  #sh-root[data-shell-form="rail"][data-rail-open] .sh-side,
+  #sh-root[data-shell-form="rail"] .sh-side
+    :is(.sh-brand-name, .sh-nav-label, .sh-side-recent, .sh-drawer-caption, .sh-me-meta) {
     transition: none;
   }
 }

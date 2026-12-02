@@ -208,3 +208,13 @@ test("compact and wide layouts keep a single sidebar and animate its track", () 
   ok(/transition:\s*width 280ms/.test(SHELL_CSS), "sidebar width animates independently from the reserved track");
   ok(!/drawer-rim-light|drawer-rim-cast|\.sh-drawer-optics::after/.test(SHELL_CSS), "no fixed optical highlight");
 });
+
+test("tablet rail shares the mobile wipe timing and keeps the collapsed track", () => {
+  ok(/--nav-wipe-in:\s*370ms/.test(SHELL_CSS) && /--nav-wipe-out:\s*310ms/.test(SHELL_CSS),
+    "opening and closing have shared timings");
+  ok(/--drawer-reveal var\(--nav-wipe-in\)/.test(SHELL_CSS) &&
+     /--rail-reveal var\(--nav-wipe-in\)/.test(SHELL_CSS),
+    "mobile and tablet both consume the opening wipe token");
+  ok(/width:\s*calc\(var\(--side-track\) \+ var\(--rail-reveal\)\)/.test(SHELL_CSS),
+    "tablet reveals over the layout instead of moving the content track");
+});

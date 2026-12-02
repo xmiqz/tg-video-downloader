@@ -14,7 +14,7 @@ export function wallpaperGlass(samples, light, kind = "panel") {
   const color = mean.map(v => Math.round(light
     ? smooth(246 + (v - center) * .23, 226, 254)
     : smooth(22 + (v - center) * .22, 11, 43)));
-  const base = kind === "chrome" ? .27 : kind === "caption" ? .18 : .34;
+  const base = kind === "chrome" ? .27 : .34;
   const incoming = quantile(points, light ? .08 : .92);
   const tint = level(color);
   const target = light ? 170 : 78;
@@ -34,7 +34,6 @@ export function coverPoint(x, y, width, height, imageW, imageH) {
 }
 
 const groups = [
-  ["caption", ".ac-head-main,.tk-head,.nw-head,.st-head"],
   ["chrome", ".sh-side,.sh-bottombar"],
   ["panel", ".tk-card,.st-card,.nw-wiz > .u-card,.ac-group,.xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar"],
 ];

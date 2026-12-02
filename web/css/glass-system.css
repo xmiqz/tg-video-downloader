@@ -1197,17 +1197,25 @@ html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
     backdrop-filter: blur(5px) saturate(120%) !important;
   }
 }
-html[data-theme="wallpaper"].wp-adaptive body :is(.ac-head-main,.tk-head,.nw-head,.st-head) {
-  width: fit-content;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 6px 12px;
-  border-radius: 13px;
-  background: rgb(var(--wp-local-rgb, 21 29 43) / var(--wp-local-alpha, .78));
-  box-shadow: inset 0 1px 0 var(--wp-specular);
+/* Headings belong to the page, not to a separate glass card. A narrow
+   opposite-tone halo follows the letterforms rather than covering the photo. */
+html[data-theme="wallpaper"] {
+  --tvg-heading-ink: #f5f8ff;
+  --tvg-heading-outline: rgba(11, 17, 29, .94);
+  --tvg-heading-halo: rgba(11, 17, 29, .82);
 }
-html[data-theme="wallpaper"].wp-adaptive body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
-  :is(h2,p,.ac-sub,.tk-sub,.nw-sub,.st-sub) { text-shadow: none; }
+html[data-theme="wallpaper"][data-lum="bright"] {
+  --tvg-heading-ink: #172337;
+  --tvg-heading-outline: rgba(249, 252, 255, .98);
+  --tvg-heading-halo: rgba(249, 252, 255, .90);
+}
+html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
+  :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub) {
+  color: var(--tvg-heading-ink);
+  text-shadow: 0 1px 1px var(--tvg-heading-outline),
+    1px 0 1px var(--tvg-heading-outline), -1px 0 1px var(--tvg-heading-outline),
+    0 -1px 1px var(--tvg-heading-outline), 0 1px 5px var(--tvg-heading-halo);
+}
 html[data-theme="wallpaper"].wp-adaptive .sh-guestbar { color: var(--color-text-strong); }
 html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
   color: var(--color-text-muted);
@@ -1215,7 +1223,7 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-theme="wallpaper"].wp-adaptive body
-    :is(.ac-head-main,.tk-head,.nw-head,.st-head,.tk-card,.st-card,.ac-group,
+    :is(.tk-card,.st-card,.ac-group,
         .xian-stage-bay,.xian-stage-aggregate,.ac-head-actions .u-btn,.tk-input,.sh-guestbar,.sh-side:not(.sh-drawer)) {
     --wp-local-alpha: 1 !important;
     -webkit-backdrop-filter: none !important;
