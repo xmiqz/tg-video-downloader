@@ -48,6 +48,7 @@ def download_identity(item, state, target, *, default_source):
     session = (state or {}).get("session")
     task = getattr(session, "task", None)
     document = getattr(msg, "document", None)
+    message_id: int | str
     try:
         message_id = int(msg.id)
     except (TypeError, ValueError):
