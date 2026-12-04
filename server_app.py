@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import pathlib
+import re
 import secrets
 import socket
 import sys
@@ -41,6 +43,43 @@ from server_config import RuntimeConfig, build_info
 
 
 log = logging.getLogger("server_app")
+
+
+# Namespacing the directory (rather than adding a query string) also versions
+# every relative ES module import and CSS asset without editing their URLs.
+_WEB_ASSET_DIRS = ("assets", "css", "js")
+_WEB_ASSET_ATTR = re.compile(
+    rb'((?:\b(?:href|src)=|\bimport\()\s*["\'])(?:/|\./)?'
+    rb'((?:(?:assets|css|js)/[^"\']+)|favicon\.svg)(?=["\'])'
+)
+
+
+def _web_asset_prefix(root):
+    """Fingerprint the entire packaged browser asset graph once per startup."""
+    root = pathlib.Path(root)
+    digest = hashlib.sha256()
+    paths = [root / "favicon.svg"]
+    for name in _WEB_ASSET_DIRS:
+        paths.extend((root / name).rglob("*"))
+    for path in sorted(paths):
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            continue
+        name = path.relative_to(root).as_posix().encode("utf-8")
+        digest.update(name + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return "/_tvd-assets/" + digest.hexdigest()[:24]
+
+
+class _VersionedWebAssets(StaticFiles):
+    async def get_response(self, path, scope):
+        parts = pathlib.Path(path).parts
+        if not parts or (
+            parts[0] not in _WEB_ASSET_DIRS and parts != ("favicon.svg",)
+        ):
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 206, 304):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 class _JsonResponse(JSONResponse):
@@ -536,6 +575,18 @@ def create_app(config, *, engine, api, token="", auth=None):
     # one slot only while consuming its body, not while executing the handler.
     app.state.body_read_semaphore = asyncio.Semaphore(BODY_READ_CONCURRENCY)
     web_dir = gui.resource_dir()
+    asset_prefix = _web_asset_prefix(web_dir)
+    encoded_asset_prefix = asset_prefix.encode("ascii")
+
+    def web_document(name):
+        path = pathlib.Path(web_dir, name)
+        if not path.is_file():
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        body = _WEB_ASSET_ATTR.sub(
+            lambda m: m[1] + encoded_asset_prefix + b"/" + m[2],
+            path.read_bytes(),
+        )
+        return Response(body, media_type="text/html", headers={"Cache-Control": "no-store"})
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -558,8 +609,13 @@ def create_app(config, *, engine, api, token="", auth=None):
             "base-uri 'none'; frame-ancestors 'none'",
         )
         if request.url.path in ("/rpc", "/auth/status", "/auth/setup",
-                                "/auth/login", "/auth/logout"):
+                                "/auth/login", "/auth/logout", "/", "/setup", "/login"):
             response.headers["Cache-Control"] = "no-store"
+        # Legacy URLs remain readable by already-open pages and raw previews,
+        # but must never be cached as though they referred to a fixed release.
+        if (request.url.path.startswith(tuple("/" + d + "/" for d in _WEB_ASSET_DIRS))
+                or request.url.path == "/favicon.svg"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.get("/healthz")
@@ -662,7 +718,7 @@ def create_app(config, *, engine, api, token="", auth=None):
                 return RedirectResponse("/setup", status_code=303)
             if not _session_valid(request, auth):
                 return RedirectResponse("/login", status_code=303)
-        return FileResponse(os.path.join(web_dir, "index.html"))
+        return web_document("index.html")
 
     @app.get("/setup")
     async def setup_page():
@@ -670,7 +726,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             return RedirectResponse("/", status_code=303)
         if auth.configured:
             return RedirectResponse("/login", status_code=303)
-        return FileResponse(os.path.join(web_dir, "setup.html"))
+        return web_document("setup.html")
 
     @app.get("/login")
     async def login_page(request: Request):
@@ -680,7 +736,13 @@ def create_app(config, *, engine, api, token="", auth=None):
             return RedirectResponse("/setup", status_code=303)
         if _session_valid(request, auth):
             return RedirectResponse("/", status_code=303)
-        return FileResponse(os.path.join(web_dir, "setup.html"))
+        return web_document("setup.html")
+
+    @app.api_route("/index.html", methods=["GET", "HEAD"])
+    @app.api_route("/setup.html", methods=["GET", "HEAD"])
+    @app.api_route("/taskedit.html", methods=["GET", "HEAD"])
+    async def direct_web_document(request: Request):
+        return web_document(request.url.path.lstrip("/"))
 
     @app.post("/rpc")
     async def rpc(request: Request):
@@ -967,6 +1029,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    app.mount(asset_prefix, _VersionedWebAssets(directory=web_dir), name="versioned-web")
     app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     app.state.runtime_config = config
     app.state.auth = auth

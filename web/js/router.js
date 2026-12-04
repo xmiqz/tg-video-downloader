@@ -591,26 +591,25 @@ export async function boot() {
   const doc = document;
   const win = window;
 
-  // 视图层样式按约定路径引导（shell/tokens 由 index.html head 静态引入）
-  // 页面级版本戳：升级后浏览器不得复用旧 CSS（否则宽屏布局改动"看不出区别"）
-  const cssv = "?v=" + Date.now();
+  // Resolve stylesheet URLs alongside this module so the release namespace
+  // is retained when the app runs over HTTP (and previews still work).
   ["login", "new", "active", "tasks", "settings", "editor", "xian", "stage"].forEach(function (n) {
     const l = doc.createElement("link");
     l.rel = "stylesheet";
-    l.href = "css/views/" + n + ".css" + cssv;
+    l.href = new URL("../css/views/" + n + ".css", import.meta.url).href;
     doc.head.appendChild(l);
   });
   // T10 组件库样式（t8_contract.md §7 R4-① 预授权的同型引导；随新壳
   // 引导装载）
   const uiCss = doc.createElement("link");
   uiCss.rel = "stylesheet";
-  uiCss.href = "css/ui.css";
+  uiCss.href = new URL("../css/ui.css", import.meta.url).href;
   doc.head.appendChild(uiCss);
   // TVG Glass System: unified nav/panel/overlay/inset material. Loaded after
   // the dynamic view styles so component geometry remains unchanged.
   const glassSystem = doc.createElement("link");
   glassSystem.rel = "stylesheet";
-  glassSystem.href = "css/glass-system.css" + cssv;
+  glassSystem.href = new URL("../css/glass-system.css", import.meta.url).href;
   doc.head.appendChild(glassSystem);
 
   // —— 视觉底层三件套（对齐 2.1 旧壳 style.css:49-126）——
