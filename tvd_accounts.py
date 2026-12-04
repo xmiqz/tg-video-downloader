@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from telethon.errors import FloodPremiumWaitError
+
 
 ACCT_MAIN = "main"
 ACCT_ALT = "alt1"
@@ -105,7 +107,7 @@ class _ClientView:
                     chunk = await it.__anext__()
                 except StopAsyncIteration:
                     return
-                except self._flood_error() as e:
+                except (self._flood_error(), FloodPremiumWaitError) as e:
                     self._pool.note_flood(self._acct, e.seconds)
                     raise
                 except Exception as e:  # noqa: BLE001 - 分类后原样上抛
@@ -117,7 +119,7 @@ class _ClientView:
     async def download_media(self, msg, *a, **kw):
         try:
             return await self._client.download_media(msg, *a, **kw)
-        except self._flood_error() as e:
+        except (self._flood_error(), FloodPremiumWaitError) as e:
             self._pool.note_flood(self._acct, e.seconds)
             raise
         except Exception as e:  # noqa: BLE001 - 分类后原样上抛
@@ -126,7 +128,7 @@ class _ClientView:
     async def get_messages(self, ent, ids=None):
         try:
             return await self._client.get_messages(ent, ids=ids)
-        except self._flood_error() as e:
+        except (self._flood_error(), FloodPremiumWaitError) as e:
             self._pool.note_flood(self._acct, e.seconds)
             raise
         except Exception as e:  # noqa: BLE001 - 分类后原样上抛
