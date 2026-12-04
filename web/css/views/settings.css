@@ -470,3 +470,21 @@ html.liquid .st-card {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tp-meta { font-size: var(--text-xs); color: var(--color-text-faint); }
+
+/* Local browser/client language selection, independent of server settings. */
+.st-language-select {
+  inline-size: min(100%, 22rem);
+  min-block-size: 2.75rem;
+  padding: .5rem .75rem;
+  border-radius: .625rem;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  color-scheme: light dark;
+}
+
+.st-language-select option {
+  color: CanvasText;
+  background: Canvas;
+}

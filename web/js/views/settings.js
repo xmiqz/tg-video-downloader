@@ -72,6 +72,7 @@ import {
   el, createSegmented, createOverlay, createToaster,
 } from "../ui/index.js";
 import { logoutBrowser } from "../browser-session.js";
+import { applyTranslations, languageOptions, languagePreference, setLanguage } from "../i18n.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
 import { attachEdgeBack, attachFocusKeep } from "../gestures.js";
@@ -560,9 +561,38 @@ function buildDom() {
 
   // —— 页头（index.html:337）——
   root.append(el("header", { class: "st-head" }, [
-    el("h2", { text: "设置" }),
-    el("p", { class: "st-sub", text: "外观、下载目录与数据" }),
+    el("h2", { text: "设置", "data-i18n": "settings" }),
+    el("p", { class: "st-sub", text: "外观、下载目录与数据", "data-i18n": "settingsSubtitle" }),
   ]));
+
+  const languageSelect = el("select", {
+    id: "st-interface-language", class: "st-language-select",
+    "aria-describedby": "st-interface-language-note",
+  });
+  const optionsByLanguage = new Map();
+  function updateLanguageOptions() {
+    for (const { value, label } of languageOptions()) {
+      const option = optionsByLanguage.get(value) || el("option", { value });
+      if (!optionsByLanguage.has(value)) {
+        optionsByLanguage.set(value, option);
+        languageSelect.append(option);
+      }
+      option.textContent = label;
+    }
+    languageSelect.value = languagePreference();
+  }
+  languageSelect.addEventListener("change", () => {
+    if (setLanguage(languageSelect.value)) updateLanguageOptions();
+  });
+  updateLanguageOptions();
+  root.append(el("section", { class: "st-card" }, [
+    el("label", { class: "st-card-label", for: "st-interface-language", "data-i18n": "language" }),
+    languageSelect,
+    el("p", {
+      id: "st-interface-language-note", class: "st-hint", "data-i18n": "languageNote",
+    }),
+  ]));
+  applyTranslations(root);
 
   // —— 卡一：账号（index.html:342-379 逐序：label→账号行区→错误行→
   //    添加小号→三步卡→hint；T19b 凭据/多账号合并回 2.1 单区，
