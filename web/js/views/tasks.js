@@ -202,6 +202,16 @@ export function classifyResumeAck(r) {
   return { kind: "error", error: (r && r.error) || "操作未生效" };
 }
 
+export function resumeRequestError(error) {
+  if (error?.code === "timeout") {
+    return "\u672a\u6536\u5230\u670d\u52a1\u5668\u786e\u8ba4\uff0c\u8bf7\u5148\u5230\u300c\u4e0b\u8f7d\u4e2d\u300d\u67e5\u770b\u4efb\u52a1\u662f\u5426\u5df2\u542f\u52a8\u3002";
+  }
+  if (error?.code === "network_error") {
+    return "\u7f51\u7edc\u8fde\u63a5\u4e2d\u65ad\uff0c\u8bf7\u5148\u786e\u8ba4\u4efb\u52a1\u662f\u5426\u5df2\u542f\u52a8\u3002";
+  }
+  return "\u8bf7\u68c0\u67e5\u670d\u52a1\u8fde\u63a5\u540e\u518d\u8bd5\u3002";
+}
+
 // ============================================================
 // S7 阶段位族（app.js:1254 终态集；1729-1732 恢复口径）
 // ============================================================
@@ -611,13 +621,13 @@ function buildCard(t) {
   });
   // 快捷操作按钮（app.js:1719-1723 条件同款）
   const actions = [];
-  if ((t.pending || 0) + (t.failed || 0) > 0) {
+  if (!t.active && (t.pending || 0) + (t.failed || 0) > 0) {
     actions.push(el("button", {
       class: "u-btn u-btn--primary tk-act", type: "button", text: "继续",   // 2.1 .btn.primary.sm（app.js:1719）
       onclick: function (ev) { ev.stopPropagation(); quickResume(t.id, false, ev.currentTarget); },
     }));
   }
-  if (t.failed) {
+  if (!t.active && t.failed) {
     actions.push(el("button", {
       class: "u-btn u-btn--ghost tk-act", type: "button", text: "重试失败",
       onclick: function (ev) { ev.stopPropagation(); quickResume(t.id, true, ev.currentTarget); },
@@ -753,7 +763,8 @@ async function quickResume(id, failed, btn) {
     r = await window.pywebview.api.resume_task(id, failed);      // 同步直调
   } catch (e) {
     restore();
-    return;                                        // app.js:1794 网络异常静默
+    toast("error", "\u65e0\u6cd5\u786e\u8ba4\u4e0b\u8f7d\u662f\u5426\u542f\u52a8", resumeRequestError(e));
+    return;
   }
   restore();
   const c = classifyResumeAck(r);
@@ -1008,15 +1019,18 @@ function onSheetClosed() {
 async function sheetResume(btn) {
   const c = sheet.counts || {};
   const failedOnly = !(c.pending > 0) && (c.failed || 0) > 0;   // app.js:2301
-  const restore = busyOn(btn, "继续中…");                       // app.js:2304-2306
+  const taskId = sheet.taskId;
+  if (!taskId || btn?.dataset.busy) return;
+  const restore = busyOn(btn, failedOnly ? "重试中…" : "继续中…");
   let r = null;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
-    r = await window.pywebview.api.resume_task(sheet.taskId, failedOnly);  // 直调
+    r = await window.pywebview.api.resume_task(taskId, failedOnly);  // 直调
   } catch (e) {
     restore();
-    return;                                        // app.js:2310-2313 网络异常静默
+    toast("error", "\u65e0\u6cd5\u786e\u8ba4\u4e0b\u8f7d\u662f\u5426\u542f\u52a8", resumeRequestError(e));
+    return;
   }
   restore();
   const cls = classifyResumeAck(r);
@@ -1157,7 +1171,8 @@ function renderSheet() {
   // footer 按钮（app.js:1926-1946）
   const rb = resumeButton(c);
   const resumeBtn = sheetOv.body.querySelector("#tk-sheet-resume");
-  if (resumeBtn) {
+  if (resumeBtn && !resumeBtn.dataset.busy) {
+    // Polling may refresh counts, but must not unlock an outstanding RPC.
     resumeBtn.textContent = rb.text;
     resumeBtn.disabled = rb.disabled;
     resumeBtn.classList.toggle("is-dim", rb.disabled);   // 旧壳 opacity:.4 语义
