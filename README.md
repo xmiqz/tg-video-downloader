@@ -25,6 +25,13 @@ Find, download, resume, and organize Telegram videos in batches.
 - Preview and apply more readable filenames. Select a Telegram account per task or let TVD choose one.
 - Use the Windows desktop interface, a browser connected to a TVD server, or the command line. Run the container on a compatible Linux host or NAS; check architecture and container support before deploying.
 
+## Screenshots
+
+Earlier real-device captures show the desktop and mobile layouts.
+
+- Appearance: [Dark](docs/images/theme-dark.png), [Light](docs/images/theme-light.png), [Daily wallpaper](docs/images/theme-bing.png), and [Liquid Glass](docs/images/theme-liquid.png)
+- Task folder picker: [Desktop](docs/images/task-edit-folder.png) and [Mobile](docs/images/mobile/task-edit-folder.png)
+
 ## Data and upgrades
 
 Task lists and download checkpoints use local files. Stop the app before copying its data to another instance, keep a backup, and confirm the destination path after an upgrade. Never share Telegram session files or access credentials. See the [data and migration guide](docs/json-persistence.md) (Simplified Chinese).

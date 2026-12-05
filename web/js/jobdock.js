@@ -1,14 +1,47 @@
+import { subscribeLanguage, tr } from "./i18n.js";
 // Right-hand activity dock. The job registry is authoritative; snapshots and
 // events share the same timestamp gate. Collapsing never sends an RPC.
 const LABELS = {
-  queued: "排队中", running: "进行中", done: "已完成",
-  error: "失败", cancelled: "已取消", cancelling: "取消中…",
+  queued: ["排队中", "Queued", "待機中"], running: ["进行中", "In progress", "進行中"], done: ["已完成", "Completed", "完了"],
+  error: ["失败", "Failed", "失敗"], cancelled: ["已取消", "Cancelled", "キャンセル済み"], cancelling: ["取消中…", "Cancelling…", "キャンセル中…"],
 };
-const KIND = { download: "下载", scan_append: "追加扫描", t45_demo: "演示作业" };
+const KIND = { download: ["下载", "Download", "ダウンロード"], scan_append: ["追加扫描", "Append scan", "追加スキャン"], t45_demo: ["演示作业", "Demo job", "デモジョブ"] };
 const DOWNLOAD_PHASE = {
-  preparing: "准备下载", fetching: "识别中", downloading: "下载中",
-  refreshing: "刷新引用中", flood_wait: "限流等待",
+  preparing: ["准备下载", "Preparing download", "ダウンロード準備中"], fetching: ["识别中", "Resolving messages", "メッセージを取得中"], downloading: ["下载中", "Downloading", "ダウンロード中"],
+  disk_check: ["磁盘检查", "Checking disk", "ディスクを確認中"],
+  reconciling: ["对账", "Checking existing files", "既存ファイルを確認中"],
+  refreshing: ["刷新引用中", "Refreshing references", "参照を更新中"], flood_wait: ["限流等待", "Rate-limit wait", "制限解除を待機中"],
 };
+const SCAN_PHASE = {
+  server_search: ["服务端搜索", "Server search", "サーバー検索"],
+  local_scan: ["本地分页扫描", "Scanning messages", "メッセージをスキャン中"],
+  enrich: ["引用内容补全", "Resolving references", "参照を取得中"],
+  filter: ["结果整理", "Preparing results", "結果を整理中"],
+};
+
+const DETAIL = {
+  "追加扫描启动": ["Scan started", "追加スキャンを開始しました"],
+  "下载中 · 引用已刷新": ["Downloading · Reference refreshed", "ダウンロード中・参照を更新しました"],
+  "引用已刷新": ["Reference refreshed", "参照を更新しました"],
+  "已扫描频道消息": ["Channel messages scanned", "チャンネルのメッセージをスキャン済み"],
+  "演示作业运行中": ["Demo job running", "デモジョブを実行中"],
+};
+
+export function jobDetailLabel(detail) {
+  if (Object.hasOwn(DETAIL, detail)) return tr(detail, ...DETAIL[detail]);
+  const scan = /^已扫描 (\d+) 条 · 已匹配 (\d+) 条 · 已追加 (\d+) 条$/.exec(detail);
+  if (scan) {
+    const [, read, matches, added] = scan;
+    return tr(detail, "Scanned " + read + " · Matched " + matches + " · Added " + added,
+      "スキャン " + read + " 件・一致 " + matches + " 件・追加 " + added + " 件");
+  }
+  const phase = /^(准备|磁盘检查|读取清单|刷新引用|下载中|限速等待|对账)( · .*)?$/.exec(detail);
+  if (!phase) return detail;
+  const term = {"准备": "preparing", "磁盘检查": "disk_check", "读取清单": "fetching",
+    "刷新引用": "refreshing", "下载中": "downloading", "限速等待": "flood_wait", "对账": "reconciling"}[phase[1]];
+  return tr(phase[1], DOWNLOAD_PHASE[term][1], DOWNLOAD_PHASE[term][2]) + (phase[2] || "");
+}
+
 const TERMINAL = new Set(["done", "error", "cancelled"]);
 const WATCH = new Set(["queued", "running"]);
 const jobs = new Map();
@@ -35,8 +68,9 @@ export function describeJob(job) {
   const state = Object.hasOwn(LABELS, job.state) ? job.state : "queued";
   const phase = job.kind === "download" &&
     Object.hasOwn(DOWNLOAD_PHASE, job.phase) ? DOWNLOAD_PHASE[job.phase] : "";
-  const label = state === "running" && phase ? phase : LABELS[state];
-  const kind = Object.hasOwn(KIND, job.kind) ? KIND[job.kind] : job.kind || "作业";
+  const scanPhase = job.kind === "scan_append" && Object.hasOwn(SCAN_PHASE, job.phase) && SCAN_PHASE[job.phase];
+  const label = tr(...(state === "running" && (phase || scanPhase) ? phase || scanPhase : LABELS[state]));
+  const kind = Object.hasOwn(KIND, job.kind) ? tr(...KIND[job.kind]) : job.kind || tr("作业", "Job", "ジョブ");
   const total = count(job.total), done = count(job.done);
   const byteTotal = count(job.bytes_total), byteDone = count(job.bytes_done);
   const itemCount = total ? done + "/" + total : "";
@@ -44,10 +78,12 @@ export function describeJob(job) {
   const pct = total ? done / total : byteTotal ? byteDone / byteTotal : null;
   return {
     label, kind, state, itemCount, bytes,
+    selfLabelled: job.kind === "download" && state === "running" &&
+      (job.phase === "preparing" || job.phase === "downloading"),
     pct: pct === null ? null : Math.min(100, pct * 100),
     wait: state === "queued" || state === "cancelling" ||
       (state === "running" && job.kind === "download" && job.phase === "flood_wait"),
-    detail: TERMINAL.has(state) ? "" : job.phase_detail || "",
+    detail: TERMINAL.has(state) ? "" : jobDetailLabel(job.phase_detail || ""),
   };
 }
 
@@ -57,7 +93,7 @@ export function summarizeJobs(items) {
   if (items.length === 1) {
     const one = items[0];
     return {
-      title: one.kind === "下载" && (one.label === "下载中" || one.label === "准备下载")
+      title: one.selfLabelled
         ? one.label : one.kind + " · " + one.label,
       metric: one.itemCount || one.bytes,
       compact: one.itemCount || one.label,
@@ -68,10 +104,10 @@ export function summarizeJobs(items) {
   const running = current.filter((item) => !item.wait).length;
   const waiting = current.length - running;
   return {
-    title: running ? running + " 项进行中" : waiting ? waiting + " 项等待处理" : recent + " 项已结束",
-    metric: running && waiting ? waiting + " 项等待" : current.length && recent ? recent + " 项已结束" : "",
+    title: running ? running + tr(" 项进行中", " in progress", " 件進行中") : waiting ? waiting + tr(" 项等待处理", " waiting", " 件待機中") : recent + tr(" 项已结束", " ended", " 件終了"),
+    metric: running && waiting ? waiting + tr(" 项等待", " waiting", " 件待機中") : current.length && recent ? recent + tr(" 项已结束", " ended", " 件終了") : "",
     // Jobs have different units and scopes. No aggregate progress percentage.
-    compact: items.length + " 项作业",
+    compact: items.length + tr(" 项作业", " jobs", " 件"),
     pct: null, moving: false, tone: running ? "running" : waiting ? "waiting" : items[0]?.state,
   };
 }
@@ -105,9 +141,9 @@ function refresh() {
   setText(mini.querySelector(".jd-mini-label"), info.title);
   setText(mini.querySelector(".jd-mini-value"), info.metric);
   setText(mini.querySelector(".jd-mini-mobile"), info.compact);
-  mini.setAttribute("aria-label", ["展开作业进度", info.title, info.metric].filter(Boolean).join("，"));
+  mini.setAttribute("aria-label", [tr("展开作业进度", "Expand job progress", "ジョブの進捗を展開"), info.title, info.metric].filter(Boolean).join(tr("，", ", ", "、")));
   setBar(mini.querySelector(".jd-bar"), info.pct, info.moving, info.tone);
-  setText(summary, items.length + " 项");
+  setText(summary, items.length + tr(" 项", " jobs", " 件"));
 }
 
 function collapseHost(on, focus = false) {
@@ -127,7 +163,7 @@ function closeMenu(restore = false) {
 }
 
 function actionLabel(record) {
-  return record.data.kind === "download" ? "取消下载" : "取消作业";
+  return record.data.kind === "download" ? tr("取消下载", "Cancel download", "ダウンロードをキャンセル") : tr("取消作业", "Cancel job", "ジョブをキャンセル");
 }
 
 function canCancel(record) {
@@ -151,13 +187,13 @@ function buildRecord(job) {
   if (job.task_id) card.dataset.taskId = job.task_id;
   card.innerHTML = '<div class="jd-head"><div class="jd-title">' +
     '<span class="jd-kind"></span><span class="jd-state"></span></div>' +
-    '<button class="jd-icon jd-more" type="button" aria-label="更多作业操作" aria-expanded="false">' + MORE + '</button></div>' +
-    '<div class="jd-progress"><div class="jd-bar" role="progressbar" aria-label="作业进度"><span></span></div>' +
+    tr('<button class="jd-icon jd-more" type="button" aria-label="更多作业操作" aria-expanded="false">', "<button class=\"jd-icon jd-more\" type=\"button\" aria-label=\"More job actions\" aria-expanded=\"false\">", "<button class=\"jd-icon jd-more\" type=\"button\" aria-label=\"ジョブのその他の操作\" aria-expanded=\"false\">") + MORE + '</button></div>' +
+    tr('<div class="jd-progress"><div class="jd-bar" role="progressbar" aria-label="作业进度"><span></span></div>', "<div class=\"jd-progress\"><div class=\"jd-bar\" role=\"progressbar\" aria-label=\"Job progress\"><span></span></div>", "<div class=\"jd-progress\"><div class=\"jd-bar\" role=\"progressbar\" aria-label=\"ジョブの進捗\"><span></span></div>") +
     '<div class="jd-count"><span class="c-items"></span><span class="c-bytes"></span></div></div>' +
     '<p class="jd-phase"></p><p class="jd-err"></p><p class="jd-action-message" role="status" hidden></p>' +
     '<div class="jd-actions" hidden><button class="jd-ask" type="button"></button>' +
     '<div class="jd-confirm" hidden><p class="jd-confirm-label"></p>' +
-    '<div class="jd-confirm-buttons"><button class="jd-back" type="button">返回</button>' +
+    tr('<div class="jd-confirm-buttons"><button class="jd-back" type="button">返回</button>', "<div class=\"jd-confirm-buttons\"><button class=\"jd-back\" type=\"button\">Back</button>", "<div class=\"jd-confirm-buttons\"><button class=\"jd-back\" type=\"button\">戻る</button>") +
     '<button class="jd-do-cancel" type="button"></button></div></div></div>';
   const pick = (sel) => card.querySelector(sel);
   const r = {
@@ -206,6 +242,8 @@ function renderRecord(r) {
   }
   card.dataset.tone = ui.wait ? "waiting" : ui.state;
   update(".jd-kind", ui.kind);
+  update(".jd-back", tr("返回", "Back", "戻る"));
+  card.querySelector(".jd-bar").setAttribute("aria-label", tr("作业进度", "Job progress", "ジョブの進捗"));
   update(".jd-state", ui.label);
   update(".c-items", ui.itemCount, true);
   update(".c-bytes", ui.bytes, true);
@@ -220,9 +258,9 @@ function renderRecord(r) {
   update(".jd-phase", ui.detail, true);
   update(".jd-err", data.error || "", true);
   update(".jd-ask", actionLabel(r));
-  update(".jd-confirm-label", "确定" + actionLabel(r) + "？");
-  update(".jd-do-cancel", "确认" + actionLabel(r));
-  r.more.setAttribute("aria-label", ui.kind + "：更多操作");
+  update(".jd-confirm-label", tr("确定", "Confirm ", "確認：") + actionLabel(r) + "？");
+  update(".jd-do-cancel", tr("确认", "Confirm: ", "確認：") + actionLabel(r));
+  r.more.setAttribute("aria-label", ui.kind + tr("：更多操作", ": more actions", "：その他の操作"));
   if (menu === data.job_id && !canCancel(r)) {
     const moveFocus = card.contains(document.activeElement);
     closeMenu();
@@ -280,17 +318,17 @@ async function onCancel(r) {
   closeMenu();
   collapse.focus();
   r.feedback.hidden = false;
-  setText(r.feedback, "正在提交取消请求…");
+  setText(r.feedback, tr("正在提交取消请求…", "Sending cancellation request…", "キャンセルをリクエスト中…"));
   try {
     const result = await window.pywebview.api.job_cancel(r.data.job_id);
     if (result?.ok) r.requested = true;
     else if (result?.unsupported) r.unsupported = true;
     if (WATCH.has(r.ui.state)) {
-      setText(r.feedback, result?.ok ? "已请求取消，等待作业更新" :
-        result?.unsupported ? "当前作业不可取消" : "取消请求未成功，请重试");
+      setText(r.feedback, result?.ok ? tr("已请求取消，等待作业更新", "Cancellation requested. Waiting for a job update.", "キャンセルをリクエストしました。ジョブの更新を待っています。") :
+        result?.unsupported ? tr("当前作业不可取消", "This job cannot be cancelled.", "このジョブはキャンセルできません。") : tr("取消请求未成功，请重试", "Cancellation failed. Please try again.", "キャンセルに失敗しました。再試行してください。"));
     }
   } catch (e) {
-    if (WATCH.has(r.ui.state)) setText(r.feedback, "取消请求未成功，请重试");
+    if (WATCH.has(r.ui.state)) setText(r.feedback, tr("取消请求未成功，请重试", "Cancellation failed. Please try again.", "キャンセルに失敗しました。再試行してください。"));
     console.debug("[jobdock] job_cancel", e);
   } finally {
     r.pending = false;
@@ -320,8 +358,8 @@ export function mountJobDock() {
     '<span class="jd-mini-surface" aria-hidden="true"><span class="jd-mini-row"><span class="jd-dot"></span><span class="jd-mini-label"></span><span class="jd-mini-value"></span><span class="jd-mini-mobile"></span>' + DOWN + '</span>' +
     '<span class="jd-bar" hidden><span></span></span></span></button>' +
     '<section id="sh-job-panel" class="jd-panel" aria-labelledby="sh-job-title" hidden>' +
-    '<header class="jd-panel-head"><h2 id="sh-job-title">作业进度</h2><span class="jd-summary"></span>' +
-    '<button type="button" class="jd-collapse-btn jd-icon" aria-label="收起作业进度">' + DOWN + '</button></header>' +
+    tr('<header class="jd-panel-head"><h2 id="sh-job-title">作业进度</h2><span class="jd-summary"></span>', "<header class=\"jd-panel-head\"><h2 id=\"sh-job-title\">Job progress</h2><span class=\"jd-summary\"></span>", "<header class=\"jd-panel-head\"><h2 id=\"sh-job-title\">ジョブの進捗</h2><span class=\"jd-summary\"></span>") +
+    tr('<button type="button" class="jd-collapse-btn jd-icon" aria-label="收起作业进度">', "<button type=\"button\" class=\"jd-collapse-btn jd-icon\" aria-label=\"Collapse job progress\">", "<button type=\"button\" class=\"jd-collapse-btn jd-icon\" aria-label=\"ジョブの進捗を折りたたむ\">") + DOWN + '</button></header>' +
     '<div class="jd-list"></div></section>';
   mini = host.querySelector(".jd-dock-mini");
   panel = host.querySelector(".jd-panel");
@@ -339,6 +377,17 @@ export function mountJobDock() {
   document.addEventListener("pointerdown", (ev) => {
     if (menu && !jobs.get(menu)?.card.contains(ev.target)) closeMenu();
   });
+  function refreshLanguage() {
+    setText(host.querySelector("#sh-job-title"), tr("作业进度", "Job progress", "ジョブの進捗"));
+    collapse.setAttribute("aria-label", tr("收起作业进度", "Collapse job progress", "ジョブの進捗をたたむ"));
+    for (const record of jobs.values()) {
+      record.ui = describeJob(record.data);
+      renderRecord(record);
+    }
+    refresh();
+  }
+  subscribeLanguage(refreshLanguage);
+  window.addEventListener("languagechange", refreshLanguage);
   window.addEventListener("tg:job_update", (ev) => renderJob(ev.detail));
   window.addEventListener("tg:state_snapshot", (ev) => {
     if (Array.isArray(ev.detail?.jobs)) ev.detail.jobs.forEach(renderJob);

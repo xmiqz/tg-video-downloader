@@ -79,7 +79,7 @@ test("TR4-C 消费方导入名 100% 命中桶（防桶被改坏）", () => {
       if (!f.endsWith(".js")) continue;
       const src = readFileSync(new URL(f, d), "utf8");
       // 抓 `import { a, b as c } from "<...>/ui/index.js";`（支持多行）
-      const re = /import\s*\{([\s\S]*?)\}\s*from\s*"([^"]*ui\/index\.js)"/g;
+      const re = /import\s*\{([^{}]*)\}\s*from\s*"([^"]*ui\/index\.js)"/g;
       let m;
       while ((m = re.exec(src))) {
         const names = m[1].split(",").map((s) => s.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean);
