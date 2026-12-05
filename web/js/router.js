@@ -34,7 +34,7 @@ import { createScrollGuard } from "./motion/scroll-guard.js";
 import { markStill } from "./motion/calm.js";
 import { mountXian } from "./motion/xian.js";
 
-import { activeLanguage, applyTranslations, subscribeLanguage, t } from "./i18n.js";
+import { activeLanguage, applyTranslations, subscribeLanguage, t, tr } from "./i18n.js";
 
 const views = {
   login: loginView,
@@ -794,8 +794,18 @@ export async function boot() {
   }
   doc.body.appendChild(root);
   updateShellLanguage();
-  subscribeLanguage(updateShellLanguage);
-  win.addEventListener("languagechange", updateShellLanguage);
+  function refreshLocale() {
+    updateShellLanguage();
+    // Optional view hooks update labels in place: never tear down forms or
+    // background treatments just because the local language changed.
+    for (const view of Object.values(views)) {
+      if (typeof view.onLanguageChange === "function") {
+        try { view.onLanguageChange(); } catch (e) { console.warn("Could not update view labels", e); }
+      }
+    }
+  }
+  subscribeLanguage(refreshLocale);
+  win.addEventListener("languagechange", refreshLocale);
   wallpaperMaterial = installWallpaperMaterial(win, doc, backdropEl);
   // 壁纸主题的图片依赖 #sh-backdrop，必须在壳 DOM 之后才拉取
   if (wallpaperPending) {
@@ -1156,7 +1166,7 @@ export async function boot() {
 
   function guestBarShow(text) {
     if (!guestBar) return;
-    guestBar.textContent = text || "未登录 · 点此登录";
+    guestBar.textContent = text || tr("未登录 · 点此登录", "Not signed in · Sign in", "未ログイン · ログイン");
     guestBar.hidden = false;
   }
   function guestBarHide() {
@@ -1167,7 +1177,7 @@ export async function boot() {
   function guestBarBootOn() {
     if (!guestBar) return;
     booting = true;
-    guestBar.textContent = "正在连接 Telegram…";
+    guestBar.textContent = tr("正在连接 Telegram…", "Connecting to Telegram…", "Telegram に接続中…");
     guestBar.hidden = false;
     guestBar.classList.add("sh-guestbar--booting");
   }
@@ -1236,7 +1246,7 @@ export async function boot() {
         const st = await api.login_state();
         if (st && st.logged_in && st.guest !== true) guestBarHide();
         else {
-          guestBarShow("未登录 · 点此登录");
+          guestBarShow(tr("未登录 · 点此登录", "Not signed in · Sign in", "未ログイン · ログイン"));
           guestPollStart();
         }
       } catch (e) { /* 保底同步静默容错 */ }
@@ -1267,7 +1277,7 @@ export async function boot() {
   function meSet(name, user, avatar) {
     root.querySelectorAll(".sh-me-name").forEach(el => el.removeAttribute("data-i18n"));
     doc.querySelectorAll(".sh-me-name").forEach(function (n) {
-      n.textContent = name || "已登录";
+      n.textContent = name || tr("已登录", "Signed in", "ログイン済み");
     });
     doc.querySelectorAll(".sh-me-user").forEach(function (n) {
       n.textContent = user || "";
@@ -1288,7 +1298,7 @@ export async function boot() {
       if (!api) return;
       Promise.resolve(api.me()).then(function (m) {
         if (m && m.ok) {
-          meSet(m.name || "已登录",
+          meSet(m.name || tr("已登录", "Signed in", "ログイン済み"),
                 m.username ? "@" + m.username : (m.phone || ""),
                 (m.name || "?").slice(0, 1));
         }
@@ -1306,7 +1316,7 @@ export async function boot() {
       if (!api) return;
       try {
         if (await api.is_active()) {
-          win.alert("有下载任务正在进行，请先到「下载中」中止下载后再退出。");
+          win.alert(tr("有下载任务正在进行，请先到「下载中」中止下载后再退出。", "Stop active tasks in Downloads before signing out.", "「ダウンロード中」でタスクを停止してからログアウトしてください。"));
           return;
         }
       } catch (err) { /* is_active 异常不拦退出（app.js:640） */ }
@@ -1320,12 +1330,12 @@ export async function boot() {
           hasAlt = al.accounts.some(function (x) { return x.id && x.id !== "main"; });
       } catch (err) { /* 探底失败按无小号走 confirm */ }
       const ask = hasAlt
-        ? "退出当前主号？\n\n登录中的小号将自动成为主号；本地任务与已下载文件不受影响"
-        : "退出当前账号？\n\n· 本地登录信息将被删除，重新登录需输入手机号与验证码\n· 任务清单与已下载视频不受影响";
+        ? tr("退出当前主号？\n\n登录中的小号将自动成为主号；本地任务与已下载文件不受影响", "Sign out of the primary account?\n\nThe signed-in secondary account will become primary. Tasks and downloads are unchanged.", "メインアカウントからログアウトしますか？\n\nログイン中のサブアカウントがメインになります。タスクとダウンロードには影響しません。")
+        : tr("退出当前账号？\n\n· 本地登录信息将被删除，重新登录需输入手机号与验证码\n· 任务清单与已下载视频不受影响", "Sign out of this account?\n\nThe local session will be removed. Your tasks and downloads are kept.", "このアカウントからログアウトしますか？\n\nローカルセッションは削除されます。タスクとダウンロードは保持されます。");
       if (!win.confirm(ask)) return;
       const r = await api.logout();
       if (!r || !r.ok) {
-        win.alert((r && r.error) || "退出登录失败");
+        win.alert((r && r.error) || tr("退出登录失败", "Could not sign out", "ログアウトできませんでした"));
         return;
       }
       if (r.stage === "promoted") {
@@ -1342,7 +1352,7 @@ export async function boot() {
         win.__t8router.navigate("/login", { force: true });
       }
     } catch (e2) {
-      win.alert("退出登录失败：" + (e2 && e2.message ? e2.message : String(e2)));
+      win.alert(tr("退出登录失败：", "Could not sign out: ", "ログアウトできませんでした：") + (e2 && e2.message ? e2.message : String(e2)));
     } finally {
       btn.disabled = false;
     }
@@ -1391,7 +1401,7 @@ export async function boot() {
     const api = win.pywebview && win.pywebview.api;
     let r = null;
     try {
-      r = api ? await api.connect() : { ok: false, error: "应用服务未就绪，请稍后重试" };
+      r = api ? await api.connect() : { ok: false, error: tr("应用服务未就绪，请稍后重试", "The application service is not ready. Try again shortly.", "サービスの準備中です。しばらくしてから再試行してください。") };
     } catch (e) {
       r = { ok: false, error: (e && e.message) || String(e) };
     }
@@ -1427,8 +1437,8 @@ export async function boot() {
       return;
     }
     // 网络错/超时/busy：留在壳内，条转可点重试（错误仅非阻断小字）
-    guestBarShow("未登录 · 点此重试");
-    bootErrShow((r && (r.warning || r.error)) || "连接 Telegram 失败");
+    guestBarShow(tr("未登录 · 点此重试", "Not signed in · Try again", "未ログイン · 再試行"));
+    bootErrShow((r && (r.warning || r.error)) || tr("连接 Telegram 失败", "Could not connect to Telegram", "Telegram に接続できませんでした"));
   }
   bootAuth();
 }

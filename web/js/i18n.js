@@ -27,6 +27,8 @@ const STRINGS = Object.freeze({
   language: ["界面语言", "Interface language", "表示言語"],
   system: ["跟随系统", "Use system language", "システムの言語を使用"],
   languageNote: ["仅更改此浏览器或客户端的界面，不修改服务器设置。", "Changes the interface in this browser or app only. Server settings are unchanged.", "このブラウザーまたはアプリの表示言語のみ変更します。サーバー設定は変わりません。"],
+  languageApply: ["刷新页面以全部应用", "Reload the page to apply everywhere", "ページを再読み込みしてすべてに適用"],
+  languageApplyNote: ["导航已更新。其它页面可能仍显示旧语言，刷新后会全部更新。刷新前请先保存未提交的编辑。", "Navigation was updated. Reload to update any open pages still showing the previous language. Save any unsaved edits before reloading.", "ナビゲーションの言語を更新しました。以前の言語が残っているページには再読み込み後に反映されます。未保存の編集は先に保存してください。"],
 });
 
 const COLUMN = Object.freeze({ "zh-CN": 0, en: 1, ja: 2 });
@@ -55,8 +57,13 @@ export function resolveLanguage(preference, languages = []) {
 }
 
 export function activeLanguage() {
-  const navigator = globalThis.navigator;
+  const navigator = globalThis.window?.navigator;
   return resolveLanguage(languagePreference(), navigator?.languages ?? [navigator?.language]);
+}
+
+// Translate application-owned text only; keep user values in the surrounding expression.
+export function tr(zh, en, ja, language = activeLanguage()) {
+  return language === "en" ? en : language === "ja" ? ja : zh;
 }
 
 export function t(key, language = activeLanguage()) {

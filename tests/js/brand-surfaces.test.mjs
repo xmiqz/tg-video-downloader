@@ -51,5 +51,7 @@ test("signed-in and signed-out panels share an auth-specific glass surface", () 
   assert.match(surface, /background:\s*linear-gradient/);
   const confirmation = rule(LOGIN_CSS, ".lg-confirm .u-overlay-body");
   assert.match(confirmation, /color: #e2e6f1/);
-  assert.match(LOGIN_JS, /confirmLabel: "退出 Telegram"/);
+  assert.match(LOGIN_JS, /confirmLabel: local\("退出 Telegram"\)/);
+  assert.match(LOGIN_JS, /"Sign out of Telegram"/);
+  assert.match(LOGIN_JS, /"Telegram からログアウト"/);
 });

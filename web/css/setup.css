@@ -323,3 +323,25 @@ button:disabled { cursor: wait; opacity: .58; transform: none; }
     transition: none !important;
   }
 }
+
+.setup-language {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: .75rem 0;
+}
+.setup-language select {
+  max-inline-size: 100%;
+  padding: .35rem .6rem;
+  font: inherit;
+  color: inherit;
+  border-radius: var(--radius-md);
+  border: var(--line-1) solid var(--glass-card-border);
+  background: var(--glass-card-bg);
+}
+.setup-language select option {
+  background: Canvas;
+  color: CanvasText;
+}
