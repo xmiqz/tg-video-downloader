@@ -1,3 +1,4 @@
+import { tr } from "../i18n.js";
 // ============================================================
 // stage.js — T66 下载链路舞台（FR-56）
 //
@@ -83,7 +84,7 @@ const FLIGHT_PLAN = Object.freeze({
 
 export function formatStageAcctSub(acctList) {
   const list = Array.isArray(acctList) ? acctList : [];
-  if (!list.length) return "账号池 · 未登录";
+  if (!list.length) return tr("账号池 · 未登录", "Account pool · Signed out", "アカウントプール・未ログイン");
   let busyTotal = 0;
   let maxFlood = 0;
   for (let i = 0; i < list.length; i++) {
@@ -92,9 +93,9 @@ export function formatStageAcctSub(acctList) {
     const f = Number(a.flood_remain) || 0;
     if (f > maxFlood) maxFlood = f;
   }
-  if (maxFlood > 0) return "账号池 · 限流冷却 " + Math.ceil(maxFlood) + "s";
-  if (busyTotal > 0) return "账号池 · 下载中 " + busyTotal + " 路";
-  return "账号池 · 共 " + list.length + " 个 · 空闲";
+  if (maxFlood > 0) return tr("账号池 · 限流冷却 ", "Account pool · Rate limit: ", "アカウントプール・制限解除まで ") + Math.ceil(maxFlood) + "s";
+  if (busyTotal > 0) return tr("账号池 · 下载中 ", "Account pool · Active transfers: ", "アカウントプール・転送中：") + busyTotal + tr(" 路", "", " 件");
+  return tr("账号池 · 共 ", "Account pool · ", "アカウントプール・") + list.length + tr(" 个 · 空闲", " idle", " 件・待機中");
 }
 
 export function stageLayout(opts) {
@@ -105,11 +106,11 @@ export function stageLayout(opts) {
   if (o.compact) {
     const compactNodes = {
       src: { id: "src", x: 8, y: 18, w: 150, h: 44, label: "Telegram" },
-      acct: { id: "acct", x: 8, y: 74, w: 150, h: 44, label: "账号池" },
+      acct: { id: "acct", x: 8, y: 74, w: 150, h: 44, label: tr("账号池", "Account pool", "アカウントプール") },
       // The compact task node is a geometry anchor for the flight path only;
       // its visible surface is the HTML bay overlaid below the link diagram.
-      task: { id: "task", x: 10, y: 124, w: 440, h: 342, label: "任务舱" },
-      disk: { id: "disk", x: 302, y: 18, w: 150, h: 44, label: "本地磁盘" },
+      task: { id: "task", x: 10, y: 124, w: 440, h: 342, label: tr("任务舱", "Tasks", "タスク") },
+      disk: { id: "disk", x: 302, y: 18, w: 150, h: 44, label: tr("本地磁盘", "Local disk", "ローカルディスク") },
     };
     if (nas) compactNodes.nas = { id: "nas", x: 302, y: 74, w: 150, h: 44, label: "NAS" };
     return {
@@ -137,9 +138,9 @@ export function stageLayout(opts) {
     // 任务舱拿到 46.9% 的高度，才装得下队列条 + 卡片 + 读数行。
     const mobileNodes = {
       src: { id: "src", x: 30, y: 8, w: 360, h: 62, label: "Telegram" },
-      acct: { id: "acct", x: 30, y: 80, w: 360, h: 62, label: "账号池" },
-      task: { id: "task", x: 30, y: 164, w: 360, h: 300, label: "任务舱" },
-      disk: { id: "disk", x: 30, y: 478, w: 360, h: 62, label: "本地磁盘" },
+      acct: { id: "acct", x: 30, y: 80, w: 360, h: 62, label: tr("账号池", "Account pool", "アカウントプール") },
+      task: { id: "task", x: 30, y: 164, w: 360, h: 300, label: tr("任务舱", "Tasks", "タスク") },
+      disk: { id: "disk", x: 30, y: 478, w: 360, h: 62, label: tr("本地磁盘", "Local disk", "ローカルディスク") },
     };
     if (nas) mobileNodes.nas = { id: "nas", x: 30, y: 548, w: 360, h: 62, label: "NAS / WebDAV" };
     return {
@@ -167,9 +168,9 @@ export function stageLayout(opts) {
   // 三框同宽（190×80）：框宽不一致是「大小不一致」观感的直接来源。
   const nodes = {
     src: { id: "src", x: 30, y: 100, w: 190, h: 80, label: "Telegram" },
-    acct: { id: "acct", x: 30, y: 240, w: 190, h: 80, label: "账号池" },
-    task: { id: "task", x: 250, y: 28, w: 440, h: 320, label: "任务舱" },
-    disk: { id: "disk", x: 720, y: 100, w: 190, h: 80, label: "本地磁盘" },
+    acct: { id: "acct", x: 30, y: 240, w: 190, h: 80, label: tr("账号池", "Account pool", "アカウントプール") },
+    task: { id: "task", x: 250, y: 28, w: 440, h: 320, label: tr("任务舱", "Tasks", "タスク") },
+    disk: { id: "disk", x: 720, y: 100, w: 190, h: 80, label: tr("本地磁盘", "Local disk", "ローカルディスク") },
   };
   if (nas) nodes.nas = { id: "nas", x: 720, y: 250, w: 190, h: 60, label: "NAS / WebDAV" };
   const wires = {
@@ -364,6 +365,28 @@ const ITEM_STATE = Object.freeze({
   "FloodWait": "floodwait",
 });
 
+// Localize only recognized wire statuses; leave unknown backend text unchanged.
+const STAGE_STATUS_COPY = {
+  downloading: ["Downloading", "ダウンロード中"],
+  copying: ["Copying", "コピー中"],
+  waiting: ["Waiting", "待機中"],
+  paused: ["Paused", "一時停止中"],
+  done: ["Complete", "完了"],
+  exists: ["Already exists", "既存"],
+  skipped: ["Skipped", "スキップ済み"],
+  failed: ["Failed", "失敗"],
+  retrying: ["Retrying", "再試行中"],
+  floodwait: ["Rate-limit wait", "制限解除を待機中"],
+};
+
+function displayItemState(value) {
+  const status = String(value || "");
+  const key = status.trim();
+  return Object.hasOwn(ITEM_STATE, key)
+    ? tr(status, ...STAGE_STATUS_COPY[ITEM_STATE[key]])
+    : status || tr("等待", "Waiting", "待機中");
+}
+
 export function stageItemState(status) {
   const key = String(status || "").trim();
   return Object.prototype.hasOwnProperty.call(ITEM_STATE, key)
@@ -493,75 +516,75 @@ export function stagePhaseCopy(phase, scene) {
   const waiting = Math.max(0, total - finished - failed - paused - active);
   if (phase === "preparing") {
     return {
-      label: "准备", status: "正在准备下载任务", tone: "live",
-      motion: "scan", speedMode: "none", sub: "准备下载",
+      label: tr("准备", "Preparing", "準備中"), status: tr("正在准备下载任务", "Preparing the download task", "ダウンロードタスクを準備中"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("准备下载", "Preparing download", "ダウンロードを準備中"),
     };
   }
   if (phase === "disk_check") {
     return {
-      label: "磁盘检查", status: "正在检查保存位置与可用空间", tone: "live",
-      motion: "scan", speedMode: "none", sub: "检查磁盘",
+      label: tr("磁盘检查", "Disk check", "ディスク確認"), status: tr("正在检查保存位置与可用空间", "Checking save location and free space", "保存先と空き容量を確認中"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("检查磁盘", "Checking disk", "ディスクを確認中"),
     };
   }
   if (phase === "reconciling") {
     return {
-      label: "对账", status: "正在核对本地文件与断点", tone: "live",
-      motion: "scan", speedMode: "none", sub: "核对文件",
+      label: tr("对账", "File check", "ファイル照合"), status: tr("正在核对本地文件与断点", "Checking local files and checkpoints", "ローカルファイルと再開位置を確認中"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("核对文件", "Checking files", "ファイルを確認中"),
     };
   }
   if (phase === "fetching") {
     return {
-      label: "读取清单", status: "正在读取 Telegram 清单", tone: "live",
-      motion: "scan", speedMode: "none", sub: "读取清单",
+      label: tr("读取清单", "Loading list", "一覧を取得中"), status: tr("正在读取 Telegram 清单", "Loading the Telegram list", "Telegram の一覧を取得中"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("读取清单", "Loading list", "一覧を取得中"),
     };
   }
   if (phase === "downloading") {
     return {
-      label: "下载中",
-      status: "正在下载 " + active + " 条" + (waiting ? " · 等待 " + waiting + " 条" : ""),
+      label: tr("下载中", "Downloading", "ダウンロード中"),
+      status: tr("正在下载 ", "Downloading: ", "ダウンロード中：") + active + tr(" 条", "", " 件") + (waiting ? tr(" · 等待 ", " · Waiting: ", "・待機：") + waiting + tr(" 条", "", " 件") : ""),
       tone: "live", motion: "transfer", speedMode: "speed",
-      sub: active ? "活跃视频块 · " + active + " 条正在搬运" : "等待调度",
+      sub: active ? tr("活跃视频块 · ", "Active video segments · ", "転送中の動画・") + active + tr(" 条正在搬运", "", " 件") : tr("等待调度", "Waiting to start", "開始を待機中"),
     };
   }
   if (phase === "refreshing") {
     return {
-      label: "刷新引用", status: "正在刷新文件引用", tone: "live",
-      motion: "scan", speedMode: "none", sub: "刷新引用",
+      label: tr("刷新引用", "Refreshing references", "参照を更新中"), status: tr("正在刷新文件引用", "Refreshing file references", "ファイル参照を更新中"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("刷新引用", "Refreshing references", "参照を更新中"),
     };
   }
   if (phase === "flood_wait") {
     return {
-      label: "限流等待",
-      status: "账号限流 · " + countdown + "s 后自动重试",
+      label: tr("限流等待", "Rate-limit wait", "制限解除を待機中"),
+      status: tr("账号限流 · ", "Account rate limited · Retrying in ", "アカウントが制限中・") + countdown + tr("s 后自动重试", " s", " 秒後に自動で再試行"),
       tone: "warn", motion: "hold", speedMode: "hold",
-      sub: "限流等待 · " + paused + " 条暂停",
+      sub: tr("限流等待 · ", "Rate-limit wait · ", "制限解除待ち・") + paused + tr(" 条暂停", " paused", " 件一時停止中"),
     };
   }
   if (phase === "done") {
     return {
-      label: failed ? "完成但有失败" : "完成",
-      status: failed ? "任务结束 · " + failed + " 条失败" : "全部搬运完成",
+      label: failed ? tr("完成但有失败", "Finished with errors", "エラーありで終了") : tr("完成", "Complete", "完了"),
+      status: failed ? tr("任务结束 · ", "Task ended · ", "タスク終了・") + failed + tr(" 条失败", " failed", " 件失敗") : tr("全部搬运完成", "All transfers complete", "すべての転送が完了"),
       tone: failed ? "warn" : "ok", motion: "settle", speedMode: "none",
-      sub: "任务结束 · 完成 " + finished + "/" + total,
+      sub: tr("任务结束 · 完成 ", "Task ended · Completed: ", "タスク終了・完了：") + finished + "/" + total,
     };
   }
   if (phase === "aborted") {
     return {
-      label: "已中止", status: "任务已中止，可继续未完成条目", tone: "warn",
-      motion: "none", speedMode: "none", sub: "任务已中止",
+      label: tr("已中止", "Stopped", "中止済み"), status: tr("任务已中止，可继续未完成条目", "Task stopped. Unfinished items can resume.", "タスクを中止しました。未完了の項目は再開できます。"), tone: "warn",
+      motion: "none", speedMode: "none", sub: tr("任务已中止", "Task stopped", "タスクを中止しました"),
     };
   }
   if (phase === "error") {
     return {
-      label: "失败",
-      status: "任务失败" + (failed ? " · " + failed + " 条可重试" : ""),
+      label: tr("失败", "Failed", "失敗"),
+      status: tr("任务失败", "Task failed", "タスクが失敗しました") + (failed ? tr(" · ", " · ", "・") + failed + tr(" 条可重试", " can retry", " 件再試行可能") : ""),
       tone: "error", motion: "none", speedMode: "none",
-      sub: failed ? "失败 " + failed + " 条 · 可重试" : "任务失败",
+      sub: failed ? tr("失败 ", "Failed: ", "失敗：") + failed + tr(" 条 · 可重试", " · Can retry", " 件・再試行可能") : tr("任务失败", "Task failed", "タスクが失敗しました"),
     };
   }
   return {
-    label: "等待", status: "等待下载任务", tone: "idle",
-    motion: "none", speedMode: "none", sub: "等待任务",
+    label: tr("等待", "Waiting", "待機中"), status: tr("等待下载任务", "Waiting for a download task", "ダウンロードタスクを待機中"), tone: "idle",
+    motion: "none", speedMode: "none", sub: tr("等待任务", "Waiting for a task", "タスクを待機中"),
   };
 }
 
@@ -656,8 +679,8 @@ export function createStage(host, opts) {
   let sceneAccounts = [];
   let accountsKey = "";
   let diskKey = "";
-  let diskSub = "保存位置";
-  let diskTitle = "本地磁盘 · 保存位置";
+  let diskSub = tr("保存位置", "Save location", "保存先");
+  let diskTitle = tr("本地磁盘 · 保存位置", "Local disk · Save location", "ローカルディスク・保存先");
   let currentPlan = null;
   let prevXianState = "";
   // 单条视频落地：任务还在跑时，每完成一条就飞一次磁盘（任务整体完成仍走 done 计划）。
@@ -688,12 +711,12 @@ export function createStage(host, opts) {
     taskListLayer = doc.createElement("div");
     taskListLayer.className = "xian-stage-task-list";
     taskListLayer.setAttribute("role", "group");
-    taskListLayer.setAttribute("aria-label", "任务列表");
+    taskListLayer.setAttribute("aria-label", tr("任务列表", "Task list", "タスク一覧"));
     taskListLayer.hidden = true;
     host.appendChild(taskListLayer);
     bayLayer = doc.createElement("div");
     bayLayer.className = "xian-stage-bay";
-    bayLayer.setAttribute("aria-label", "任务舱");
+    bayLayer.setAttribute("aria-label", tr("任务舱", "Tasks", "タスク"));
     bayLayer.hidden = true;
     host.appendChild(bayLayer);
     const bayHead = doc.createElement("div");
@@ -717,19 +740,19 @@ export function createStage(host, opts) {
     const pager = doc.createElement("div");
     pager.className = "xian-stage-pager";
     pager.setAttribute("role", "group");
-    pager.setAttribute("aria-label", "任务分页");
+    pager.setAttribute("aria-label", tr("任务分页", "Task pagination", "タスクのページ切り替え"));
     pager.hidden = true;
     const pagerPrev = doc.createElement("button");
     pagerPrev.className = "xian-stage-pager-btn xian-stage-pager-prev";
     pagerPrev.setAttribute("type", "button");
-    pagerPrev.setAttribute("aria-label", "上一项任务");
+    pagerPrev.setAttribute("aria-label", tr("上一项任务", "Previous task", "前のタスク"));
     pagerPrev.textContent = "‹";
     const pagerText = doc.createElement("span");
     pagerText.className = "xian-stage-pager-text";
     const pagerNext = doc.createElement("button");
     pagerNext.className = "xian-stage-pager-btn xian-stage-pager-next";
     pagerNext.setAttribute("type", "button");
-    pagerNext.setAttribute("aria-label", "下一项任务");
+    pagerNext.setAttribute("aria-label", tr("下一项任务", "Next task", "次のタスク"));
     pagerNext.textContent = "›";
     pager.appendChild(pagerPrev);
     pager.appendChild(pagerText);
@@ -744,7 +767,7 @@ export function createStage(host, opts) {
     workbench.className = "xian-stage-workbench";
     workbenchEl = workbench;
     cardsLayer.setAttribute("class", "xian-stage-cards xian-stage-video-grid");
-    cardsLayer.setAttribute("aria-label", "活跃视频块");
+    cardsLayer.setAttribute("aria-label", tr("活跃视频块", "Active video segments", "転送中の動画"));
     workbench.appendChild(cardsLayer);
     slotEl = doc.createElement("div");
     slotEl.className = "xian-stage-slots";
@@ -800,13 +823,13 @@ export function createStage(host, opts) {
         sub.setAttribute("class", "xian-stage-task-sub");
         sub.setAttribute("x", n.x + 16);
         sub.setAttribute("y", n.y + 48);
-        sub.textContent = "活跃视频块";
+        sub.textContent = tr("活跃视频块", "Active video segments", "転送中の動画");
         node.appendChild(sub);
         const foot = d.createElementNS(NS, "text");
         foot.setAttribute("class", "xian-stage-task-foot");
         foot.setAttribute("x", n.x + 16);
         foot.setAttribute("y", n.y + n.h - 18);
-        foot.textContent = "队列 0 · 并发 0";
+        foot.textContent = tr("队列 0 · 并发 0", "Queue 0 · Active 0", "キュー 0・同時実行 0");
         node.appendChild(foot);
       }
       nodes.appendChild(node);
@@ -844,7 +867,7 @@ export function createStage(host, opts) {
     status.setAttribute("x", box.compact ? 116 : 40);
     status.setAttribute("y", box.viewBox[3] - 18);
     status.setAttribute("class", "xian-stage-status");
-    status.textContent = "等待下载任务";
+    status.textContent = tr("等待下载任务", "Waiting for a download task", "ダウンロードタスクを待機中");
     band.appendChild(status);
     svg.appendChild(band);
     // The moving body is the same XIAN factory used by the overview host.
@@ -989,10 +1012,10 @@ export function createStage(host, opts) {
       const nextDiskKey = freeText + "\u0000" + totalText;
       if (nextDiskKey !== diskKey) {
         diskKey = nextDiskKey;
-        diskSub = freeText ? "剩余 " + freeText : "保存位置";
+        diskSub = freeText ? tr("剩余 ", "Free: ", "空き：") + freeText : tr("保存位置", "Save location", "保存先");
         diskTitle = freeText
-          ? "本地磁盘 · 剩余 " + freeText + (totalText ? "（共 " + totalText + "）" : "")
-          : "本地磁盘 · 保存位置";
+          ? tr("本地磁盘 · 剩余 ", "Local disk · Free: ", "ローカルディスク・空き：") + freeText + (totalText ? tr("（共 ", " (total: ", "（合計：") + totalText + "）" : "")
+          : tr("本地磁盘 · 保存位置", "Local disk · Save location", "ローカルディスク・保存先");
         renderNodeOverlay();
       }
       if (flightXian) {
@@ -1008,7 +1031,7 @@ export function createStage(host, opts) {
       if (statusEl) {
         statusEl.textContent = phaseCopy.status;
         if (phaseCopy.speedMode === "speed" && Number(s.speed) > 0) {
-          statusEl.textContent += " · " + formatStageSpeed(s.speed);
+          statusEl.textContent += tr(" · ", " · ", "・") + formatStageSpeed(s.speed);
         }
       }
       if (bandStatusEl) bandStatusEl.textContent = phaseCopy.status;
@@ -1025,13 +1048,13 @@ export function createStage(host, opts) {
         taskSubEl.textContent = phaseCopy.sub;
       }
       if (taskFootEl) {
-        taskFootEl.textContent = "待处理 " + pendingCount + " · 完成 " +
-          finishedCount + "/" + totalCount + " · 并发 " +
+        taskFootEl.textContent = tr("待处理 ", "Pending: ", "未処理：") + pendingCount + tr(" · 完成 ", " · Completed: ", "・完了：") +
+          finishedCount + "/" + totalCount + tr(" · 并发 ", " · Active: ", "・同時実行：") +
           activeCount + "/" + Math.max(0, Number(s.parallel) || 0) +
-          (failedCount ? " · 失败 " + failedCount : "") +
-          (pausedCount ? " · 暂停 " + pausedCount : "") +
+          (failedCount ? tr(" · 失败 ", " · Failed: ", "・失敗：") + failedCount : "") +
+          (pausedCount ? tr(" · 暂停 ", " · Paused: ", "・一時停止：") + pausedCount : "") +
           (Number(s.totalSize) > 0
-            ? " · " + formatStageSize(s.totalBytes, s.totalSize) : "");
+            ? tr(" · ", " · ", "・") + formatStageSize(s.totalBytes, s.totalSize) : "");
       }
       const aggregated = aggregateItems(s.items);
       renderCards(s.items, s.speed, s.operation);
@@ -1158,7 +1181,7 @@ function buildAggregate(items) {
   }
 function safeTaskTitle(task) {
   if (!task) return "—";
-  return String(task.title || task.channel_title || task.channel || "未命名任务");
+  return String(task.title || task.channel_title || task.channel || tr("未命名任务", "Untitled task", "無題のタスク"));
 }
 // 视频块上限：移动/紧凑/平板 2；桌面按条数自适应——8 条以内全部铺开
 //（2 列 × 4 行，卡高约 31px），超过 8 条回到 6 条 + 一行精确聚合。
@@ -1212,7 +1235,7 @@ function cardLimit(total) {
       name.setAttribute("title", String(item && item.name || ""));
       const stateLabel = doc.createElement("span");
       stateLabel.className = "xian-stage-card-state";
-      stateLabel.textContent = String(item && item.status || "等待");
+      stateLabel.textContent = displayItemState(item && item.status);
       head.appendChild(name);
       head.appendChild(stateLabel);
       const bar = doc.createElement("div");
@@ -1228,10 +1251,10 @@ function cardLimit(total) {
       const errText = String(item && item.error || "");
       // 错误并入读数行（单行省略 + title），避免失败卡片多一行被裁掉。
       // 没有速度就不写占位「—」：旧卡片「0% · —」看起来像坏掉的读数。
-      const metaParts = [Number.isFinite(pct) ? pctValue.toFixed(0) + "%" : "等待"];
+      const metaParts = [Number.isFinite(pct) ? pctValue.toFixed(0) + "%" : tr("等待", "Waiting", "待機中")];
       if (Number.isFinite(per) && per > 0) metaParts.push(formatStageSpeed(per));
       if (errText) metaParts.push(errText);
-      meta.textContent = metaParts.join(" · ");
+      meta.textContent = metaParts.join(tr(" · ", " · ", "・"));
       if (errText) {
         meta.setAttribute("data-has-error", "on");
         meta.setAttribute("title", errText);
@@ -1291,14 +1314,14 @@ function cardLimit(total) {
     const dots = doc.createElement("span");
     dots.className = "xian-stage-agg-dots";
     const parts = [
-      ["fail", "失败", agg.failed],
-      ["retry", "重试", agg.retrying],
-      ["copy", "复制", agg.copying],
-      ["wait", "等待", agg.waiting],
-      ["paused", "暂停", agg.paused],
-      ["done", "完成", agg.done],
-      ["exists", "已存在", agg.exists],
-      ["skipped", "已跳过", agg.skipped],
+      ["fail", tr("失败", "Failed", "失敗"), agg.failed],
+      ["retry", tr("重试", "Retrying", "再試行中"), agg.retrying],
+      ["copy", tr("复制", "Copying", "コピー中"), agg.copying],
+      ["wait", tr("等待", "Waiting", "待機中"), agg.waiting],
+      ["paused", tr("暂停", "Paused", "一時停止中"), agg.paused],
+      ["done", tr("完成", "Complete", "完了"), agg.done],
+      ["exists", tr("已存在", "Already exists", "既存"), agg.exists],
+      ["skipped", tr("已跳过", "Skipped", "スキップ済み"), agg.skipped],
     ];
     for (const [cls, label, n] of parts) {
       if (!n) continue;
@@ -1311,8 +1334,8 @@ function cardLimit(total) {
     if (hidden > 0) {
       const more = doc.createElement("span");
       more.className = "xian-stage-agg-more";
-      const failText = hiddenFails > 0 ? "（含 " + hiddenFails + " 条失败）" : "";
-      more.textContent = "另有 " + hidden + " 条" + failText + " ›";
+      const failText = hiddenFails > 0 ? tr("（含 ", " (including ", "（うち ") + hiddenFails + tr(" 条失败）", " failed)", " 件失敗）") : "";
+      more.textContent = tr("另有 ", "More: ", "ほか ") + hidden + tr(" 条", " ", " 件") + failText + " ›";
       node.appendChild(more);
     }
   }
@@ -1337,19 +1360,19 @@ function cardLimit(total) {
     const tParallel = Math.max(0, Number(task && task.parallel) || 0);
     if (currentEl) {
       // 舱名 = 焦点任务名：用户要从标题直接认出是哪个任务。
-      const title = task ? safeTaskTitle(task) : "任务舱";
+      const title = task ? safeTaskTitle(task) : tr("任务舱", "Tasks", "タスク");
       currentEl.textContent = title;
       currentEl.setAttribute("title", title);
     }
     if (footEl) {
       const parts = [
-        "待处理 " + Math.max(0, tTotal - tFinished - tFailed - tPaused),
-        "完成 " + tFinished + "/" + tTotal,
-        "并发 " + tActive + "/" + tParallel,
+        tr("待处理 ", "Pending: ", "未処理：") + Math.max(0, tTotal - tFinished - tFailed - tPaused),
+        tr("完成 ", "Completed: ", "完了：") + tFinished + "/" + tTotal,
+        tr("并发 ", "Active: ", "同時実行：") + tActive + "/" + tParallel,
       ];
-      if (tFailed) parts.push("失败 " + tFailed);
-      if (tPaused) parts.push("暂停 " + tPaused);
-      footEl.textContent = parts.join(" · ");
+      if (tFailed) parts.push(tr("失败 ", "Failed: ", "失敗：") + tFailed);
+      if (tPaused) parts.push(tr("暂停 ", "Paused: ", "一時停止：") + tPaused);
+      footEl.textContent = parts.join(tr(" · ", " · ", "・"));
       footEl.setAttribute("data-has-fail", tFailed ? "on" : "off");
     }
   }
@@ -1409,9 +1432,9 @@ function queueMax() {
       item.setAttribute("data-task-id", tid);
       item.setAttribute("data-phase", String(t.phase || "idle"));
       item.setAttribute("aria-pressed", tid === focus ? "true" : "false");
-      const title = String(t.title || t.channel_title || t.channel || "未命名任务");
+      const title = String(t.title || t.channel_title || t.channel || tr("未命名任务", "Untitled task", "無題のタスク"));
       item.setAttribute("title", title);
-      item.setAttribute("aria-label", title + " · " + copy.label);
+      item.setAttribute("aria-label", title + tr(" · ", " · ", "・") + copy.label);
       const ordinal = doc.createElement("span");
       ordinal.className = "xian-stage-task-index";
       ordinal.textContent = "T" + (index + 1);
@@ -1441,8 +1464,8 @@ function queueMax() {
         more.className = "xian-stage-queue-more";
         more.setAttribute("type", "button");
         more.textContent = railExpanded
-          ? "收起 ‹"
-          : "另有 " + (ordered.length - QUEUE_MAX) + " 条 ›";
+          ? tr("收起 ‹", "Show less ‹", "折りたたむ ‹")
+          : tr("另有 ", "More: ", "ほか ") + (ordered.length - QUEUE_MAX) + tr(" 条 ›", " ›", " 件 ›");
         more.addEventListener("click", function () {
           railExpanded = !railExpanded;
           renderTaskList(list, focusId);
@@ -1481,7 +1504,7 @@ function queueMax() {
       };
       taskListLayer.addEventListener("keydown", railKeydownHandler);
       taskListLayer.setAttribute("role", "listbox");
-      taskListLayer.setAttribute("aria-label", "任务队列 · 方向键切换");
+      taskListLayer.setAttribute("aria-label", tr("任务队列 · 方向键切换", "Task queue · Switch with arrow keys", "タスクキュー・矢印キーで切り替え"));
       shown.forEach(function (t, i) {
         const btn = taskListLayer.children[i];
         if (!btn) return;
@@ -1506,7 +1529,7 @@ function queueMax() {
         const textNode = pagerEl.querySelector(".xian-stage-pager-text");
         if (textNode) {
           textNode.textContent = (focusIndex < 0 ? 1 : focusIndex + 1) +
-            " / " + ordered.length + " · " + curName;
+            " / " + ordered.length + tr(" · ", " · ", "・") + curName;
         }
         const prevBtn = pagerEl.querySelector(".xian-stage-pager-prev");
         const nextBtn = pagerEl.querySelector(".xian-stage-pager-next");
@@ -1542,18 +1565,18 @@ function queueMax() {
     const acctList = Array.isArray(sceneAccounts) ? sceneAccounts : [];
     const first = acctList[0] || null;
     let acctLabel = first
-      ? String(first.name || first.id || "账号池") : "账号池";
+      ? String(first.name || first.id || tr("账号池", "Account pool", "アカウントプール")) : tr("账号池", "Account pool", "アカウントプール");
     if (acctList.length > 1) {
       // The node is small, but dropping the small account made the stage look
       // like only the main account existed. Keep one compact suffix.
-      acctLabel += " + " + String(acctList[1].name || "小号");
+      acctLabel += " + " + String(acctList[1].name || tr("小号", "Secondary", "サブ"));
     }
     const acctSub = formatStageAcctSub(acctList);
     const labels = {
-      src: "Telegram", acct: acctLabel, disk: "本地磁盘", nas: "NAS / WebDAV",
+      src: "Telegram", acct: acctLabel, disk: tr("本地磁盘", "Local disk", "ローカルディスク"), nas: "NAS / WebDAV",
     };
     const subs = {
-      src: "来源 · 读取清单", acct: acctSub, disk: diskSub, nas: "备份目标",
+      src: tr("来源 · 读取清单", "Source · Loading list", "取得元・一覧を取得中"), acct: acctSub, disk: diskSub, nas: tr("备份目标", "Backup target", "バックアップ先"),
     };
     for (const key of Object.keys(box.nodes || {})) {
       if (key === "task") continue;

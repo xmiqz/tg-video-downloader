@@ -34,6 +34,7 @@
 import {
   el, append, createCard, createProgress, createSegmented, createToaster,
 } from "../ui/index.js";
+import { activeLanguage, tr } from "../i18n.js";
 
 // T64b 命名区共用模块（与任务编辑页同源文案/档位语义）
 import {
@@ -54,14 +55,14 @@ export const title = "新建下载 - TG 视频下载器";
 
 // phase 中文映射：与 TUI（tg_video_dl.py SEARCH_PHASE_TEXT）同源同文（app.js:158-163）
 const SEARCH_PHASE_TEXT = {
-  server_search: "服务端搜索",
-  local_scan: "本地翻页扫描",
-  enrich: "引用内容补全",
-  filter: "结果整理",
-  flood: "Telegram 限流等待",     // N-03：FloodWait 期间显示剩余秒数
+  server_search: ["服务端搜索", "Server search", "サーバー検索"],
+  local_scan: ["本地翻页扫描", "Scanning messages", "メッセージをスキャン中"],
+  enrich: ["引用内容补全", "Resolving references", "参照テキストを補完中"],
+  filter: ["结果整理", "Preparing results", "結果を整理中"],
+  flood: ["Telegram 限流等待", "Waiting for Telegram rate limit", "Telegram の制限解除を待機中"],     // N-03：FloodWait 期间显示剩余秒数
 };
 // 引用来源标签：与 TUI REF_SOURCE_MARKS 同文（app.js:165）
-const REF_SOURCE_LABEL = { reply: "[引用]", album: "[相册]", fwd: "[转发]" };
+const REF_SOURCE_LABEL = { reply: ["[引用]", "[Reply]", "[返信]"], album: ["[相册]", "[Album]", "[アルバム]"], fwd: ["[转发]", "[Forwarded]", "[転送]"] };
 
 // ============================================================
 // S1 collectParams — 表单收集 + 频道空校验（app.js:728-739 / 747）
@@ -74,7 +75,7 @@ const REF_SOURCE_LABEL = { reply: "[引用]", album: "[相册]", fwd: "[转发]"
 export function collectParams(f) {
   const src = f || {};
   const channel = String(src.channel == null ? "" : src.channel).trim();
-  if (!channel) return { ok: false, error: "请输入频道" };
+  if (!channel) return { ok: false, error: tr("请输入频道", "Enter a channel", "チャンネルを入力してください") };
   return {
     ok: true,
     params: {
@@ -99,9 +100,9 @@ export function collectParams(f) {
 // ============================================================
 export function classifyPreviewAck(r) {
   if (r && r.need_login) return { kind: "needLogin" };
-  if (!r || !r.ok) return { kind: "error", error: (r && r.error) || "搜索失败" };
+  if (!r || !r.ok) return { kind: "error", error: (r && r.error) || tr("搜索失败", "Search failed", "検索に失敗しました") };
   if (typeof r.job_id === "string" && r.job_id) return { kind: "ok", jobId: r.job_id };
-  return { kind: "error", error: "搜索失败" };
+  return { kind: "error", error: tr("搜索失败", "Search failed", "検索に失敗しました") };
 }
 
 // ============================================================
@@ -155,15 +156,15 @@ export function reconcileFinal(data) {
 export function emptyReason(meta) {
   const m = meta || {};
   if (!m.candidates)
-    return "没有扫描到任何消息。请确认频道用户名或链接是否正确，以及当前账号是否有权限访问该频道。";
+    return tr("没有扫描到任何消息。请确认频道用户名或链接是否正确，以及当前账号是否有权限访问该频道。", "No messages found. Check the channel username or link and ensure your account can access it.", "メッセージが見つかりません。チャンネルのユーザー名またはリンクと、アカウントのアクセス権限を確認してください。");
   if (!m.n_video)
-    return "扫描到 " + m.candidates + " 条消息，但其中没有视频文件。";
+    return tr("扫描到 ", "Scanned ", "スキャン済み：") + m.candidates + tr(" 条消息，但其中没有视频文件。", " messages, but none included video files.", " 件。動画ファイルはありませんでした。");
   const why = [];
-  if (m.n_small) why.push(m.n_small + " 个小于体积下限");
-  if (m.n_large) why.push(m.n_large + " 个大于体积上限");
-  return "共扫描到 " + m.n_video + " 个视频，但都不符合当前筛选条件" +
-    (why.length ? "（" + why.join("，") + "）" : "") +
-    "。可返回上一步放宽体积、日期或关键词条件。";
+  if (m.n_small) why.push(m.n_small + tr(" 个小于体积下限", " below the minimum size", " 件が最小サイズ未満"));
+  if (m.n_large) why.push(m.n_large + tr(" 个大于体积上限", " above the maximum size", " 件が最大サイズ超過"));
+  return tr("共扫描到 ", "Found ", "検出：") + m.n_video + tr(" 个视频，但都不符合当前筛选条件", " videos, but none match the current filters", " 件。現在の条件に一致する動画はありません") +
+    (why.length ? "（" + why.join(tr("，", ", ", "、")) + "）" : "") +
+    tr("。可返回上一步放宽体积、日期或关键词条件。", ". Go back to broaden the size, date, or keyword filters.", "。前の画面に戻り、サイズ・日付・キーワードの条件を広げてください。");
 }
 
 // ============================================================
@@ -226,19 +227,36 @@ export function countInTask(items, meta) {
 // phase 原样回显，app.js:1020 兜底链）+ phase_detail 拼接 " · "
 // （app.js:1021-1022）；error 兜底 "搜索失败"（app.js:1043）。
 // ============================================================
+export function translateSearchDetail(detail) {
+  const progress = /^已扫描 (\d+) 条 · 已匹配 (\d+) 条(?: · 最早 (\d{4}-\d{2}-\d{2}))?$/.exec(detail);
+  if (progress) {
+    const [, scanned, matched, earliest] = progress;
+    return tr(detail,
+      "Scanned " + scanned + " · Matched " + matched + (earliest ? " · Earliest " + earliest : ""),
+      "スキャン " + scanned + " 件・一致 " + matched + " 件" + (earliest ? "・最古の日付 " + earliest : ""));
+  }
+  const seconds = /^(剩余|已等待) (\d+) 秒$/.exec(detail);
+  if (seconds) return seconds[1] === "剩余"
+    ? tr(detail, seconds[2] + " s remaining", "残り " + seconds[2] + " 秒")
+    : tr(detail, "Waited " + seconds[2] + " s", seconds[2] + " 秒待機済み");
+  if (detail === "搜索作业启动") return tr(detail, "Search started", "検索を開始しました");
+  return detail;
+}
+
 export function classifySearchJob(job, currentJobId) {
   if (!job || typeof job.job_id !== "string") return { kind: "ignore" };
   if (currentJobId == null || job.job_id !== currentJobId) return { kind: "ignore" };
   const st = job.state;
   if (st === "running" || st === "queued") {
-    const zh = SEARCH_PHASE_TEXT[job.phase] || job.phase || "";
+    const phase = SEARCH_PHASE_TEXT[job.phase];
+    const phaseText = phase ? tr(...phase) : job.phase || "";
     return {
       kind: "running",
-      text: "正在搜索…" + zh + (job.phase_detail ? " · " + job.phase_detail : ""),
+      text: tr("正在搜索…", "Searching…", "検索しています…") + (phaseText ? tr("", " ", "") + phaseText : "") + (job.phase_detail ? " · " + translateSearchDetail(job.phase_detail) : ""),
     };
   }
   if (st === "cancelled") return { kind: "cancelled" };
-  if (st === "error") return { kind: "error", error: job.error || "搜索失败" };
+  if (st === "error") return { kind: "error", error: job.error || tr("搜索失败", "Search failed", "検索に失敗しました") };
   if (st === "done") return { kind: "done" };
   return { kind: "ignore" };
 }
@@ -284,6 +302,7 @@ function navigate(path, opts) {
 // ============================================================
 // 视图状态（模块级闭包；keep-alive 下跨进入保留，与旧壳 DOM 常驻同义）
 // ============================================================
+let renderedLanguage = "";
 let cached = null;
 let refs = null;
 let opts = { mode: "all", scope: "channel", sort: "date" }; // app.js:140
@@ -318,6 +337,7 @@ export function mount() {
   if (cached) return cached;
   try {
     cached = buildDom();
+    renderedLanguage = activeLanguage();
   } catch (e) {
     // mount 自捕获（任务书 §1.2）：失败返回降级元素，rejected Promise
     // 不得进 router mounts 缓存——本路径同步返回元素，且视图语义已"可用"。
@@ -325,15 +345,62 @@ export function mount() {
     cached = el("div", { class: "vw-new" }, [
       el("div", { class: "u-empty", role: "status" }, [
         el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "⚠" }),
-        el("h3", { class: "u-empty-title", text: "新建下载暂不可用" }),
-        el("p", { class: "u-empty-hint", text: "视图初始化失败，可刷新页面重试。" }),
+        el("h3", { class: "u-empty-title", text: tr("新建下载暂不可用", "New download is unavailable", "新規ダウンロードを利用できません") }),
+        el("p", { class: "u-empty-hint", text: tr("视图初始化失败，可刷新页面重试。", "The view could not load. Refresh to try again.", "画面を読み込めませんでした。再読み込みしてください。") }),
       ]),
     ]);
   }
   return cached;
 }
 
+function refreshNewDownloadLanguage() {
+  const language = activeLanguage();
+  if (!cached || !refs || renderedLanguage === language) return;
+  const previous = refs;
+  const routeStep = previous.wiz2.hidden ? 1 : 2;
+  const detailsOpen = !previous.advPanel.hidden;
+  const progressState = previous.progWrap.dataset.state;
+  const progressHidden = previous.progWrap.hidden;
+  const inputs = ["channel", "keywords", "limit", "parallel", "minMb", "maxMb",
+    "dateFrom", "dateTo", "vsearch"];
+  const values = inputs.map((key) => previous[key].value);
+  const deepScan = previous.deepScan.checked;
+  const modeOptions = { ...opts };
+  const next = buildDom();
+  opts = modeOptions;
+  previous.modeSeg.destroy();
+  previous.scopeSeg.destroy();
+  previous.sortSeg.destroy();
+  cached.replaceChildren(...next.childNodes);
+  refs.root = cached;
+  renderedLanguage = language;
+  inputs.forEach((key, index) => { refs[key].value = values[index]; });
+  refs.deepScan.checked = deepScan;
+  refs.modeSeg.set(opts.mode);
+  refs.scopeSeg.set(opts.scope);
+  refs.sortSeg.set(opts.sort);
+  if (detailsOpen) toggleAdv();
+  gotoStep(routeStep);
+  if (!progressHidden) {
+    refs.progWrap.hidden = false;
+    if (progressState === "done") finishSearchProgress(previewData.meta || {});
+    else if (progressState === "running") {
+      refs.progWrap.dataset.state = "running";
+      refs.prog.setDeterminate(false);
+      refs.phaseBox.textContent = tr("正在搜索…", "Searching…", "検索しています…");
+      refs.cancelBtn.hidden = false;
+    } else {
+      refs.progWrap.dataset.state = progressState;
+      refs.phaseBox.textContent = progressState === "error"
+        ? tr("搜索失败", "Search failed", "検索に失敗しました")
+        : tr("已停止搜索", "Search stopped", "検索を停止しました");
+    }
+  }
+  if (routeStep === 2) renderPreview();
+}
+
 export function onEnter() {
+  refreshNewDownloadLanguage();
   consumeScanPrefill();
   if (cached && refs) {
     bindList();
@@ -390,7 +457,7 @@ function consumeScanPrefill() {
   if (refs.advPanel.hidden) toggleAdv();
   refs.errBox.textContent = "";
   refs.noteBox.textContent =
-    "本次只扫描水位之后的新消息；已在任务中的条目会自动跳过。";
+    tr("本次只扫描水位之后的新消息；已在任务中的条目会自动跳过。", "Only new messages after the last scan will be checked. Items already in the task are skipped automatically.", "前回のスキャン以降の新着メッセージのみを確認します。タスクに追加済みの項目は自動的にスキップします。");
 }
 
 function releaseScanFlow() {
@@ -563,20 +630,20 @@ function buildDom() {
 
   // —— 页头（index.html:205-207）——
   root.append(el("header", { class: "nw-head" }, [
-    el("h2", { text: "新建下载" }),
-    el("p", { class: "nw-sub", text: "基础设置 + 搜索引擎级高级筛选" }),
+    el("h2", { text: tr("新建下载", "New download", "新規ダウンロード") }),
+    el("p", { class: "nw-sub", text: tr("基础设置 + 搜索引擎级高级筛选", "Search Telegram with advanced filters.", "詳細フィルターで Telegram を検索") }),
   ]));
 
   // —— 步骤条（index.html:209-213，样式对照 style.css:512-522）——
   const step1 = el("div", { class: "nw-step is-active" }, [
     el("i", { text: "1", "aria-hidden": "true" }),
-    el("span", { text: "搜索" }),
+    el("span", { text: tr("搜索", "Search", "検索") }),
   ]);
   const step2 = el("div", { class: "nw-step" }, [
     el("i", { text: "2", "aria-hidden": "true" }),
-    el("span", { text: "选择视频" }),
+    el("span", { text: tr("选择视频", "Select videos", "動画を選択") }),
   ]);
-  root.append(el("div", { class: "nw-steps", role: "group", "aria-label": "向导步骤" }, [
+  root.append(el("div", { class: "nw-steps", role: "group", "aria-label": tr("向导步骤", "Download wizard steps", "ダウンロードの手順") }, [
     step1, el("span", { class: "nw-step-line", "aria-hidden": "true" }), step2,
   ]));
   // 步骤条态切换（app.js:722-725：active=当前、done=已过）
@@ -586,48 +653,48 @@ function buildDom() {
 
   const channel = el("input", {
     id: "nw-channel", type: "text", class: "nw-input",
-    placeholder: "@durov 或 https://t.me/durov",
+    placeholder: tr("@durov 或 https://t.me/durov", "@durov or https://t.me/durov", "@durov または https://t.me/durov"),
     autocomplete: "off",
   });
   const keywords = el("input", {
     id: "nw-keywords", type: "text", class: "nw-input",
-    placeholder: "如 4K,预告片,-广告", autocomplete: "off",
+    placeholder: tr("如 4K,预告片,-广告", "e.g. 4K,trailer,-advertisement", "例：4K,予告編,-広告"), autocomplete: "off",
   });
-  const minMb = el("input", { id: "nw-minmb", type: "number", min: "0", placeholder: "最小", class: "nw-input" });
-  const maxMb = el("input", { id: "nw-maxmb", type: "number", min: "0", placeholder: "最大", class: "nw-input" });
+  const minMb = el("input", { id: "nw-minmb", type: "number", min: "0", placeholder: tr("最小", "Min", "最小"), class: "nw-input" });
+  const maxMb = el("input", { id: "nw-maxmb", type: "number", min: "0", placeholder: tr("最大", "Max", "最大"), class: "nw-input" });
   const dateFrom = el("input", {
     id: "nw-datefrom", type: "date", class: "nw-input",
-    "aria-label": "发布日期起点",
+    "aria-label": tr("发布日期起点", "Publication start date", "公開日の開始"),
   });
   const dateTo = el("input", {
     id: "nw-dateto", type: "date", class: "nw-input",
-    "aria-label": "发布日期终点",
+    "aria-label": tr("发布日期终点", "Publication end date", "公開日の終了"),
   });
   const limit = el("input", { id: "nw-limit", type: "number", value: "30", min: "1", class: "nw-input" });
   const parallel = el("input", { id: "nw-parallel", type: "number", value: "2", min: "1", max: "8", class: "nw-input" });
   // 2.3 FIX5K P1：深度扫描开关（突破 5000 条本地扫描上限；旧壳 w-deepscan 同义）
   const deepScan = el("input", {
     id: "nw-deepscan", type: "checkbox",
-    "aria-label": "深度扫描（可突破 5000 条）",
+    "aria-label": tr("深度扫描（可突破 5000 条）", "Deep scan (search beyond 5,000 messages)", "詳細スキャン（5,000 件を超えて検索）"),
   });
 
   // 三个 segmented（选项/默认值严格对齐 index.html:229-244/269-273）
   const modeSeg = createSegmented([
-    { value: "all", label: "全部词", title: "同时包含所有词" },
-    { value: "phrase", label: "精确短语", title: "完整短语连续出现" },
-    { value: "any", label: "任一词", title: "包含任一词" },
-    { value: "fuzzy", label: "模糊", title: "容错/近似匹配" },
-    { value: "regex", label: "正则", title: "正则表达式" },
-  ], { value: "all", ariaLabel: "匹配模式", onChange: function (v) { opts.mode = v; } });
+    { value: "all", label: tr("全部词", "All words", "すべての語"), title: tr("同时包含所有词", "Match all words", "すべての語を含む") },
+    { value: "phrase", label: tr("精确短语", "Exact phrase", "完全一致"), title: tr("完整短语连续出现", "Match the exact phrase", "フレーズ全体に一致") },
+    { value: "any", label: tr("任一词", "Any word", "いずれかの語"), title: tr("包含任一词", "Match at least one word", "いずれかの語を含む") },
+    { value: "fuzzy", label: tr("模糊", "Fuzzy", "あいまい"), title: tr("容错/近似匹配", "Match approximate text", "類似するテキストも検索") },
+    { value: "regex", label: tr("正则", "Regex", "正規表現"), title: tr("正则表达式", "Regular expression", "正規表現") },
+  ], { value: "all", ariaLabel: tr("匹配模式", "Match mode", "一致条件"), onChange: function (v) { opts.mode = v; } });
   const scopeSeg = createSegmented([
-    { value: "channel", label: "频道消息" },
-    { value: "comments", label: "评论区" },
-    { value: "both", label: "频道+评论" },
-  ], { value: "channel", ariaLabel: "搜索范围", onChange: function (v) { opts.scope = v; } });
+    { value: "channel", label: tr("频道消息", "Channel messages", "チャンネルの投稿") },
+    { value: "comments", label: tr("评论区", "Comments", "コメント") },
+    { value: "both", label: tr("频道+评论", "Channel + comments", "投稿とコメント") },
+  ], { value: "channel", ariaLabel: tr("搜索范围", "Search scope", "検索範囲"), onChange: function (v) { opts.scope = v; } });
   const sortSeg = createSegmented([
-    { value: "date", label: "最新优先" },
-    { value: "size", label: "最大优先" },
-  ], { value: "date", ariaLabel: "排序方式", onChange: function (v) { opts.sort = v; } });
+    { value: "date", label: tr("最新优先", "Newest first", "新しい順") },
+    { value: "size", label: tr("最大优先", "Largest first", "サイズの大きい順") },
+  ], { value: "date", ariaLabel: tr("排序方式", "Sort by", "並び順"), onChange: function (v) { opts.sort = v; } });
 
   // 高级折叠区（index.html:225-275；默认收起=旧壳 adv-panel.hidden）
   // 折叠区内 segmented/双输入的 label 与控件无一一关联（组容器），
@@ -638,8 +705,8 @@ function buildDom() {
     onclick: toggleAdv,
   }, [
     el("span", { class: "nw-caret", "aria-hidden": "true", text: "⌄" }),
-    el("span", { text: "高级筛选" }),
-    el("span", { class: "nw-hint", text: "匹配模式 · 评论区 · 日期体积区间 · 排序" }),
+    el("span", { text: tr("高级筛选", "Advanced filters", "詳細フィルター") }),
+    el("span", { class: "nw-hint", text: tr("匹配模式 · 评论区 · 日期体积区间 · 排序", "Match mode · comments · date and size ranges · sorting", "一致条件・コメント・日付とサイズ・並び順") }),
   ]);
   // 行序逐行对照 2.1（index.html:226-274）：adv-row[匹配模式|搜索范围] →
   // 关键词全宽 → adv-row[体积|日期|排序]（.adv-row/.adv-field 槽宽
@@ -647,35 +714,35 @@ function buildDom() {
   const advPanel = el("div", { id: "nw-adv", class: "nw-adv", hidden: true }, [
     el("div", { class: "nw-advrow" }, [
       el("div", { class: "nw-field" }, [
-        el("span", { class: "nw-label", text: "匹配模式" }),
+        el("span", { class: "nw-label", text: tr("匹配模式", "Match mode", "一致条件") }),
         modeSeg.el,
       ]),
       el("div", { class: "nw-field" }, [
-        el("span", { class: "nw-label", text: "搜索范围" }),
+        el("span", { class: "nw-label", text: tr("搜索范围", "Search scope", "検索範囲") }),
         scopeSeg.el,
       ]),
     ]),
     el("div", { class: "nw-field" }, [
-      el("label", { for: "nw-keywords", text: "关键词（逗号分隔，词首 - 排除；模糊/正则模式下直接写完整表达式）" }),
+      el("label", { for: "nw-keywords", text: tr("关键词（逗号分隔，词首 - 排除；模糊/正则模式下直接写完整表达式）", "Keywords (comma-separated, prefix exclusions with -; enter the full expression for fuzzy or regex mode)", "キーワード（カンマ区切り、除外する語の前に -。あいまい検索と正規表現では式をそのまま入力）") }),
       keywords,
     ]),
     el("div", { class: "nw-advrow" }, [
       el("div", { class: "nw-field" }, [
-        el("span", { class: "nw-label", text: "体积区间 (MB，可只填一个)" }),
+        el("span", { class: "nw-label", text: tr("体积区间 (MB，可只填一个)", "Size range (MB; either limit is optional)", "サイズの範囲（MB、片方だけでも可）") }),
         el("div", { class: "nw-dual" }, [minMb, el("span", { "aria-hidden": "true", text: "—" }), maxMb]),
       ]),
       el("div", { class: "nw-field nw-field--date" }, [
-        el("span", { class: "nw-label", text: "发布日期区间" }),
+        el("span", { class: "nw-label", text: tr("发布日期区间", "Publication dates", "公開日の範囲") }),
         el("div", { class: "nw-dual nw-dual--date" }, [
           dateFrom, el("span", { "aria-hidden": "true", text: "—" }), dateTo,
         ]),
       ]),
       el("div", { class: "nw-field nw-field--small" }, [
-        el("span", { class: "nw-label", text: "排序方式" }),
+        el("span", { class: "nw-label", text: tr("排序方式", "Sort by", "並び順") }),
         sortSeg.el,
       ]),
       el("div", { class: "nw-field nw-field--small" }, [
-        el("span", { class: "nw-label", text: "深度扫描（可突破 5000 条）" }),
+        el("span", { class: "nw-label", text: tr("深度扫描（可突破 5000 条）", "Deep scan (search beyond 5,000 messages)", "詳細スキャン（5,000 件を超えて検索）") }),
         el("label", { class: "nw-check-hit" }, [deepScan]),
       ]),
     ]),
@@ -685,20 +752,20 @@ function buildDom() {
   const noteBox = el("p", { class: "nw-note" });
   const searchBtn = el("button", {
     class: "u-btn u-btn--primary nw-search-btn", type: "button",
-    text: "开始搜索", onclick: function () { doPreview(); },
+    text: tr("开始搜索", "Start search", "検索を開始"), onclick: function () { doPreview(); },
   });
 
-  const card = createCard({ ariaLabel: "新建下载条件" });
+  const card = createCard({ ariaLabel: tr("新建下载条件", "New download criteria", "新規ダウンロードの条件") });
   // T52 任务选号行（index.html:288-294 / style.css:1397-1405 task-acct 系）
   const acctSegHost = el("div", { class: "nw-acctseg" });
   const taskAcctRow = el("div", { class: "nw-taskacct" }, [
-    el("span", { class: "nw-taskacct-label", text: "本任务后续下载使用" }),
+    el("span", { class: "nw-taskacct-label", text: tr("本任务后续下载使用", "Account for future downloads in this task", "今後このタスクのダウンロードに使うアカウント") }),
     acctSegHost,
-    el("span", { class: "nw-taskacct-note", text: "进行中的条目不受影响" }),
+    el("span", { class: "nw-taskacct-note", text: tr("进行中的条目不受影响", "Does not affect running downloads", "進行中のダウンロードには影響しません") }),
   ]);
   card.body.append(
     el("div", { class: "nw-field" }, [
-      el("label", { for: "nw-channel", text: "频道用户名或链接" }),
+      el("label", { for: "nw-channel", text: tr("频道用户名或链接", "Channel username or link", "チャンネルのユーザー名またはリンク") }),
       channel,
     ]),
     advBtn,
@@ -706,11 +773,11 @@ function buildDom() {
     // form-grid 二列（index.html:277-286 / style.css:525-526）：limit | parallel
     el("div", { class: "nw-grid2" }, [
       el("div", { class: "nw-field" }, [
-        el("label", { for: "nw-limit", text: "结果数量上限" }),
+        el("label", { for: "nw-limit", text: tr("结果数量上限", "Maximum results", "検索結果の上限") }),
         limit,
       ]),
       el("div", { class: "nw-field" }, [
-        el("label", { for: "nw-parallel", text: "同时下载几路（1-8）" }),
+        el("label", { for: "nw-parallel", text: tr("同时下载几路（1-8）", "Concurrent downloads (1–8)", "同時ダウンロード数（1〜8）") }),
         parallel,
       ]),
     ]),
@@ -727,32 +794,32 @@ function buildDom() {
   const prog = createProgress({ determinate: false });
   const cancelBtn = el("button", {
     class: "u-btn u-btn--ghost nw-cancel-btn", type: "button",
-    text: "停止搜索", onclick: function () { cancelSearch(); },
+    text: tr("停止搜索", "Stop search", "検索を停止"), onclick: function () { cancelSearch(); },
   });
   const phaseBox = el("div", { class: "nw-phase", "aria-live": "polite" });
   const countsBox = el("div", { class: "nw-counts" });
   const pnoteBox = el("div", { class: "nw-pnote" });
-  const progWrap = el("div", { class: "nw-prog", hidden: true, "aria-label": "搜索进度" }, [
+  const progWrap = el("div", { class: "nw-prog", hidden: true, "aria-label": tr("搜索进度", "Search progress", "検索の進捗") }, [
     el("div", { class: "nw-prog-head" }, [prog.el, cancelBtn]),
     phaseBox, countsBox, pnoteBox,
   ]);
 
   const vsearch = el("input", {
     id: "nw-search", type: "text", class: "nw-input nw-search-input",
-    placeholder: "在结果中筛选名称/消息原文…", autocomplete: "off",
+    placeholder: tr("在结果中筛选名称/消息原文…", "Filter results by name or message text…", "名前またはメッセージ本文で絞り込み…"), autocomplete: "off",
     oninput: function () { renderPreview(); },
   });
   const selAllBtn = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "全选",
+    class: "u-btn u-btn--ghost", type: "button", text: tr("全选", "Select all", "すべて選択"),
     onclick: function () { selectAll(true); },
   });
   const clearBtn = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "清空",
+    class: "u-btn u-btn--ghost", type: "button", text: tr("清空", "Clear selection", "選択を解除"),
     onclick: function () { selectAll(false); },
   });
   // T64b：命名整块（开关 + 互斥档位 + 命名全选/全不选）迁至结果列表上方，
   // 与任务编辑页共用同一组件与文案（naming.js）。默认不改名。
-  const list = el("div", { class: "nw-list", "aria-label": "搜索结果" });
+  const list = el("div", { class: "nw-list", "aria-label": tr("搜索结果", "Search results", "検索結果") });
   namingBar = createNamingBar(el, {
     mode: nameMode,
     note: NAMING_COPY.note,
@@ -765,14 +832,14 @@ function buildDom() {
   });
 
   const backBtn = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "上一步",
+    class: "u-btn u-btn--ghost", type: "button", text: tr("上一步", "Back", "戻る"),
     onclick: function () { backToStep1(); },
   });
   const selCount = el("span", { text: "0" });
   const startBtn = el("button", {
     class: "u-btn u-btn--primary", type: "button",
     onclick: function () { doStart(); },
-  }, ["开始下载 (", selCount, ")"]);
+  }, [tr("开始下载 (", "Start download (", "ダウンロードを開始（"), selCount, tr(")", ")", "）")]);
 
   wiz2.append(
     progWrap,
@@ -782,7 +849,7 @@ function buildDom() {
         vsearch,
       ]),
       el("div", { class: "nw-selact" }, [selAllBtn, clearBtn]),
-      el("label", { class: "nw-sr-only", for: "nw-search", text: "在结果中筛选" }),
+      el("label", { class: "nw-sr-only", for: "nw-search", text: tr("在结果中筛选", "Filter results", "検索結果を絞り込み") }),
     ]),
     namingBar.el,
     list,
@@ -899,11 +966,11 @@ async function doPreview() {
   scannedMode = normalizeMode(nameMode);
   await cancelSearchJobQuietly();            // app.js:749 T48 旧作业先取消
   refs.noteBox.textContent =
-    "正在扫描频道历史消息，频道消息较多时可能需要等待几十秒…"; // app.js:750-751
+    tr("正在扫描频道历史消息，频道消息较多时可能需要等待几十秒…", "Scanning channel history. Large channels may take several seconds…", "チャンネルの履歴をスキャン中です。投稿が多いと時間がかかることがあります…"); // app.js:750-751
   const btn = refs.searchBtn;
   const oldText = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "搜索中…";
+  btn.textContent = tr("搜索中…", "Searching…", "検索中…");
   let r = null;
   try {
     const ready = await ensureApi();            // 布尔就绪，非桥对象（见 ensureApi 不变量）
@@ -921,7 +988,7 @@ async function doPreview() {
   if (c.kind === "needLogin") {
     // T46：need_login:true（app.js:757）→ 登录弹层 + 卡内受控提示
     //（2.1 showLoginCard(notice) 口径：提示随卡呈现，不另发 toast）
-    navigate("/login", { force: true, notice: "该功能需要登录，登录后将自动继续刚才的操作" });
+    navigate("/login", { force: true, notice: tr("该功能需要登录，登录后将自动继续刚才的操作", "Sign in to use this feature. The previous action will resume after sign-in.", "この機能を使うにはログインしてください。ログイン後に直前の操作を再開します。") });
     return;
   }
   if (c.kind === "error") {
@@ -962,12 +1029,12 @@ function buildRow(it) {
   const useRn = participates(nameMode, renameOff, k, eff);
   const nameWrap = el("div", { class: "nw-name" });
   if (it.in_task) nameWrap.append(el("span", {
-    class: "nw-intask", text: "已在任务",
+    class: "nw-intask", text: tr("已在任务", "Already in task", "タスクに追加済み"),
   }));
   if (it.match_in && it.match_in !== "self") {
     nameWrap.append(el("span", {
       class: "nw-reftag",
-      text: REF_SOURCE_LABEL[it.match_in] || it.match_in, // app.js:900-901
+      text: REF_SOURCE_LABEL[it.match_in] ? tr(...REF_SOURCE_LABEL[it.match_in]) : it.match_in, // app.js:900-901
     }));
   }
   // 名称区展示「将要使用的名字」：勾选=拟用新名（随编辑实时联动），
@@ -977,8 +1044,8 @@ function buildRow(it) {
   // 是否重命名勾选（2.3）：取消勾选=使用并展示原文件名
   const rnCheck = el("input", {
     class: "nw-rn-check", type: "checkbox", checked: useRn,
-    title: "是否用新名命名（取消勾选=使用并展示原文件名）",
-    "aria-label": "是否重命名 " + String(it.name || ""),
+    title: tr("是否用新名命名（取消勾选=使用并展示原文件名）", "Use the new name (clear to keep and display the original file name)", "新しい名前を使う（解除すると元のファイル名を使用・表示）"),
+    "aria-label": tr("是否重命名 ", "Rename ", "名前を変更：") + String(it.name || ""),
     onclick: function (ev) { ev.stopPropagation(); },
     onchange: function () {
       if (rnCheck.checked) renameOff.delete(k); else renameOff.add(k);
@@ -986,14 +1053,14 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : "不改名";
+      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : tr("不改名", "Keep original name", "元の名前を使う");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
   const rnInput = el("input", {
     class: "nw-rn-input", type: "text", value: eff,
     placeholder: NAMING_COPY.placeholderKeep, disabled: !useRn,
-    title: "拟用新名（可编辑；任务创建后下载完成即按此命名）",
+    title: tr("拟用新名（可编辑；任务创建后下载完成即按此命名）", "Proposed file name (editable; used after download completes)", "新しいファイル名（編集可。ダウンロード完了後に適用）"),
     onclick: function (ev) { ev.stopPropagation(); },
     onkeydown: function (ev) { ev.stopPropagation(); }, // 防空格/回车触发行勾选
     oninput: function () {
@@ -1006,7 +1073,7 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : "不改名";
+      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : tr("不改名", "Keep original name", "元の名前を使う");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
@@ -1015,8 +1082,8 @@ function buildRow(it) {
   const detBtn = el("button", {
     class: "nw-det-btn", type: "button",
     "aria-expanded": exp ? "true" : "false",
-    title: "展开高级详情（完整文件名/正文/引用）",
-    text: exp ? "收起" : "详情",
+    title: tr("展开高级详情（完整文件名/正文/引用）", "Show details (full name, message, reference)", "詳細を表示（ファイル名・本文・参照）"),
+    text: exp ? tr("收起", "Collapse", "閉じる") : tr("详情", "Details", "詳細"),
     onclick: function (ev) {
       ev.stopPropagation();
       if (expandedKeys.has(k)) expandedKeys.delete(k); else expandedKeys.add(k);
@@ -1029,7 +1096,7 @@ function buildRow(it) {
   // T64b：行内两态标签（已改名（已下载）/ 已登记（未下载））
   const stateTag = el("span", {
     class: "nw-rn-state" + (useRn ? " is-on" : ""),
-    text: useRn ? rowNameStateText(it) : "不改名",
+    text: useRn ? rowNameStateText(it) : tr("不改名", "Keep original name", "元の名前を使う"),
   });
   // T64b：命名档位关闭时不渲染行内命名控件（默认不改名，行只读原名）；
   // 详情钮始终保留（不随命名档位消失）
@@ -1054,7 +1121,7 @@ function buildRow(it) {
   const detWrap = exp ? el("div", { class: "nw-det" }, [
     el("div", {
       class: "nw-det-line",
-      text: "原文件名：" + String(it.name || ""),
+      text: tr("原文件名：", "Original file name: ", "元のファイル名：") + String(it.name || ""),
     }),
     el("div", {
       class: "nw-det-line nw-det-meta",
@@ -1062,10 +1129,10 @@ function buildRow(it) {
         "id " + it.mid].filter(Boolean).join(" · "),
     }),
     it.text ? el("div", {
-      class: "nw-det-line nw-det-text", text: "消息正文：" + String(it.text),
+      class: "nw-det-line nw-det-text", text: tr("消息正文：", "Message text: ", "メッセージ本文：") + String(it.text),
     }) : null,
     it.ref_text ? el("div", {
-      class: "nw-det-line nw-det-text", text: "引用文本：" + String(it.ref_text),
+      class: "nw-det-line nw-det-text", text: tr("引用文本：", "Referenced text: ", "参照テキスト：") + String(it.ref_text),
     }) : null,
   ]) : null;
   const row = el("div", {
@@ -1121,8 +1188,8 @@ function renderPreview() {
     clearList();
     renderEmpty(el("div", { class: "u-empty", role: "status" }, [
       el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "⌛" }),
-      el("h3", { class: "u-empty-title", text: "正在搜索频道历史消息…" }),
-      el("p", { class: "u-empty-hint", text: "结果会随着扫描推进持续追加，已到达的条目可立即勾选。" }),
+      el("h3", { class: "u-empty-title", text: tr("正在搜索频道历史消息…", "Searching channel history…", "チャンネルの履歴を検索中…") }),
+      el("p", { class: "u-empty-hint", text: tr("结果会随着扫描推进持续追加，已到达的条目可立即勾选。", "Results appear as the scan runs. You can select them straight away.", "スキャン中も順次結果が表示され、すぐに選択できます。") }),
     ]));
     setSelCount(0);
     return;
@@ -1132,11 +1199,11 @@ function renderPreview() {
     clearList();
     const st = el("div", { class: "u-empty", role: "status" }, [
       el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "∅" }),
-      el("h3", { class: "u-empty-title", text: "没有可选择的视频" }),
+      el("h3", { class: "u-empty-title", text: tr("没有可选择的视频", "No videos to select", "選択できる動画がありません") }),
       el("p", { class: "u-empty-hint", text: emptyReason(previewData.meta || {}) }),
       el("button", {
         class: "u-btn u-btn--primary", type: "button",
-        text: "返回修改条件",
+        text: tr("返回修改条件", "Change search filters", "検索条件を変更"),
         onclick: function () { gotoStep(1); },
       }),
     ]);
@@ -1150,10 +1217,10 @@ function renderPreview() {
     clearList();
     const st = el("div", { class: "u-empty", role: "status" }, [
       el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "⌕" }),
-      el("h3", { class: "u-empty-title", text: "没有匹配“" + q + "”的视频" }),
+      el("h3", { class: "u-empty-title", text: tr("没有匹配“", "No videos match “", "「") + q + tr("”的视频", "”", "」に一致する動画はありません") }),
       el("button", {
         class: "u-btn u-btn--ghost", type: "button",
-        text: "清除搜索词",
+        text: tr("清除搜索词", "Clear filter", "絞り込みを解除"),
         onclick: function () { refs.vsearch.value = ""; renderPreview(); }, // app.js:839-842
       }),
     ]);
@@ -1252,11 +1319,11 @@ function resetSearchProgress() {           // app.js:877-889
   refs.progWrap.hidden = false;
   refs.progWrap.dataset.state = "running";
   refs.prog.setDeterminate(false);
-  refs.phaseBox.textContent = "正在搜索…";
-  refs.countsBox.textContent = "已扫描 0 条 · 已匹配 0 条";
+  refs.phaseBox.textContent = tr("正在搜索…", "Searching…", "検索しています…");
+  refs.countsBox.textContent = tr("已扫描 0 条 · 已匹配 0 条", "Scanned 0 · Matched 0", "スキャン済み 0 件・一致 0 件");
   const initialSkipped = countInTask(previewData.items, previewData.meta);
   if (initialSkipped) refs.countsBox.textContent +=
-    " · 已跳过 " + initialSkipped + " 条已在任务";
+    tr(" · 已跳过 ", " · Skipped ", "・スキップ：") + initialSkipped + tr(" 条已在任务", " items already in the task", " 件（タスクに追加済み）");
   refs.pnoteBox.textContent = "";
   refs.pnoteBox.classList.remove("warn", "error");
   refs.cancelBtn.disabled = false;
@@ -1287,34 +1354,34 @@ function finishSearchProgress(meta) {      // app.js:971-995
   refs.prog.set(100);
   refs.progWrap.dataset.state = "done";
   const bits = [];
-  if (meta.n_small) bits.push(meta.n_small + " 个小于下限");
-  if (meta.n_large) bits.push(meta.n_large + " 个大于上限");
-  if (meta.ref_matched) bits.push("外部文本命中 " + meta.ref_matched + " 条");
-  if (meta.capped) bits.push("消息过多，仅扫描了最近 " + meta.scan_cap + " 条");
-  refs.phaseBox.textContent = "搜索完成 · 共 " + previewData.items.length + " 条";
-  refs.countsBox.textContent = bits.join("，");
+  if (meta.n_small) bits.push(meta.n_small + tr(" 个小于下限", " below minimum size", " 件が最小サイズ未満"));
+  if (meta.n_large) bits.push(meta.n_large + tr(" 个大于上限", " above maximum size", " 件が最大サイズ超過"));
+  if (meta.ref_matched) bits.push(tr("外部文本命中 ", "External text matches: ", "外部テキストに一致：") + meta.ref_matched + tr(" 条", " results", " 件"));
+  if (meta.capped) bits.push(tr("消息过多，仅扫描了最近 ", "Channel is large; recent messages scanned: ", "メッセージが多いため直近のスキャン件数：") + meta.scan_cap + tr(" 条", " results", " 件"));
+  refs.phaseBox.textContent = tr("搜索完成 · 共 ", "Search complete · Results: ", "検索完了・結果：") + previewData.items.length + tr(" 条", " results", " 件");
+  refs.countsBox.textContent = bits.join(tr("，", ", ", "、"));
   const skipped = countInTask(previewData.items, meta);
   if (skipped) refs.countsBox.textContent +=
-    (refs.countsBox.textContent ? "，" : "") + "已跳过 " + skipped + " 条已在任务";
+    (refs.countsBox.textContent ? tr("，", ", ", "、") : "") + tr("已跳过 ", "Skipped ", "スキップ：") + skipped + tr(" 条已在任务", " items already in the task", " 件（タスクに追加済み）");
   refs.pnoteBox.classList.remove("error");
   // truncated/capped 黄行（文案同 TUI 口径，按 use_server/命中类型分流）
   if (meta.truncated) {
-    refs.pnoteBox.textContent = "外部文本补抓已达批次预算上限，更早消息的引用/相册文本可能未覆盖：可填起始日期缩小扫描窗口后重试";
+    refs.pnoteBox.textContent = tr("外部文本补抓已达批次预算上限，更早消息的引用/相册文本可能未覆盖：可填起始日期缩小扫描窗口后重试", "The reference lookup limit was reached. Replies or albums in older messages may be missing. Set a start date to narrow the scan and try again.", "参照の取得上限に達しました。古い投稿の返信やアルバムが含まれない場合があります。開始日を指定して再検索してください。");
     refs.pnoteBox.classList.add("warn");
   } else if (meta.capped) {
     const flags = searchFlags();
     const head = flags.deepScan
-      ? "深度扫描已触 " + meta.scan_cap + " 条安全上限，更早的结果未覆盖："
-      : "本地扫描已达上限，更早的结果未覆盖：";
+      ? tr("深度扫描已触 ", "Deep scan reached its safety limit of ", "詳細スキャンの上限（") + meta.scan_cap + tr(" 条安全上限，更早的结果未覆盖：", " messages; older results are not included: ", " 件）に達しました。古い結果は含まれません：")
+      : tr("本地扫描已达上限，更早的结果未覆盖：", "The local scan limit was reached. Older results are not included: ", "ローカルスキャンの上限に達しました。古い結果は含まれません：");
     if (flags.useServer) {
-      refs.pnoteBox.textContent = head + "已走服务端搜索，加词已不能扩大覆盖：可填起始日期扩大扫描范围";
+      refs.pnoteBox.textContent = head + tr("已走服务端搜索，加词已不能扩大覆盖：可填起始日期扩大扫描范围", "Server search already ran. Adding terms will not extend coverage; set a start date to scan further back.", "サーバー検索は実行済みです。語を追加しても範囲は広がりません。開始日を指定して古い投稿を検索できます。");
     } else if (meta.ref_matched && meta.ref_matched >= previewData.items.length
       && previewData.items.length > 0) {
       // 纯外部文本命中：关键词在引用/相册/转发原文里，服务端搜索只索引
       // 消息自身文本，加词走服务端对这类命中无效
-      refs.pnoteBox.textContent = head + "命中均为外部文本（引用/相册/转发），加词走服务端搜索对这类命中无效：可填起始日期扩大扫描范围";
+      refs.pnoteBox.textContent = head + tr("命中均为外部文本（引用/相册/转发），加词走服务端搜索对这类命中无效：可填起始日期扩大扫描范围", "Matches came from replies, albums, or forwards. Adding terms to server search will not extend coverage; set a start date to scan further back.", "一致したのは返信・アルバム・転送のテキストです。検索語を追加する代わりに、開始日を指定してスキャン範囲を広げてください。");
     } else {
-      refs.pnoteBox.textContent = head + "加关键词可走服务端搜索";
+      refs.pnoteBox.textContent = head + tr("加关键词可走服务端搜索", "Add keywords to enable server search", "キーワードを追加するとサーバー検索を利用できます");
     }
     refs.pnoteBox.classList.add("warn");
   } else {
@@ -1355,10 +1422,10 @@ function onSearchJobUpdate(job) {
     refs.prog.setDeterminate(true);
     refs.prog.set(100);
     refs.progWrap.dataset.state = "cancelled";
-    refs.phaseBox.textContent = "已停止搜索";
-    refs.countsBox.textContent = "已到达 " + previewData.items.length + " 条仍可勾选下载";
+    refs.phaseBox.textContent = tr("已停止搜索", "Search stopped", "検索を停止しました");
+    refs.countsBox.textContent = tr("已到达 ", "Results received: ", "取得済み：") + previewData.items.length + tr(" 条仍可勾选下载", ". You can still select and download them.", " 件。引き続き選択してダウンロードできます。");
     const skipped = countInTask(previewData.items, previewData.meta || {});
-    if (skipped) refs.countsBox.textContent += " · 已跳过 " + skipped + " 条已在任务";
+    if (skipped) refs.countsBox.textContent += tr(" · 已跳过 ", " · Skipped ", "・スキップ：") + skipped + tr(" 条已在任务", " items already in the task", " 件（タスクに追加済み）");
     refs.pnoteBox.textContent = "";
     refs.pnoteBox.classList.remove("warn", "error");
     hideSearchCancelBtn();
@@ -1369,7 +1436,7 @@ function onSearchJobUpdate(job) {
     refs.prog.setDeterminate(true);
     refs.prog.set(100);
     refs.progWrap.dataset.state = "error";
-    refs.phaseBox.textContent = "搜索失败";
+    refs.phaseBox.textContent = tr("搜索失败", "Search failed", "検索に失敗しました");
     refs.countsBox.textContent = "";
     refs.pnoteBox.classList.remove("warn");
     refs.pnoteBox.classList.add("error");
@@ -1425,13 +1492,13 @@ async function backToStep1() {             // app.js:1078-1082
 // ============================================================
 function renderAcctSeg() {
   if (!refs || !refs.acctSegHost) return;
-  const items = [{ value: "main", label: "主号" }];           // app.js:3579
-  if (acctAlts.length) items.push({ value: acctAlts[0].id, label: "小号" }); // app.js:3580
-  items.push({ value: "auto", label: "自动" });               // app.js:3581
+  const items = [{ value: "main", label: tr("主号", "Main account", "メイン") }];           // app.js:3579
+  if (acctAlts.length) items.push({ value: acctAlts[0].id, label: tr("小号", "Secondary account", "サブ") }); // app.js:3580
+  items.push({ value: "auto", label: tr("自动", "Automatic", "自動") });               // app.js:3581
   if (acctSeg) acctSeg.destroy();
   acctSeg = createSegmented(items, {
     value: newTaskAcct,
-    ariaLabel: "本任务后续下载使用",
+    ariaLabel: tr("本任务后续下载使用", "Account for future downloads in this task", "今後このタスクのダウンロードに使うアカウント"),
     // 仅记录选择（app.js:3602-3605 新建页不即发 RPC，创建成功后统一下发）
     onChange: function (v) { newTaskAcct = v; },
   });
@@ -1467,7 +1534,7 @@ async function loadAcctAlts() {
 async function doStart() {
   if (!refs) return;
   if (!selected.size) {
-    toast("warn", "请选择至少一个视频");    // app.js:855 alert 承接
+    toast("warn", tr("请选择至少一个视频", "Select at least one video", "動画を 1 件以上選択してください"));    // app.js:855 alert 承接
     return;
   }
   // 只提交"已到达且勾选"的条目（selected 只能从已到达行产生）
@@ -1490,11 +1557,11 @@ async function doStart() {
   });
   const btn = refs.startBtn;
   btn.disabled = true;
-  btn.textContent = "准备下载…";
+  btn.textContent = tr("准备下载…", "Preparing download…", "ダウンロードを準備中…");
   function restoreBtn() {
     btn.disabled = false;
     btn.textContent = "";
-    btn.append("开始下载 (", refs.selCount, ")");
+    btn.append(tr("开始下载 (", "Start download (", "ダウンロードを開始（"), refs.selCount, tr(")", ")", "）"));
   }
   let r = null;
   try {
@@ -1520,15 +1587,15 @@ async function doStart() {
   }
   if (!r || !r.ok) {
     restoreBtn();
-    if (r) toast("error", r.error || "开始下载失败"); // app.js:867 alert 承接
+    if (r) toast("error", r.error || tr("开始下载失败", "Could not start download", "ダウンロードを開始できませんでした")); // app.js:867 alert 承接
     releaseScanFlow();
     return;
   }
   restoreBtn(); // 成功路径同样恢复（TR12-1 G4 揪出：keep-alive 返回视图后按钮需可再点）
   if (scanFlow) {
     const skipped = Number((r && r.skipped_in_task) || 0);
-    toast("success", "已创建新任务" + (skipped
-      ? "，跳过 " + skipped + " 条已在任务" : ""));
+    toast("success", tr("已创建新任务", "New task created", "新しいタスクを作成しました") + (skipped
+      ? tr("，跳过 ", ". Skipped ", "。スキップ：") + skipped + tr(" 条已在任务", " items already in the task", " 件（タスクに追加済み）") : ""));
     releaseScanFlow();
   }
   // T52 任务选号承接（app.js:870 applyNewTaskAcct → 3625-3631）：本页选定的

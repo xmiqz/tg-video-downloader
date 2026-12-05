@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from telethon.errors import FloodWaitError, FileReferenceExpiredError
+from telethon.errors import FileReferenceExpiredError, FloodPremiumWaitError, FloodWaitError
 import taskport
 from tvd_download_errors import DeterministicDownloadError
 from tvd_io import run_blocking
@@ -132,8 +132,26 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 technical=info["technical"])
         return "fail", info["message"], info
 
-    # T22：两类独立计数（flood/成功刷新不占任何预算）；有界 for——
-    # 界 = 执行上限 + 刷新上限 + flood 安全阀（§2：任何路径不得无限重试）。
+    async def _wait_for_flood(e):
+        # The wait has its own safety cap and does not consume a normal retry.
+        hooks.retry_log(f"kind=flood id={mid} seconds={e.seconds}")
+        if not mon:
+            await hooks.retry_sleep(e.seconds + 1)
+            return None
+        await mon.error(key, f"\u9650\u901f\u7b49\u5f85 {e.seconds}s")
+        try:
+            await mon.enter_flood(
+                e.seconds, "downloading",
+                probe=lambda: hooks.control(ctl, state))
+        except hooks.pause_error:
+            # A target published by another task must not be deleted.
+            return "paused"
+        except (hooks.remove_error, hooks.skip_error) as ce:
+            await run_blocking(_remove_download_artifacts, target)
+            return "removed" if isinstance(ce, hooks.remove_error) else "skipped"
+        return None
+
+    # The overall loop is finite even when upstream reports repeated waits.
     transient_attempt = 0
     ref_refresh = 0
     base_tries = hooks.exec_cap(hooks.resolve_retries(_task_for_retries(), cfg))
@@ -201,6 +219,11 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                 if sess is None:
                     raise RuntimeError("会话缺失，无法刷新文件引用")
                 await hooks.refresh_record(client, sess, item)
+            except (hooks.flood_error, FloodPremiumWaitError) as e:
+                stopped = await _wait_for_flood(e)
+                if stopped is not None:
+                    return stopped
+                continue
             except Exception as rexc:
                 if mon:
                     # The refresh phase is over; its failure belongs to this item.
@@ -245,33 +268,10 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
             if mon:
                 await mon.set_phase("downloading", "引用已刷新")
             # 刷新成功：重下不占任何预算
-        except hooks.flood_error as e:
-            # T22：等待不消耗任何重试预算，等待后原 attempt 重新执行。
-            hooks.retry_log(f"kind=flood id={mid} "
-                       f"seconds={getattr(e, 'seconds', '?')}")
-            if mon:
-                await mon.error(key, f"限速等待 {e.seconds}s")
-            if mon:
-                # T49 缺口 C 收口：等待期探测命中的控制异常（P/R/S）在
-                # enter_flood 内上抛，不会落进本 try 的兄弟 except——
-                # 必须在此按顶层同语义分类，否则会被 worker 误判为致命
-                # 错误（限速等待中按键会把整个任务打成 error）。
-                # CancelledError（会话 abort）不在此捕获，穿出由 schedule
-                # 收场（现行取消语义）。
-                try:
-                    await mon.enter_flood(
-                        e.seconds, "downloading",
-                        probe=lambda: hooks.control(ctl, state))
-                except hooks.pause_error:
-                    # The final target may have appeared while waiting for
-                    # FloodWait. Pausing must never delete a file we did not publish.
-                    return "paused"
-                except (hooks.remove_error, hooks.skip_error) as ce:
-                    await run_blocking(_remove_download_artifacts, target)
-                    return "removed" if isinstance(ce, hooks.remove_error) \
-                        else "skipped"
-            else:
-                await hooks.retry_sleep(e.seconds + 1)
+        except (hooks.flood_error, FloodPremiumWaitError) as e:
+            stopped = await _wait_for_flood(e)
+            if stopped is not None:
+                return stopped
         except Exception as e:
             # T22：先分类。deterministic→零 sleep 快失败；control 真类
             # （hooks.pause_error 等）有专属 except 前置、BaseException 天然穿透——

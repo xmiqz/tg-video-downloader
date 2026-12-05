@@ -1,3 +1,4 @@
+import { tr } from "../i18n.js";
 // ============================================================
 // views/login.js — T11 登录视图（v2.2 W4-a）
 //
@@ -38,6 +39,79 @@ export const path = "login";
 // 禁改——T8 TR-8.1 E2 断言锚点）。
 export const title = "登录 - TG 视频下载器";
 
+const COPY = {
+  "发送验证码失败": ["Could not send the verification code", "確認コードを送信できませんでした"],
+  "网络异常，验证码可能已发送到你的 Telegram；如已收到可直接点下方入口输入": ["A network error occurred. Telegram may still have sent the code. If you received it, use the option below to enter it.", "通信エラーが発生しました。Telegram から確認コードが届いた場合は、下のボタンから入力できます。"],
+  "二维码已失效，请刷新": ["The QR code has expired. Refresh it to try again.", "QR コードの有効期限が切れました。更新して再試行してください。"],
+  "正在生成二维码…": ["Generating QR code…", "QR コードを作成中…"],
+  "生成二维码失败": ["Could not generate the QR code", "QR コードを作成できませんでした"],
+  "请用手机 Telegram 扫码；二维码过期后点刷新。": ["Scan the code in the Telegram mobile app. Refresh it if it expires.", "Telegram モバイルアプリで読み取ってください。有効期限が切れた場合は更新してください。"],
+  "请输入手机号": ["Enter your phone number", "電話番号を入力してください"],
+  "发送中…": ["Sending…", "送信中…"],
+  "发送验证码失败：": ["Could not send the code: ", "確認コードを送信できませんでした："],
+  "验证中…": ["Verifying…", "確認中…"],
+  "验证码校验失败：": ["Could not verify the code: ", "確認コードを確認できませんでした："],
+  "确认中…": ["Confirming…", "確認中…"],
+  "两步验证失败：": ["Two-step verification failed: ", "二段階認証に失敗しました："],
+  "进入中…": ["Opening…", "準備中…"],
+  "进入游客模式失败：": ["Could not enter guest mode: ", "ゲストモードを開始できませんでした："],
+  "进入游客模式失败": ["Could not enter guest mode", "ゲストモードを開始できませんでした"],
+  "未登录 · 点此登录": ["Not signed in · Sign in", "未ログイン · ログイン"],
+  "已隐藏": ["Hidden", "非表示"],
+  "尾号 ": ["Ending in ", "末尾 "],
+  "Telegram 用户": ["Telegram user", "Telegram ユーザー"],
+  "手机号": ["Phone number ", "電話番号"],
+  "获取账号资料中…": ["Loading account details…", "アカウント情報を取得中…"],
+  "已登录": ["Signed in", "ログイン済み"],
+  "获取账号资料失败：": ["Could not load account details: ", "アカウント情報を取得できませんでした："],
+  "未知错误": ["Unknown error", "不明なエラー"],
+  "未能获取账号信息": ["Account information unavailable", "アカウント情報を取得できません"],
+  "重试中…": ["Retrying…", "再試行中…"],
+  "重试获取资料失败：": ["Could not reload account details: ", "アカウント情報を再取得できませんでした："],
+  "确认操作": ["Confirm action", "操作を確認"],
+  "确定": ["Confirm", "確認"],
+  "取消": ["Cancel", "キャンセル"],
+  "退出此浏览器失败，请重试。": ["Could not sign out of this browser. Try again.", "このブラウザーからログアウトできませんでした。再試行してください。"],
+  "有下载任务正在进行，请先到「下载中」中止下载后再退出。": ["Downloads are active. Stop them in Downloads before signing out.", "ダウンロード中のタスクがあります。「ダウンロード中」で停止してからログアウトしてください。"],
+  "退出 Telegram 主号？": ["Sign out of the primary Telegram account?", "Telegram のメインアカウントからログアウトしますか？"],
+  "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。": ["The signed-in secondary account will become primary. Local tasks and downloads are unchanged.", "ログイン中のサブアカウントが自動的にメインになります。ローカルタスクとダウンロード済みファイルには影響しません。"],
+  "退出并提升小号": ["Sign out and promote secondary account", "ログアウトしてサブアカウントをメインにする"],
+  "退出 Telegram 账号？": ["Sign out of this Telegram account?", "この Telegram アカウントからログアウトしますか？"],
+  "下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。": ["The download service will remove this Telegram session. Sign in again to use it later.", "ダウンロードサービスが Telegram セッションを削除します。次回は再ログインが必要です。"],
+  "任务清单和已下载的视频会保留。": ["Your task list and downloaded videos will be kept.", "タスク一覧とダウンロード済み動画は保持されます。"],
+  "退出 Telegram": ["Sign out of Telegram", "Telegram からログアウト"],
+  "退出登录失败": ["Could not sign out", "ログアウトできませんでした"],
+  "小号已提升为主号": ["Secondary account is now primary", "サブアカウントがメインになりました"],
+  "重新连接中，重启后可自动恢复": ["Reconnecting. The session can recover automatically after a restart.", "再接続中です。再起動後にセッションが自動復旧する場合があります。"],
+  "手机号（含国家区号，不带 +）": ["Phone number with country code, without +", "国番号付き電話番号（+ は不要）"],
+  "Telegram 登录验证码": ["Telegram verification code", "Telegram ログイン確認コード"],
+  "两步验证密码": ["Two-step verification password", "二段階認証パスワード"],
+  "如 12345": ["e.g. 12345", "例：12345"],
+  "验证码": ["Verification code", "確認コード"],
+  "2FA 密码": ["2FA password", "二段階認証パスワード"],
+  "发送验证码": ["Send verification code", "確認コードを送信"],
+  "扫码登录（推荐）": ["Sign in with QR code (recommended)", "QR コードでログイン（推奨）"],
+  "刷新二维码": ["Refresh QR code", "QR コードを更新"],
+  "已收到验证码？直接输入": ["Already have a code? Enter it", "確認コードを受信済みですか？ コードを入力"],
+  "登录": ["Sign in", "ログイン"],
+  "返回": ["Back", "戻る"],
+  "收不到验证码？改用扫码登录": ["No code? Sign in with a QR code", "確認コードが届かない場合は QR コードでログイン"],
+  "确认": ["Confirm", "確認"],
+  "暂不登录（游客模式）": ["Continue as a guest", "ゲストとして続ける"],
+  "TG 视频下载器": ["TG Video Downloader", "TG 動画ダウンローダー"],
+  "登录后开始下载频道视频": ["Sign in to download channel videos", "ログインしてチャンネル動画をダウンロード"],
+  "退出此浏览器": ["Sign out of this browser", "このブラウザーからログアウト"],
+  "重试获取资料": ["Retry loading details", "情報の取得を再試行"],
+  "去任务库": ["Open task library", "タスク一覧を開く"],
+  "管理账号": ["Manage accounts", "アカウントを管理"],
+  "添加小号、查看账号状态": ["Add a secondary account or view account status", "サブアカウントの追加と状態の確認"],
+  "仅结束网页会话，Telegram 和下载任务不受影响": ["Ends this web session only. Telegram and downloads are unchanged.", "この Web セッションのみ終了します。Telegram とダウンロードには影響しません。"],
+  "版本信息": ["Version information", "バージョン情報"],
+  "登录视图加载失败，请稍后重试。": ["Could not load the sign-in view. Try again shortly.", "ログイン画面を読み込めませんでした。しばらくしてから再試行してください。"],
+  "正在连接应用服务…完成后即可登录": ["Connecting to the service. You can sign in when it is ready.", "サービスに接続しています。接続後にログインできます。"]
+};
+const local = zh => tr(zh, ...COPY[zh]);
+
 // ------------------------------------------------------------
 // ② seam 纯函数（T11 任务书 §3 S1–S6；命名导出仅供测试，零 DOM 依赖）
 // ------------------------------------------------------------
@@ -59,7 +133,7 @@ export function resolveEntryState(st) {
 // S2 send_code 返回 → {step:"code",warning,notice} | {recover:true,error} | {error}
 // （app.js doSendCode 447-474 纯化；T58 3.2 分支唯一入口）。
 export function resolveSendCodeOutcome(r, fallbackError) {
-  const fallback = fallbackError || "发送验证码失败";
+  const fallback = fallbackError || local("发送验证码失败");
   if (r && typeof r === "object") {
     if (r.ok === true) {
       // 完全成功 / 软成功：只信 ok → 码步；warning 保留错误/特殊说明，
@@ -71,7 +145,7 @@ export function resolveSendCodeOutcome(r, fallbackError) {
       // 恢复入口；缺 error 时给可用兜底文案。
       return {
         recover: true,
-        error: r.error || "网络异常，验证码可能已发送到你的 Telegram；如已收到可直接点下方入口输入",
+        error: r.error || local("网络异常，验证码可能已发送到你的 Telegram；如已收到可直接点下方入口输入"),
       };
     }
     // flood_wait（文案含秒数，后端拼好透传）/bad_phone/banned/api_invalid/
@@ -239,7 +313,7 @@ function startQrPoll() {
       const state = await api().qr_login_poll();
       if (!state || !state.ok) {
         stopQrPoll();
-        errShow(state && state.error ? state.error : "二维码已失效，请刷新");
+        errShow(state && state.error ? state.error : local("二维码已失效，请刷新"));
         return;
       }
       if (state.stage === "need_password") {
@@ -261,17 +335,17 @@ function startQrPoll() {
 async function startQrLogin() {
   stopQrPoll();
   errShow("");
-  noticeShow("正在生成二维码…");
+  noticeShow(local("正在生成二维码…"));
   if ($.qrImage) $.qrImage.innerHTML = "";
   if ($.qrImage) $.qrImage.hidden = true;
   try {
     const result = await api().qr_login_start();
-    if (!result || !result.ok) throw new Error((result && result.error) || "生成二维码失败");
+    if (!result || !result.ok) throw new Error((result && result.error) || local("生成二维码失败"));
     if ($.qrImage) $.qrImage.innerHTML = result.svg || "";
     setStep("qr");
     if ($.qrImage) $.qrImage.hidden = false;
     if ($.btnQrRefresh) $.btnQrRefresh.hidden = false;
-    noticeShow("请用手机 Telegram 扫码；二维码过期后点刷新。");
+    noticeShow(local("请用手机 Telegram 扫码；二维码过期后点刷新。"));
     startQrPoll();
   } catch (e) {
     errShow(e.message);
@@ -317,19 +391,19 @@ async function withSubmit(targetBtn, pendingText, fn) {
 // —— 三个提交动作（七类 send_code 分支唯一入口 resolveSendCodeOutcome）——
 function doSendCode() {
   const phone = sanitizePhone($.inputPhone.value);
-  if (!phone) { errShow("请输入手机号"); return; }
+  if (!phone) { errShow(local("请输入手机号")); return; }
   errShow("");
   noticeShow("");
   stopQrPoll();
   hideRecover(); // T58 3.2：新一轮发送即重置恢复按钮
-  withSubmit($.btnPhone, "发送中…", async function () {
+  withSubmit($.btnPhone, local("发送中…"), async function () {
     let r = null;
     let exc = null;
     try { r = await api().send_code(phone); }
     catch (e) { exc = e; }
     const out = resolveSendCodeOutcome(
       r,
-      exc ? "发送验证码失败：" + (exc && exc.message ? exc.message : String(exc)) : undefined);
+      exc ? local("发送验证码失败：") + (exc && exc.message ? exc.message : String(exc)) : undefined);
     if (out.step === "code") {
       setStep("code");
       errShow(out.warning || "");
@@ -349,7 +423,7 @@ function doSendCode() {
 
 function doVerifyCode() {
   errShow("");
-  withSubmit($.btnCode, "验证中…", async function () {
+  withSubmit($.btnCode, local("验证中…"), async function () {
     let r = null;
     let exc = null;
     try { r = await api().verify_code(sanitizeCode($.inputCode.value)); }
@@ -362,7 +436,7 @@ function doVerifyCode() {
     } else {
       // 留码步：可改码重验 / 返回重发（T58 3.2）。
       errShow(exc
-        ? "验证码校验失败：" + (exc && exc.message ? exc.message : String(exc))
+        ? local("验证码校验失败：") + (exc && exc.message ? exc.message : String(exc))
         : out.error);
     }
   });
@@ -370,7 +444,7 @@ function doVerifyCode() {
 
 function doVerifyPassword() {
   errShow("");
-  withSubmit($.btnPwd, "确认中…", async function () {
+  withSubmit($.btnPwd, local("确认中…"), async function () {
     let r = null;
     let exc = null;
     const password = sanitizePwd($.inputPwd.value);
@@ -387,7 +461,7 @@ function doVerifyPassword() {
     } else {
       // 留密步（app.js:490-502）。
       errShow(exc
-        ? "两步验证失败：" + (exc && exc.message ? exc.message : String(exc))
+        ? local("两步验证失败：") + (exc && exc.message ? exc.message : String(exc))
         : out.error);
     }
   });
@@ -402,18 +476,18 @@ function doGuest() {
     goTasks();
     return;
   }
-  withSubmit($.btnGuestEnter, "进入中…", async function () {
+  withSubmit($.btnGuestEnter, local("进入中…"), async function () {
     let r = null;
     let exc = null;
     try { r = await api().set_guest(true); }
     catch (e) { exc = e; }
     if (exc) {
-      return errShow("进入游客模式失败：" + (exc && exc.message ? exc.message : String(exc)));
+      return errShow(local("进入游客模式失败：") + (exc && exc.message ? exc.message : String(exc)));
     }
-    if (!r || !r.ok) return errShow((r && r.error) || "进入游客模式失败");
+    if (!r || !r.ok) return errShow((r && r.error) || local("进入游客模式失败"));
     // 2.1 doGuest 成功：showGuestBar()+startGuestPoll（app.js:437-438）→ 跳任务库
     const g = window.__t8guest;
-    if (g && typeof g.show === "function") g.show("未登录 · 点此登录");
+    if (g && typeof g.show === "function") g.show(local("未登录 · 点此登录"));
     const mm = window.__t8me;
     if (mm && typeof mm.reset === "function") mm.reset(); // T19a：侧底 me-box 复位
     goTasks();
@@ -425,7 +499,7 @@ function doGuest() {
 function maskedAccountNumber(value) {
   const digits = value.replace(/\D/g, "");
   const suffix = digits.length >= 7 ? digits.slice(-4) : "";
-  return { text: suffix ? "•••• " + suffix : "已隐藏", accessible: suffix ? "尾号 " + suffix : "已隐藏" };
+  return { text: suffix ? "•••• " + suffix : local("已隐藏"), accessible: suffix ? local("尾号 ") + suffix : local("已隐藏") };
 }
 
 function looksLikePhone(value) {
@@ -437,14 +511,14 @@ export function accountIdentity(me) {
   const name = clean(me?.name);
   const user = clean(me?.username).replace(/^@+/, "");
   const phone = clean(me?.phone);
-  const safeName = name && !looksLikePhone(name) ? name : "Telegram 用户";
+  const safeName = name && !looksLikePhone(name) ? name : local("Telegram 用户");
   const masked = user && looksLikePhone(user) ? maskedAccountNumber(user)
     : !user && (phone || looksLikePhone(name)) ? maskedAccountNumber(phone || name) : null;
   return {
     name: safeName,
-    avatar: safeName === "Telegram 用户" ? "TG" : Array.from(safeName)[0],
+    avatar: safeName === local("Telegram 用户") ? "TG" : Array.from(safeName)[0],
     identifier: masked ? masked.text : user ? "@" + user : "",
-    accessible: masked ? "手机号" + masked.accessible : "",
+    accessible: masked ? local("手机号") + masked.accessible : "",
   };
 }
 
@@ -472,7 +546,7 @@ function renderMeCard(m) {
 }
 
 function renderMePending() {
-  $.meName.textContent = "获取账号资料中…";
+  $.meName.textContent = local("获取账号资料中…");
   setMeIdentifier("");
   $.meAvatar.textContent = "…";
   errShowAcct("");
@@ -482,10 +556,10 @@ function renderMePending() {
 // me 失败：保底“已登录”卡 + 错误文案 + 内联“重试获取资料”
 // （T58 3.3 R5：文案不出现“重启应用”；app.js showMeError 548-558）。
 function showMeError(text) {
-  $.meName.textContent = "已登录";
+  $.meName.textContent = local("已登录");
   setMeIdentifier("");
   $.meAvatar.textContent = "·";
-  errShowAcct("获取账号资料失败：" + (text || "未知错误"));
+  errShowAcct(local("获取账号资料失败：") + (text || local("未知错误")));
   $.btnRetryMe.hidden = false;
   // T19a：镜像侧底 me-box（连兜底三串也精确镜像）
   const mm = window.__t8me;
@@ -499,7 +573,7 @@ async function fetchMe(my) {
     const m = await api().me();
     if (idle(my)) return;
     if (m && m.ok) renderMeCard(m);
-    else showMeError((m && m.error) || "未能获取账号信息");
+    else showMeError((m && m.error) || local("未能获取账号信息"));
   } catch (e) {
     if (idle(my)) return;
     showMeError(e && e.message ? e.message : String(e));
@@ -541,14 +615,14 @@ function afterLoginAction() {
 
 function doRetryMe() {
   // 手动重试：成功回填资料 + 清错误（T58 3.3 retryMe 562-579）。
-  withSubmit($.btnRetryMe, "重试中…", async function () {
+  withSubmit($.btnRetryMe, local("重试中…"), async function () {
     let m = null;
     try { m = await api().me(); }
     catch (e) {
-      return errShowAcct("重试获取资料失败：" + (e && e.message ? e.message : String(e)));
+      return errShowAcct(local("重试获取资料失败：") + (e && e.message ? e.message : String(e)));
     }
     if (!m || !m.ok) {
-      return errShowAcct("重试获取资料失败：" + ((m && m.error) || "未能获取账号信息"));
+      return errShowAcct(local("重试获取资料失败：") + ((m && m.error) || local("未能获取账号信息")));
     }
     renderMeCard(m);
   });
@@ -581,23 +655,23 @@ function confirmAskP(opts) {
     };
     destroyConfirm();
     confirmOv = createOverlay({
-      title: (opts && opts.title) || "确认操作",
+      title: (opts && opts.title) || local("确认操作"),
       content: (opts && opts.content) || "",
       form: "modal",
       actions: [
         {
           key: "ok",
-          label: (opts && opts.confirmLabel) || "确定",
+          label: (opts && opts.confirmLabel) || local("确定"),
           primary: !(opts && opts.danger),
           danger: !!(opts && opts.danger),
         },
-        { key: "cancel", label: "取消" },
+        { key: "cancel", label: local("取消") },
       ],
       onAction: function (k) {
         if (k === "ok") done(true);   // 非 false → 组件自动 close
       },
       onClose: function () { done(false); },
-      ariaLabel: (opts && opts.title) || "确认操作",
+      ariaLabel: (opts && opts.title) || local("确认操作"),
     });
     confirmOv.el.classList.add("lg-confirm");
     document.body.appendChild(confirmOv.el);
@@ -624,7 +698,7 @@ async function doLogoutBrowser(button, account) {
   try {
     await logoutBrowser();
   } catch {
-    showError("退出此浏览器失败，请重试。");
+    showError(local("退出此浏览器失败，请重试。"));
     button.disabled = false;
   }
 }
@@ -639,7 +713,7 @@ async function doLogoutAcct(btn) {
     try {
       const ready = await bridgeReady(BRIDGE_TIMEOUT_MS);
       if (ready && await api().is_active()) {
-        toast("error", "有下载任务正在进行，请先到「下载中」中止下载后再退出。");
+        toast("error", local("有下载任务正在进行，请先到「下载中」中止下载后再退出。"));
         return;
       }
     } catch (e) { /* 探测失败不拦截（app.js:640 空 catch 原状） */ }
@@ -657,20 +731,20 @@ async function doLogoutAcct(btn) {
 
     if (hasAlt) {
       const ok = await confirmAskP({
-        title: "退出 Telegram 主号？",
-        content: "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。",
-        confirmLabel: "退出并提升小号",                  // app.js:597 逐字
+        title: local("退出 Telegram 主号？"),
+        content: local("登录中的小号将自动成为主号；本地任务与已下载文件不受影响。"),
+        confirmLabel: local("退出并提升小号"),                  // app.js:597 逐字
         danger: true,
       });
       if (!ok) return;
     } else {
       const ok = await confirmAskP({
-        title: "退出 Telegram 账号？",
+        title: local("退出 Telegram 账号？"),
         content: el("ul", { class: "lg-logout-details" }, [
-          el("li", { text: "下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。" }),
-          el("li", { text: "任务清单和已下载的视频会保留。" }),
+          el("li", { text: local("下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。") }),
+          el("li", { text: local("任务清单和已下载的视频会保留。") }),
         ]),
-        confirmLabel: "退出 Telegram",
+        confirmLabel: local("退出 Telegram"),
         danger: true,
       });
       if (!ok) return;
@@ -679,19 +753,19 @@ async function doLogoutAcct(btn) {
     let r = null;
     try { r = await api().logout(); }
     catch (e) {
-      toast("error", "退出登录失败", (e && e.message) || String(e));
+      toast("error", local("退出登录失败"), (e && e.message) || String(e));
       return;
     }
     if (!r || !r.ok) {
-      toast("error", (r && r.error) || "退出登录失败");   // app.js:652 逐字兜底
+      toast("error", (r && r.error) || local("退出登录失败"));   // app.js:652 逐字兜底
       return;
     }
 
     const mm = window.__t8me;
     if (r.stage === "promoted") {
       // 小号提升为主号：不切登录表单，账号卡刷新资料（app.js:609-630）
-      toast("ok", "小号已提升为主号",                    // app.js:628 逐字
-        r.warning ? "重新连接中，重启后可自动恢复" : null);
+      toast("ok", local("小号已提升为主号"),                    // app.js:628 逐字
+        r.warning ? local("重新连接中，重启后可自动恢复") : null);
       if (mm && typeof mm.sync === "function") {
         try { mm.sync(); } catch (e) { /* 镜像刷新失败不阻塞 */ }
       }
@@ -767,53 +841,53 @@ function showLoginForm(entryState) {
 // 失败返回带错误文案的降级元素 + console.error，绝不抛 rejected Promise）
 // ------------------------------------------------------------
 function buildDom() {
-  const labelPhone = el("label", { class: "lg-label", for: "lg-phone", text: "手机号（含国家区号，不带 +）" });
-  const labelCode = el("label", { class: "lg-label", for: "lg-code", text: "Telegram 登录验证码" });
-  const labelPwd = el("label", { class: "lg-label", for: "lg-pwd", text: "两步验证密码" });
+  const labelPhone = el("label", { class: "lg-label", for: "lg-phone", text: local("手机号（含国家区号，不带 +）") });
+  const labelCode = el("label", { class: "lg-label", for: "lg-code", text: local("Telegram 登录验证码") });
+  const labelPwd = el("label", { class: "lg-label", for: "lg-pwd", text: local("两步验证密码") });
 
   $.inputPhone = el("input", {
     class: "lg-input", id: "lg-phone", type: "tel",
     inputmode: "tel", autocomplete: "tel", placeholder: "8613800000000",
-    "aria-label": "手机号", enterkeyhint: "go",
+    "aria-label": local("手机号"), enterkeyhint: "go",
   });
   $.inputCode = el("input", {
     class: "lg-input", id: "lg-code", type: "text",
-    inputmode: "numeric", autocomplete: "one-time-code", placeholder: "如 12345",
-    "aria-label": "验证码", enterkeyhint: "go",
+    inputmode: "numeric", autocomplete: "one-time-code", placeholder: local("如 12345"),
+    "aria-label": local("验证码"), enterkeyhint: "go",
   });
   $.inputPwd = el("input", {
     class: "lg-input", id: "lg-pwd", type: "password",
-    autocomplete: "current-password", placeholder: "2FA 密码",
-    "aria-label": "两步验证密码", enterkeyhint: "go",
+    autocomplete: "current-password", placeholder: local("2FA 密码"),
+    "aria-label": local("两步验证密码"), enterkeyhint: "go",
   });
 
-  $.btnPhone = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "发送验证码", onClick: function () { doSendCode(); } });
+  $.btnPhone = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: local("发送验证码"), onClick: function () { doSendCode(); } });
   $.btnQr = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button",
-    text: "扫码登录（推荐）", onClick: function () { startQrLogin(); },
+    text: local("扫码登录（推荐）"), onClick: function () { startQrLogin(); },
   });
   $.btnQrRefresh = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "刷新二维码", onClick: function () { startQrLogin(); },
+    text: local("刷新二维码"), onClick: function () { startQrLogin(); },
   });
   $.qrImage = el("div", { class: "lg-qr", hidden: true });
   // T58 3.2：可恢复错误明示入口（默认隐藏；仅用户主动点击才进码步）。
   $.btnRecover = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "已收到验证码？直接输入",
+    text: local("已收到验证码？直接输入"),
     onClick: function () { $.btnRecover.hidden = true; setStep("code"); },
   });
-  $.btnCode = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "登录", onClick: function () { doVerifyCode(); } });
+  $.btnCode = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: local("登录"), onClick: function () { doVerifyCode(); } });
   // 2.1 code 步返回钮逐字「返回」（index.html:57）；pwd 步无返回钮（:59-62）
-  $.btnBackCode = el("button", { class: "u-btn u-btn--ghost lg-block", type: "button", text: "返回", onClick: function () { setStep(prevStep("code")); } });
+  $.btnBackCode = el("button", { class: "u-btn u-btn--ghost lg-block", type: "button", text: local("返回"), onClick: function () { setStep(prevStep("code")); } });
   // App-only 投递卡死态的出路：Telegram 只把验证码发到已登录会话时，
   // 已退出/已换机的用户在码步永远等不到，这里提供直接切扫码的入口。
   $.btnQrFromCode = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "收不到验证码？改用扫码登录",
+    text: local("收不到验证码？改用扫码登录"),
     onClick: function () { startQrLogin(); },
   });
-  $.btnPwd = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "确认", onClick: function () { doVerifyPassword(); } });
+  $.btnPwd = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: local("确认"), onClick: function () { doVerifyPassword(); } });
 
   $.stepPhone = el("div", { class: "lg-step", dataset: { step: "phone" } },
     [labelPhone, $.inputPhone, $.btnPhone, $.btnRecover, $.btnQr]);
@@ -833,7 +907,7 @@ function buildDom() {
 
   $.btnGuestEnter = el("button", {
     class: "u-btn u-btn--ghost lg-block lg-guest-btn", type: "button",
-    text: "暂不登录（游客模式）",
+    text: local("暂不登录（游客模式）"),
     onClick: function () { doGuest(); },
   });
 
@@ -845,20 +919,20 @@ function buildDom() {
     if (!mountXian(badge, { size, state: "idle", decorative: true })) badge.textContent = "TG";
     return badge;
   }
-  const projectTitle = "TG 视频下载器";
+  const projectTitle = local("TG 视频下载器");
   const logoBadge = brandBadge(40);
   const cardTitle = el("h1", { class: "lg-title", text: projectTitle });
-  const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
+  const cardSub = el("p", { class: "lg-sub", text: local("登录后开始下载频道视频") });
 
   $.btnBrowserLogoutGuest = el("button", {
     class: "lg-web-logout", type: "button", hidden: true,
-    text: "退出此浏览器",
+    text: local("退出此浏览器"),
     onClick: function () { doLogoutBrowser(this, false); },
   });
 
   $.loginCard = el("div", {
     class: "u-card lg-card lg-login-card", role: "dialog",
-    "aria-label": "登录", "aria-busy": "false",
+    "aria-label": local("登录"), "aria-busy": "false",
   }, [logoBadge, cardTitle, cardSub, $.stepPhone, $.stepCode, $.stepPwd,
     $.stepQr, $.err, $.notice, $.btnGuestEnter, $.btnBrowserLogoutGuest]);
 
@@ -875,12 +949,12 @@ function buildDom() {
   $.acctErr = el("p", { class: "lg-err", role: "alert", hidden: true, text: "" });
   $.btnRetryMe = el("button", {
     class: "lg-account-link", type: "button", hidden: true,
-    text: "重试获取资料",
+    text: local("重试获取资料"),
     onClick: function () { doRetryMe(); },
   });
   $.btnGoTasks = el("button", {
     class: "lg-account-link", type: "button",
-    text: "去任务库",
+    text: local("去任务库"),
     onClick: function () { goTasks(); },
   });
   $.btnAddAcct = el("button", {
@@ -888,19 +962,19 @@ function buildDom() {
     "aria-labelledby": "lg-account-manage-title", "aria-describedby": "lg-account-options",
     onClick: function () { goSettings(); },
   }, [
-    el("span", { id: "lg-account-manage-title", text: "管理账号" }),
-    el("span", { class: "lg-account-guide", id: "lg-account-options", text: "添加小号、查看账号状态" }),
+    el("span", { id: "lg-account-manage-title", text: local("管理账号") }),
+    el("span", { class: "lg-account-guide", id: "lg-account-options", text: local("添加小号、查看账号状态") }),
     el("span", { class: "lg-account-arrow", "aria-hidden": "true", text: "›" }),
   ]);
   $.btnLogout = el("button", {
     class: "lg-account-link lg-account-logout", type: "button",
-    text: "退出 Telegram",
+    text: local("退出 Telegram"),
     onClick: function () { doLogoutAcct(this); },
   });
   $.btnBrowserLogout = el("button", {
     class: "lg-account-link", type: "button", hidden: true,
-    text: "退出此浏览器",
-    title: "仅结束网页会话，Telegram 和下载任务不受影响",
+    text: local("退出此浏览器"),
+    title: local("仅结束网页会话，Telegram 和下载任务不受影响"),
     onClick: function () { doLogoutBrowser(this, true); },
   });
   $.acctCard = el("section", {
@@ -909,24 +983,24 @@ function buildDom() {
     el("header", { class: "lg-account-head" }, [
       brandBadge(34),
       el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle }),
-      el("span", { class: "lg-account-status", text: "已登录" }),
+      el("span", { class: "lg-account-status", text: local("已登录") }),
     ]),
     meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
     el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout, $.btnLogout]),
   ]);
 
-  submitLabels.set($.btnPhone, "发送验证码");
-  submitLabels.set($.btnQrFromCode, "收不到验证码？改用扫码登录");
-  submitLabels.set($.btnQr, "扫码登录（推荐）");
-  submitLabels.set($.btnQrRefresh, "刷新二维码");
-  submitLabels.set($.btnCode, "登录");
-  submitLabels.set($.btnPwd, "确认");
-  submitLabels.set($.btnRetryMe, "重试获取资料");
-  submitLabels.set($.btnGuestEnter, "暂不登录（游客模式）");
+  submitLabels.set($.btnPhone, local("发送验证码"));
+  submitLabels.set($.btnQrFromCode, local("收不到验证码？改用扫码登录"));
+  submitLabels.set($.btnQr, local("扫码登录（推荐）"));
+  submitLabels.set($.btnQrRefresh, local("刷新二维码"));
+  submitLabels.set($.btnCode, local("登录"));
+  submitLabels.set($.btnPwd, local("确认"));
+  submitLabels.set($.btnRetryMe, local("重试获取资料"));
+  submitLabels.set($.btnGuestEnter, local("暂不登录（游客模式）"));
 
   // 构建信息随弹层卡底部走，不再固定在视口底部。
   function buildFooter() {
-    return el("footer", { class: "lg-build", "aria-label": "版本信息", hidden: true }, [
+    return el("footer", { class: "lg-build", "aria-label": local("版本信息"), hidden: true }, [
       el("span", { class: "lg-build-label" }),
       el("a", { class: "lg-build-link", target: "_blank", rel: "noopener noreferrer",
         text: PROJECT_LINK_LABEL }),
@@ -953,7 +1027,7 @@ export function mount(container) {
     // 兜底降级元素（契约 R2 教训：不让 rejected Promise 进 mounts 缓存）。
     console.error("[v22login] 登录视图构建失败：", e);
     root = el("div", { class: "lg-view", "data-view-name": "login" },
-      el("p", { class: "lg-err", role: "alert", text: "登录视图加载失败，请稍后重试。" }));
+      el("p", { class: "lg-err", role: "alert", text: local("登录视图加载失败，请稍后重试。") }));
     return root;
   }
 }
@@ -1019,7 +1093,7 @@ export function onEnter(params) {
     if (!bridgeOk) {
       showLoginForm("anonymous");
       setStep("phone");
-      noticeShow("正在连接应用服务…完成后即可登录");
+      noticeShow(local("正在连接应用服务…完成后即可登录"));
       return;
     }
     let st = null;

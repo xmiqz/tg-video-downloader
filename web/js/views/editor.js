@@ -14,6 +14,7 @@ import {
   el, createSegmented, createOverlay, createToaster,
   createEmptyState, createProgress, createBottomActionBar,
 } from "../ui/index.js";
+import { taskViewText as local, taskStatusText } from "./task-view-locale.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
   attachEdgeBack, attachSwipeActions, attachFocusKeep, trayFromButtons,
@@ -24,6 +25,7 @@ import { mountXian } from "../motion/xian.js";
 export const path = "task/:id/edit";
 
 export const title = "任务编辑 - TG 视频下载器";
+export const localizedTitle = () => local("任务编辑 - TG 视频下载器");
 
 // 状态徽标（editor.js:52-58；exists 归已完成）
 export const STATUS_LABEL = {
@@ -36,11 +38,11 @@ export const STATUS_LABEL = {
 
 // 筛选五档（editor.html:63-67）
 const FILTER_SEGS = [
-  { value: "all", label: "全部" },
-  { value: "done", label: "已完成" },
-  { value: "pending", label: "未下载" },
-  { value: "failed", label: "失败" },
-  { value: "skipped", label: "跳过" },
+  { value: "all", get label() { return local("全部"); } },
+  { value: "done", get label() { return local("已完成"); } },
+  { value: "pending", get label() { return local("未下载"); } },
+  { value: "failed", get label() { return local("失败"); } },
+  { value: "skipped", get label() { return taskStatusText("跳过"); } },
 ];
 
 // 回捞节拍（editor.js:107 DELAYS 逐字）
@@ -209,21 +211,21 @@ function confirmAskP(opts) {
     };
     destroyConfirm();
     confirmOv = createOverlay({
-      title: (opts && opts.title) || "确认操作",
+      title: (opts && opts.title) || local("确认操作"),
       content: (opts && opts.content) || "",
       form: "modal",
       actions: [
         {
           key: "ok",
-          label: (opts && opts.confirmLabel) || "确定",
+          label: (opts && opts.confirmLabel) || local("确定"),
           primary: !(opts && opts.danger),
           danger: !!(opts && opts.danger),
         },
-        { key: "cancel", label: "取消" },
+        { key: "cancel", label: local("取消") },
       ],
       onAction: function (k) { done(k === "ok"); },
       onClose: function () { done(false); },
-      ariaLabel: (opts && opts.title) || "确认操作",
+      ariaLabel: (opts && opts.title) || local("确认操作"),
     });
     document.body.appendChild(confirmOv.el);
     confirmOv.open();
@@ -244,12 +246,12 @@ function buildDom() {
   toaster = createToaster();
 
   const btnBack = el("button", {
-    class: "u-btn u-btn--ghost ev-back", type: "button", text: "返回任务库",
+    class: "u-btn u-btn--ghost ev-back", type: "button", text: local("返回任务库"),
     onclick: function () { navigate("/tasks"); },
   });
   const titleInput = el("input", {
     class: "ev-title-input", type: "text", spellcheck: "false",
-    "aria-label": "任务标题", id: "ev-title",
+    "aria-label": local("任务标题"), id: "ev-title",
   });
   const metaChannel = el("span", { class: "ev-meta-item", text: "" });
   const metaCreated = el("span", { class: "ev-meta-item", text: "" });
@@ -257,25 +259,25 @@ function buildDom() {
 
   const folderInput = el("input", {
     class: "ev-folder-input", type: "text", readonly: true,
-    "aria-label": "保存目录", id: "ev-folder",
+    "aria-label": local("保存目录"), id: "ev-folder",
   });
   const btnBrowse = el("button", {
-    class: "u-btn u-btn--ghost ev-sm", type: "button", text: "浏览",
+    class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("浏览"),
     onclick: function () { chooseFolder(btnBrowse); },
   });
   const parallelInput = el("input", {
     class: "ev-parallel-input", type: "number", min: "1", max: "8",
-    "aria-label": "并发", id: "ev-parallel",
+    "aria-label": local("并发"), id: "ev-parallel",
   });
   const moveCheck = el("input", {
     type: "checkbox", id: "ev-move",
   });
   const btnSave = el("button", {
-    class: "u-btn u-btn--primary", type: "button", text: "保存设置",
+    class: "u-btn u-btn--primary", type: "button", text: local("保存设置"),
     onclick: function () { save(btnSave); },
   });
   const btnAppendScan = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "追加扫描",
+    class: "u-btn u-btn--ghost", type: "button", text: local("追加扫描"),
     onclick: function () { appendScan(btnAppendScan); },
   });
 
@@ -290,16 +292,16 @@ function buildDom() {
     ]),
     el("div", { class: "ev-settings" }, [
       el("div", { class: "ev-field" }, [
-        el("label", { class: "ev-label", for: "ev-folder", text: "保存目录" }),
+        el("label", { class: "ev-label", for: "ev-folder", text: local("保存目录") }),
         el("div", { class: "ev-path-row" }, [folderInput, btnBrowse]),
       ]),
       el("div", { class: "ev-field ev-field--narrow" }, [
-        el("label", { class: "ev-label", for: "ev-parallel", text: "并发 (1-8)" }),
+        el("label", { class: "ev-label", for: "ev-parallel", text: local("并发 (1-8)") }),
         parallelInput,
       ]),
       el("label", { class: "ev-check-line" }, [
         moveCheck,
-        el("span", { text: "同时移动已下载文件" }),
+        el("span", { text: local("同时移动已下载文件") }),
       ]),
       btnAppendScan, btnSave,
     ]),
@@ -307,7 +309,7 @@ function buildDom() {
 
   const qInput = el("input", {
     class: "ev-q-input", type: "text",
-    placeholder: "筛选文件名 / TG 消息原文…", id: "ev-q",
+    placeholder: local("筛选文件名 / TG 消息原文…"), id: "ev-q",
     oninput: function () {
       state.q = qInput.value;
       render();
@@ -316,7 +318,7 @@ function buildDom() {
   let segSilent = true;   // createSegmented 构造 set 触发 onChange，静默吞掉
   const filterSeg = createSegmented(FILTER_SEGS, {
     value: "all",
-    ariaLabel: "条目状态筛选",
+    ariaLabel: local("条目状态筛选"),
     onChange: function (v) {
       if (segSilent) return;
       state.filter = v;
@@ -325,11 +327,11 @@ function buildDom() {
   });
   segSilent = false;
   const btnAll = el("button", {
-    class: "u-btn u-btn--ghost ev-sm", type: "button", text: "全选",
+    class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("全选"),
     onclick: function () { selectAllVisible(true); },
   });
   const btnNone = el("button", {
-    class: "u-btn u-btn--ghost ev-sm", type: "button", text: "清空",
+    class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("清空"),
     onclick: function () { selectAllVisible(false); },
   });
   const countsEl = el("span", { class: "ev-counts", text: "" });
@@ -344,33 +346,33 @@ function buildDom() {
     countsEl,
   ]);
 
-  const loadingEl = el("p", { class: "ev-loading", role: "status", text: "加载中…" });
+  const loadingEl = el("p", { class: "ev-loading", role: "status", text: local("加载中…") });
   const errorEl = el("p", { class: "ev-load-err", role: "alert", hidden: true, text: "" });
   const emptyWrap = el("div", { class: "ev-empty-wrap", hidden: true });
   const listHead = el("div", { class: "ev-lhead", role: "row" }, [
     el("div", { class: "ev-hcell ev-c-check", role: "columnheader", text: "" }),
-    el("div", { class: "ev-hcell ev-c-name", role: "columnheader", text: "文件名" }),
-    el("div", { class: "ev-hcell ev-c-msg", role: "columnheader", text: "TG 消息原文" }),
-    el("div", { class: "ev-hcell ev-c-dur", role: "columnheader", text: "时长" }),
-    el("div", { class: "ev-hcell ev-c-date", role: "columnheader", text: "日期" }),
-    el("div", { class: "ev-hcell ev-c-size", role: "columnheader", text: "大小" }),
-    el("div", { class: "ev-hcell ev-c-st", role: "columnheader", text: "状态" }),
-    el("div", { class: "ev-hcell ev-c-act", role: "columnheader", text: "操作" }),
+    el("div", { class: "ev-hcell ev-c-name", role: "columnheader", text: local("文件名") }),
+    el("div", { class: "ev-hcell ev-c-msg", role: "columnheader", text: local("TG 消息原文") }),
+    el("div", { class: "ev-hcell ev-c-dur", role: "columnheader", text: local("时长") }),
+    el("div", { class: "ev-hcell ev-c-date", role: "columnheader", text: local("日期") }),
+    el("div", { class: "ev-hcell ev-c-size", role: "columnheader", text: local("大小") }),
+    el("div", { class: "ev-hcell ev-c-st", role: "columnheader", text: local("状态") }),
+    el("div", { class: "ev-hcell ev-c-act", role: "columnheader", text: local("操作") }),
   ]);
-  const rowsEl = el("div", { class: "ev-rows", role: "list", "aria-label": "任务条目" });
+  const rowsEl = el("div", { class: "ev-rows", role: "list", "aria-label": local("任务条目") });
   const list = el("div", { class: "ev-list u-card" }, [listHead, rowsEl]);
   const main = el("div", { class: "ev-main" }, [loadingEl, errorEl, emptyWrap, list]);
 
   // 批量条（T10 §4 #edit-bulk 承接）
   const bulk = createBottomActionBar({
     actions: [
-      { key: "pending", label: "标记重新下载", enabled: true },
-      { key: "skipped", label: "标记跳过", enabled: true },
-      { key: "remove", label: "移除条目", danger: true, enabled: true },
+      { key: "pending", label: local("标记重新下载"), enabled: true },
+      { key: "skipped", label: local("标记跳过"), enabled: true },
+      { key: "remove", label: local("移除条目"), danger: true, enabled: true },
     ],
     count: 0,
     hidden: true,
-    ariaLabel: "批量操作",
+    ariaLabel: local("批量操作"),
     onAction: function (k) {
       if (k === "pending") bulkStatus("pending");
       else if (k === "skipped") bulkStatus("skipped");
@@ -406,7 +408,7 @@ function buildDom() {
   };
 
   refs.emptyState = createEmptyState({
-    icon: "∅", title: "没有可显示的条目", hint: "可切换筛选或清空搜索关键词",
+    icon: "∅", title: local("没有可显示的条目"), hint: local("可切换筛选或清空搜索关键词"),
   });
   emptyWrap.appendChild(refs.emptyState.el);
 }
@@ -424,13 +426,13 @@ async function load() {
     r = await window.pywebview.api.editor_data(state.taskId);   // 同步直调
   } catch (e) {
     state.loading = false;
-    state.error = "加载失败：" + ((e && e.message) || e);
+    state.error = local("加载失败：") + ((e && e.message) || e);
     renderStatus();
     return;
   }
   state.loading = false;
   if (!r || !r.ok) {
-    state.error = "加载失败：" + ((r && r.error) || "");
+    state.error = local("加载失败：") + ((r && r.error) || "");
     renderStatus();
     return;
   }
@@ -442,7 +444,7 @@ async function load() {
       state.headless = true;
       refs.folderInput.readOnly = false;
       refs.btnBrowse.hidden = true;
-      refs.folderInput.placeholder = "输入服务器路径（受允许目录限制）";
+      refs.folderInput.placeholder = local("输入服务器路径（受允许目录限制）");
     }
   } catch (e) { /* 能力探测失败时保留桌面原有控件 */ }
   fillTask();
@@ -468,8 +470,8 @@ function xianStateFromItems(items) {
 function fillTask() {
   const t = state.task || {};
   refs.titleInput.value = t.channel_title || "";
-  refs.metaChannel.textContent = "频道：" + (t.channel || "");
-  refs.metaCreated.textContent = "创建：" + (t.created || "");
+  refs.metaChannel.textContent = local("频道：") + (t.channel || "");
+  refs.metaCreated.textContent = local("创建：") + (t.created || "");
   refs.folderInput.value = t.folder || "";
   refs.parallelInput.value = t.parallel || 1;
   if (evXianApi) evXianApi.setState(xianStateFromItems(state.items));
@@ -507,12 +509,12 @@ function render() {
     const text = ti.text || "";
     // T61c：reply/album/fwd 外部命中时正文为空，单元格退用引用文本
     const ref = String(ti.ref_text || "");
-    const cellText = text || (ref ? "引用：" + ref : "");
+    const cellText = text || (ref ? local("引用：") + ref : "");
 
     const cbox = el("button", {
       class: "ev-cbox" + (checked ? " is-on" : ""), type: "button",
       "aria-pressed": checked ? "true" : "false",
-      "aria-label": (checked ? "取消选择 " : "选择 ") + (ti.name || k),
+      "aria-label": (checked ? local("取消选择 ") : local("选择 ")) + (ti.name || k),
       text: checked ? "✓" : "",
       onclick: function () { toggleSelect(k); },
     });
@@ -523,7 +525,7 @@ function render() {
       onkeydown: function (e) {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleExpand(k); }
       },
-    }, [el("span", { class: "ev-msg-line", text: cellText || "（无消息文本，点击仍可展开）" })]);
+    }, [el("span", { class: "ev-msg-line", text: cellText || local("（无消息文本，点击仍可展开）") })]);
 
     const row = el("div", {
       class: "ev-row" + (checked ? " is-checked" : ""), role: "listitem",
@@ -540,24 +542,24 @@ function render() {
       el("div", { class: "ev-cell ev-c-date", role: "cell", text: String(ti.date || "—") }),
       el("div", { class: "ev-cell ev-c-size", role: "cell", text: humanSize(ti.size) }),
       el("div", { class: "ev-cell ev-c-st", role: "cell" }, [
-        el("span", { class: "ev-badge ev-badge--" + st[1], text: st[0] }),
+        el("span", { class: "ev-badge ev-badge--" + st[1], text: taskStatusText(st[0]) }),
       ]),
       el("div", { class: "ev-cell ev-c-act", role: "cell" }, [
         el("button", {
-          class: "u-btn u-btn--ghost ev-sm", type: "button", text: "文件",
-          title: "打开本地文件",
+          class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("文件"),
+          title: local("打开本地文件"),
           hidden: !!state.headless,
           onclick: function () { openFile(k); },
         }),
         el("button", {
           class: "u-btn u-btn--ghost ev-sm", type: "button",
-          text: restoreSkipped ? "恢复" : "跳过",
-          title: restoreSkipped ? "恢复为未下载" : "标记跳过",
+          text: restoreSkipped ? local("恢复") : local("跳过"),
+          title: restoreSkipped ? local("恢复为未下载") : local("标记跳过"),
           onclick: function () { oneStatus(k, restoreSkipped ? "pending" : "skipped"); },
         }),
         el("button", {
-          class: "u-btn u-btn--ghost ev-sm ev-danger", type: "button", text: "移除",
-          title: "从清单移除",
+          class: "u-btn u-btn--ghost ev-sm ev-danger", type: "button", text: local("移除"),
+          title: local("从清单移除"),
           onclick: function () { oneRemove(k); },
         }),
       ]),
@@ -568,13 +570,13 @@ function render() {
       // 详情行（editor.js:187-200）；引用文本另起一行（T61c）
       const detail = [
         el("div", { class: "ev-detail-label" },
-          "TG 消息原文 · #" + ti.msg +
-          (ti.error ? " · 失败原因：" + ti.error : "")),
+          local("TG 消息原文 · #") + ti.msg +
+          (ti.error ? local(" · 失败原因：") + ti.error : "")),
         el("pre", { class: "ev-detail-text",
-          text: text || "（该条目没有保存消息文本）" }),
+          text: text || local("（该条目没有保存消息文本）") }),
       ];
       if (ref) {
-        detail.push(el("div", { class: "ev-detail-label" }, "引用文本"));
+        detail.push(el("div", { class: "ev-detail-label" }, local("引用文本")));
         detail.push(el("pre", { class: "ev-detail-text", text: ref }));
       }
       frag.appendChild(el("div", { class: "ev-detail", role: "listitem" }, detail));
@@ -585,7 +587,7 @@ function render() {
   refs.rowsEl.appendChild(frag);
 
   refs.countsEl.textContent =
-    "显示 " + rows.length + " / " + state.items.length + " 条";   // editor.js:205-207
+    local("显示 ") + rows.length + " / " + state.items.length + local(" 条");   // editor.js:205-207
   const empty = state.items.length === 0;
   refs.list.hidden = empty;
   refs.emptyWrap.hidden = !empty;
@@ -640,21 +642,21 @@ async function oneStatus(k, status) {
     const r = await window.pywebview.api.editor_set_status(
       state.taskId, [keyObj(k)], status);                    // 同步直调
     if (!r || !r.ok)
-      return toast("error", "标记失败：" + ((r && r.error) || ""));
+      return toast("error", local("标记失败：") + ((r && r.error) || ""));
     const ti = state.items.find(function (it) { return keyOf(it) === k; });
     if (ti) ti.status = status;
     render();
   } catch (e) {
-    toast("error", "标记失败：" + ((e && e.message) || e));
+    toast("error", local("标记失败：") + ((e && e.message) || e));
   }
 }
 
 function oneRemove(k) {
   // editor.js:253 逐字
   confirmAskP({
-    title: "移除条目",
-    content: "从任务清单移除该条目？不会删除本地视频文件。",
-    confirmLabel: "移除",
+    title: local("移除条目"),
+    content: local("从任务清单移除该条目？不会删除本地视频文件。"),
+    confirmLabel: local("移除"),
     danger: true,
   }).then(async function (yes) {
     if (!yes) return;
@@ -664,13 +666,13 @@ function oneRemove(k) {
       const r = await window.pywebview.api.editor_remove(
         state.taskId, [keyObj(k)]);                          // 同步直调
       if (!r || !r.ok)
-        return toast("error", "移除失败：" + ((r && r.error) || ""));
+        return toast("error", local("移除失败：") + ((r && r.error) || ""));
       state.items = state.items.filter(function (it) { return keyOf(it) !== k; });
       state.selected.delete(k);
       state.expanded.delete(k);
       render();
     } catch (e) {
-      toast("error", "移除失败：" + ((e && e.message) || e));
+      toast("error", local("移除失败：") + ((e && e.message) || e));
     }
   });
 }
@@ -682,9 +684,9 @@ async function openFile(k) {
     if (!ready) throw new Error("bridge not ready");
     const r = await window.pywebview.api.open_item_file(
       state.taskId, o.src, o.mid);                           // 同步直调
-    if (!r || !r.ok) toast("error", "打开失败：" + ((r && r.error) || ""));
+    if (!r || !r.ok) toast("error", local("打开失败：") + ((r && r.error) || ""));
   } catch (e) {
-    toast("error", "打开失败：" + ((e && e.message) || e));
+    toast("error", local("打开失败：") + ((e && e.message) || e));
   }
 }
 
@@ -698,14 +700,14 @@ async function bulkStatus(status) {
     const r = await window.pywebview.api.editor_set_status(
       state.taskId, keys, status);                           // 同步直调
     if (!r || !r.ok)
-      return toast("error", "批量标记失败：" + ((r && r.error) || ""));
+      return toast("error", local("批量标记失败：") + ((r && r.error) || ""));
     const sel = new Set(state.selected);
     for (const ti of state.items)
       if (sel.has(keyOf(ti))) ti.status = status;
     state.selected.clear();
     render();
   } catch (e) {
-    toast("error", "批量标记失败：" + ((e && e.message) || e));
+    toast("error", local("批量标记失败：") + ((e && e.message) || e));
   }
 }
 
@@ -714,9 +716,9 @@ function bulkRemove() {
   if (!n) return;
   // editor.js:298 逐字（两行）
   confirmAskP({
-    title: "移除条目",
-    content: "从任务清单移除选中的 " + n + " 个条目？\n不会删除本地视频文件。",
-    confirmLabel: "移除",
+    title: local("移除条目"),
+    content: local("从任务清单移除选中的 ") + n + local(" 个条目？\n不会删除本地视频文件。"),
+    confirmLabel: local("移除"),
     danger: true,
   }).then(async function (yes) {
     if (!yes) return;
@@ -727,7 +729,7 @@ function bulkRemove() {
       const r = await window.pywebview.api.editor_remove(
         state.taskId, keys);                                 // 同步直调
       if (!r || !r.ok)
-        return toast("error", "批量移除失败：" + ((r && r.error) || ""));
+        return toast("error", local("批量移除失败：") + ((r && r.error) || ""));
       const sel = new Set(state.selected);
       state.items = state.items.filter(function (it) { return !sel.has(keyOf(it)); });
       state.selected.clear();
@@ -735,7 +737,7 @@ function bulkRemove() {
         if (sel.has(k)) state.expanded.delete(k);
       render();
     } catch (e) {
-      toast("error", "批量移除失败：" + ((e && e.message) || e));
+      toast("error", local("批量移除失败：") + ((e && e.message) || e));
     }
   });
 }
@@ -765,18 +767,18 @@ async function chooseFolder(btn) {
       return;
     }
     if (!r || !r.ok)
-      return toast("error", "选择目录失败：" + ((r && r.error) || ""));
+      return toast("error", local("选择目录失败：") + ((r && r.error) || ""));
     if (r.path) refs.folderInput.value = r.path;   // P1-5：以 path 为准
   } catch (e) {
     choosing = false;
     restore();
-    toast("error", "选择目录失败：" + ((e && e.message) || e));
+    toast("error", local("选择目录失败：") + ((e && e.message) || e));
   }
 }
 
 // ---- 保存（editor.js:431-471；点击即锁、need_login 逐字、job_id 走搬运） ----
 async function appendScan(btn) {
-  const restore = busyOn(btn, "追加扫描中…");
+  const restore = busyOn(btn, local("追加扫描中…"));
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
@@ -784,22 +786,22 @@ async function appendScan(btn) {
       state.taskId, { incremental: true });
     if (r && r.need_login) {
       restore();
-      return toast("warn", "该功能需要登录，请在主窗口登录后重试");
+      return toast("warn", local("该功能需要登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       restore();
-      return toast("error", "追加扫描失败：" + ((r && r.error) || ""));
+      return toast("error", local("追加扫描失败：") + ((r && r.error) || ""));
     }
     restore();
-    toast("ok", "已开始后台追加扫描");
+    toast("ok", local("已开始后台追加扫描"));
   } catch (e) {
     restore();
-    toast("error", "追加扫描失败：" + ((e && e.message) || e));
+    toast("error", local("追加扫描失败：") + ((e && e.message) || e));
   }
 }
 
 async function save(btn) {
-  const restore = busyOn(btn, "保存中…");
+  const restore = busyOn(btn, local("保存中…"));
   const fields = saveFields(
     refs.titleInput.value, refs.folderInput.value,
     refs.parallelInput.value, refs.moveCheck.checked);
@@ -810,27 +812,27 @@ async function save(btn) {
     if (r && r.need_login) {
       restore();
       // editor.js:448-449 逐字（alert→warn toast）
-      return toast("warn", "该功能需要登录，请在主窗口登录后重试");
+      return toast("warn", local("该功能需要登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       restore();
-      return toast("error", "保存失败：" + ((r && r.error) || ""));
+      return toast("error", local("保存失败：") + ((r && r.error) || ""));
     }
     if (r.job_id) {
       watchMove(r.job_id,
         function () {                 // done：收层+刷新+"已保存"
           restore();
           load();
-          toast("ok", "已保存");
+          toast("ok", local("已保存"));
         },
         restore);                     // 错误"关闭"→恢复可重试
       return;
     }
     restore();
-    toast("ok", "已保存");
+    toast("ok", local("已保存"));
   } catch (e) {
     restore();
-    toast("error", "保存失败：" + ((e && e.message) || e));
+    toast("error", local("保存失败：") + ((e && e.message) || e));
   }
 }
 
@@ -842,10 +844,10 @@ function buildMoveDom() {
     el("div", { class: "ev-move-err-text", text: "" }),
     el("div", {
       class: "ev-move-err-hint",
-      text: "可再次执行，已存在文件自动跳过",     // editor.js:363 逐字
+      text: local("可再次执行，已存在文件自动跳过"),     // editor.js:363 逐字
     }),
     el("button", {
-      class: "u-btn u-btn--primary", type: "button", text: "关闭",
+      class: "u-btn u-btn--primary", type: "button", text: local("关闭"),
       onclick: function () {
         const st = moveSt;
         const cb = st && st.onClose;
@@ -858,10 +860,10 @@ function buildMoveDom() {
   ]);
   const mask = el("div", { class: "ev-move-mask" }, [
     el("div", {
-      class: "ev-move-layer", role: "dialog", "aria-label": "正在移动文件",
+      class: "ev-move-layer", role: "dialog", "aria-label": local("正在移动文件"),
     }, [
-      el("div", { class: "ev-move-title", text: "正在移动文件…" }),
-      el("div", { class: "ev-move-name", text: "准备移动…" }),
+      el("div", { class: "ev-move-title", text: local("正在移动文件…") }),
+      el("div", { class: "ev-move-name", text: local("准备移动…") }),
       el("div", { class: "ev-move-count", text: "" }),
       prog.el,
       el("div", { class: "ev-move-bytes", text: "" }),
@@ -901,7 +903,7 @@ function handleMove(job) {
   } else if ((job.state === "error" || job.state === "cancelled") && !st.ended) {
     st.ended = true;
     st.dom.err.hidden = false;
-    st.dom.errText.textContent = job.error || "移动失败";
+    st.dom.errText.textContent = job.error || local("移动失败");
   }
 }
 
@@ -981,7 +983,7 @@ export function mount(container) {
     const fb = el("div", {
       class: "vw-editor vw-editor--fallback",
       "data-view-name": "editor",
-    }, [el("p", { class: "ev-load-err", text: "编辑器加载失败，请返回任务库重试" })]);
+    }, [el("p", { class: "ev-load-err", text: local("编辑器加载失败，请返回任务库重试") })]);
     cached = fb;
     return cached;
   }
@@ -1016,7 +1018,7 @@ export function onEnter(params) {
   refs.moveCheck.checked = false;
   if (state.taskId) load();
   else {
-    state.error = "加载失败：任务 ID 缺失";
+    state.error = local("加载失败：任务 ID 缺失");
     renderStatus();
   }
 }

@@ -23,7 +23,7 @@ test("tasks scan-new prefills the new-download view without append or polling", 
   assert.match(fn, /r\.busy/);
   assert.doesNotMatch(fn, /scan_append/);
   assert.doesNotMatch(fn, /job_status/);
-  assert.equal((js.match(/text: "扫新"/g) || []).length, 2);
+  assert.equal((js.match(/text:\s*local\("扫新"\)[\s\S]{0,160}scanNewTask\(/g) || []).length, 2);
 });
 
 test("new view consumes prefill once and clears the window handoff", () => {
@@ -70,10 +70,10 @@ test("in_task rows are not selected by default but stay clickable", () => {
 
   const js = read("web/js/views/new.js");
   assert.match(js, /class: "nw-row" \+ \(it\.in_task \? " is-in-task" : ""\)/);
-  assert.match(js, /text: "已在任务"/);
+  assert.match(js, /text: tr\("已在任务",/);
   assert.match(js, /onclick: function \(\) \{ toggleVideo\(k\); \}/);
   assert.match(js, /selected = new Set\(defaultSelection\(previewData\.items\)\)/);
-  assert.match(js, /已跳过 " \+ skipped \+ " 条已在任务/);
+  assert.match(js, /tr\("已跳过 ".*\+ skipped \+ tr\(" 条已在任务"/);
 
   const onSearchItems = js.slice(
     js.indexOf("function onSearchItems("),
@@ -106,14 +106,14 @@ test("start_download carries scan as the ninth argument only in scan flow", () =
   const failedBranch = doStart.slice(
     doStart.indexOf("if (!r || !r.ok) {"),
     doStart.indexOf("restoreBtn(); // 成功路径"));
-  assert.match(failedBranch, /toast\("error", r\.error \|\| "开始下载失败"\)/);
+  assert.match(failedBranch, /toast\("error", r\.error \|\| tr\("开始下载失败",/);
   assert.match(failedBranch, /releaseScanFlow\(\)/,
     "start_download 失败时后端可能已释放锁，前端必须同步清理失效 token");
 });
 
 test("both editors expose the separate append scan action", () => {
   const appEditor = read("web/js/views/editor.js");
-  assert.match(appEditor, /text: "追加扫描"/);
+  assert.match(appEditor, /text:\s*local\("追加扫描"\)[\s\S]{0,100}onclick:\s*function \(\) \{ appendScan\(btnAppendScan\); \}/);
   assert.match(appEditor, /api\.scan_append\(\s*state\.taskId, \{ incremental: true \}\)/);
   assert.doesNotMatch(appEditor, /追加扫描[\s\S]{0,200}扫新/);
   const html = read("web/taskedit.html");

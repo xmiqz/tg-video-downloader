@@ -18,18 +18,20 @@
 // ============================================================
 
 // 两页同源文案（逐字对照任务编辑页 taskedit.html）
+import { tr } from "./i18n.js";
+
 export const NAMING_COPY = {
-  toggle: "智能重命名（高级）",
-  tierRename: "改名",
-  tierWide: "更宽上下文命名",
-  selectAll: "命名全选",
-  selectNone: "命名全不选",
-  fieldLabel: "拟命名",
-  placeholderKeep: "留空=保持原名",
-  stateRenamed: "已改名（已下载）",
-  stateRecorded: "已登记（未下载）",
-  note: "勾选=参与命名；取消勾选=使用原文件名；未下载条目下载完成即按此命名",
-  staleTier: "命名档位已切换：重新搜索后按新档位生成拟命名",
+  get toggle() { return tr("智能重命名（高级）", "Smart renaming (advanced)", "スマートファイル名変更（詳細）"); },
+  get tierRename() { return tr("改名", "Rename", "名前を変更"); },
+  get tierWide() { return tr("更宽上下文命名", "Use more context", "前後の文脈を広く使う"); },
+  get selectAll() { return tr("命名全选", "Rename all", "すべて名前を変更"); },
+  get selectNone() { return tr("命名全不选", "Rename none", "名前を変更しない"); },
+  get fieldLabel() { return tr("拟命名", "Suggested name", "ファイル名の候補"); },
+  get placeholderKeep() { return tr("留空=保持原名", "Leave blank to keep the original", "空欄なら元の名前を使用"); },
+  get stateRenamed() { return tr("已改名（已下载）", "Renamed (downloaded)", "変更済み（ダウンロード済み）"); },
+  get stateRecorded() { return tr("已登记（未下载）", "Saved (not downloaded)", "設定済み（未ダウンロード）"); },
+  get note() { return tr("勾选=参与命名；取消勾选=使用原文件名；未下载条目下载完成即按此命名", "Select an item to rename it. Unselected items keep their original names. Pending items are renamed when downloaded.", "選択した項目の名前を変更します。選択しない項目は元の名前を使います。未ダウンロードの項目には完了時に適用されます。"); },
+  get staleTier() { return tr("命名档位已切换：重新搜索后按新档位生成拟命名", "Renaming mode changed. Search again to generate new names.", "名前の付け方が変わりました。再検索すると新しい候補が生成されます。"); },
 };
 
 // 互斥三态（默认 off = 不改名）
@@ -109,12 +111,12 @@ export function createNamingBar(el, opts) {
   const selAll = el("button", {
     class: "u-btn u-btn--ghost nw-rn-all", type: "button",
     text: NAMING_COPY.selectAll, disabled: mode === "off",
-    title: "所有行启用命名（使用拟用新名）",
+    title: tr("所有行启用命名（使用拟用新名）", "Use the suggested names for all rows", "すべての行に候補名を適用"),
   });
   const selNone = el("button", {
     class: "u-btn u-btn--ghost nw-rn-none", type: "button",
     text: NAMING_COPY.selectNone, disabled: mode === "off",
-    title: "所有行取消命名（使用并展示原文件名）",
+    title: tr("所有行取消命名（使用并展示原文件名）", "Keep and show the original names for all rows", "すべての行で元の名前を使用・表示"),
   });
   const note = el("p", { class: "nw-naming-note", role: "status" });
 
@@ -147,7 +149,7 @@ export function createNamingBar(el, opts) {
   selNone.addEventListener("click", function () { listeners.selectAll(false); });
 
   const tiers = el("div", {
-    class: "nw-naming-tiers", role: "radiogroup", "aria-label": "命名档位",
+    class: "nw-naming-tiers", role: "radiogroup", "aria-label": tr("命名档位", "Renaming mode", "名前の付け方"),
   }, [
     el("label", { class: "nw-naming-tier" }, [radioRename,
       el("span", { text: NAMING_COPY.tierRename })]),
@@ -155,7 +157,7 @@ export function createNamingBar(el, opts) {
       el("span", { text: NAMING_COPY.tierWide })]),
   ]);
 
-  const root = el("div", { class: "nw-naming", "aria-label": "命名设置" }, [
+  const root = el("div", { class: "nw-naming", "aria-label": tr("命名设置", "Renaming settings", "ファイル名変更の設定") }, [
     el("div", { class: "nw-naming-head" }, [
       el("label", { class: "nw-naming-toggle" }, [toggle,
         el("span", { text: NAMING_COPY.toggle })]),

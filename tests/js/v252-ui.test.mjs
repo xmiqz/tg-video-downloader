@@ -156,7 +156,7 @@ test("v2.5.2 public screenshot matrix is present and README stays neutral", asyn
   const readme = await read("README.md");
   assert.doesNotMatch(readme, /C:\\Users|xqz|worktree|evidence\/|192\.168\.|测试服务器/i,
     "README 不得包含个人目录、worktree、evidence 路径或测试服务器信息");
-  assert.match(readme, /docs\/images\/theme-dark\.png/,
+  assert.match(await read("docs/screenshot-archive.md"), /images\/theme-dark\.png/,
     "README 需要引用四主题截图矩阵");
 });
 
@@ -192,7 +192,6 @@ test("folder-picker screenshots are present for both layouts", async () => {
     "docs/images/mobile/task-edit-folder.png"]) {
     assert.ok(existsSync(path.join(ROOT, rel)), `缺少截图 ${rel}`);
   }
-  const readme = await read("README.md");
-  assert.match(readme, /docs\/images\/task-edit-folder\.png/);
-  assert.match(readme, /docs\/images\/mobile\/task-edit-folder\.png/);
+  assert.match(await read("docs/screenshot-archive.md"), /images\/task-edit-folder\.png/);
+  assert.match(await read("docs/screenshot-archive.md"), /images\/mobile\/task-edit-folder\.png/);
 });

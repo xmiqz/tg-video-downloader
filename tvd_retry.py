@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable
 from typing import TypeGuard
 
-from telethon.errors import FloodWaitError, FileReferenceExpiredError
+from telethon.errors import FileReferenceExpiredError, FloodPremiumWaitError, FloodWaitError
 from tvd_download_errors import DeterministicDownloadError
 
 
@@ -70,7 +70,8 @@ def describe_exception(exc, *, scope="item", attempt=0, max_attempts=0,
     elif isinstance(exc, ShardResetExhausted) or name == "ShardResetExhausted":
         code, message = (
             "network_stalled", "网络停滞，已自动重置 3 次；已下载进度保留")
-    elif name == "FloodWaitError" or isinstance(exc, FloodWaitError):
+    elif (name in {"FloodWaitError", "FloodPremiumWaitError"}
+          or isinstance(exc, (FloodWaitError, FloodPremiumWaitError))):
         code, message = (
             "flood_wait", "Telegram 请求过于频繁，请稍候" + keep_progress)
     elif (isinstance(exc, DeterministicDownloadError)
@@ -128,7 +129,8 @@ def classify_download_error(exc, *, control_types, control_names, deterministic_
             or isinstance(exc, control_types)
             or isinstance(exc, asyncio.CancelledError)):
         return "control"
-    if name == "FloodWaitError" or isinstance(exc, FloodWaitError):
+    if (name in {"FloodWaitError", "FloodPremiumWaitError"}
+          or isinstance(exc, (FloodWaitError, FloodPremiumWaitError))):
         return "flood"
     if (name == "FileReferenceExpiredError"
             or isinstance(exc, FileReferenceExpiredError)):

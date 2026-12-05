@@ -1,3 +1,14 @@
+import { tr } from "./i18n.js";
+
+const DRAWER_STATUS = Object.freeze({
+  "下载中": ["Downloading", "ダウンロード中"],
+  "有失败项": ["Has failures", "失敗した項目あり"],
+  "暂无条目": ["No items", "項目なし"],
+  "已完成": ["Completed", "完了済み"],
+  "含跳过项": ["Includes skipped items", "スキップ済みの項目あり"],
+  "待下载": ["Pending", "ダウンロード待ち"],
+});
+
 // Recent-task summaries are already ordered newest-first by the task library.
 export function recentDrawerTasks(rows) {
   if (!Array.isArray(rows)) return [];
@@ -39,10 +50,11 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
       button.className = "sh-drawer-task";
       const title = doc.createElement("span");
       title.className = "sh-drawer-task-title";
-      title.textContent = task.title;
+      title.textContent = task.title === "未命名任务"
+        ? tr("未命名任务", "Untitled task", "無題のタスク") : task.title;
       const detail = doc.createElement("span");
       detail.className = "sh-drawer-task-detail";
-      detail.textContent = task.status + (task.percent === null ? "" :
+      detail.textContent = tr(task.status, ...DRAWER_STATUS[task.status]) + (task.percent === null ? "" :
         " · " + task.finished + "/" + task.total + " · " + task.percent + "%");
       const chevron = doc.createElement("span");
       chevron.className = "sh-drawer-task-chevron";
@@ -62,17 +74,17 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
       list.setAttribute("aria-busy", "true");
       list.replaceChildren();
       note.hidden = false;
-      note.textContent = "正在读取任务…";
+      note.textContent = tr("正在读取任务…", "Loading recent tasks…", "最近のタスクを取得中…");
       try {
         const tasks = recentDrawerTasks(await read());
         if (current !== generation) return;
         render(tasks);
         note.hidden = tasks.length > 0;
-        note.textContent = tasks.length ? "" : "还没有下载任务";
+        note.textContent = tasks.length ? "" : tr("还没有下载任务", "No download tasks yet", "ダウンロードタスクはまだありません");
       } catch {
         if (current !== generation) return;
         note.hidden = false;
-        note.textContent = "暂时无法读取最近任务";
+        note.textContent = tr("暂时无法读取最近任务", "Recent tasks are unavailable", "最近のタスクを取得できません");
       } finally {
         if (current === generation) list.removeAttribute("aria-busy");
       }
