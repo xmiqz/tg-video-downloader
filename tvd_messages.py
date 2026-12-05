@@ -5,6 +5,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Callable
 
+from telethon.errors import FloodPremiumWaitError
+
 from tvd_download_errors import DeterministicDownloadError
 
 
@@ -133,8 +135,34 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
     mon：T49 传入时 FloodWait 走 mon.enter_flood（阶段可见+倒计时+
     取消跟随 feeder 任务）；缺省保持旧行为（纯 sleep）。
     """
-    entity = await client.get_entity(task["channel"])
     wanted = [ti for ti in task["items"] if ti["status"] in statuses]
+
+    async def pull_with_wait(operation, *, retry_network=False):
+        # A Telegram-directed cooldown is not a network failure; keep its
+        # own finite budget without consuming any of the four I/O attempts.
+        transient_attempt = 0
+        server_waits = 0
+        while True:
+            try:
+                return await operation()
+            except (flood_error, FloodPremiumWaitError) as exc:
+                if server_waits >= 4:
+                    raise
+                server_waits += 1
+                if progress:
+                    progress(0, len(wanted),
+                             f"\u670d\u52a1\u5668\u9650\u6d41\uff0c\u7b49\u5f85 {exc.seconds}s \u2026")
+                if mon is not None:
+                    await mon.enter_flood(exc.seconds, "fetching")
+                else:
+                    await asyncio.sleep(exc.seconds + 1)
+            except Exception:
+                transient_attempt += 1
+                if not retry_network or transient_attempt >= 4:
+                    raise
+                await asyncio.sleep(2 * transient_attempt)
+
+    entity = await pull_with_wait(lambda: client.get_entity(task["channel"]))
 
     groups = {src_channel: [], src_comment: []}
     rejected = 0
@@ -157,29 +185,9 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
             progress(rejected, len(wanted), "已拒绝未知消息来源条目")
     discuss = None
     if groups[src_comment]:
-        discuss = await hooks.get_discuss_entity(client, entity)
+        discuss = await pull_with_wait(lambda: hooks.get_discuss_entity(client, entity))
 
     dirty = False
-
-    async def pull_batch(ent, items):
-        ids = [ti["msg"] for ti in items]
-        for i in range(0, len(ids), 100):
-            chunk = ids[i:i + 100]
-            for attempt in range(4):
-                try:
-                    return await client.get_messages(ent, ids=chunk)
-                except flood_error as e:
-                    if progress:
-                        progress(0, len(wanted),
-                                 f"服务器限流，等待 {e.seconds}s …")
-                    if mon is not None:
-                        await mon.enter_flood(e.seconds, "fetching")
-                    else:
-                        await asyncio.sleep(e.seconds + 1)
-                except Exception:
-                    if attempt == 3:
-                        raise
-                    await asyncio.sleep(2 * (attempt + 1))
 
     def make(ti, m, src):
         nonlocal dirty
@@ -208,7 +216,9 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
             continue
         for i in range(0, len(items), 100):
             grp = items[i:i + 100]
-            msgs = await pull_batch(ent, grp)
+            ids = [ti["msg"] for ti in grp]
+            msgs = await pull_with_wait(
+                lambda: client.get_messages(ent, ids=ids), retry_network=True)
             remote = {m.id: m for m in msgs if m is not None}
             batch_recs = []
             for ti in grp:
