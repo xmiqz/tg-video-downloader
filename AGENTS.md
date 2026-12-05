@@ -40,6 +40,7 @@ docker compose config       # 涉及 Compose 时
 - 桌面端、Docker 镜像、Release 资产与 Release Notes 必须对应同一个 Git SHA。
 - 构建号统一使用 7 位提交短 SHA。
 - 发布前核对：Tag 指向、Release 的 prerelease 状态、资产 SHA-256、GHCR manifest 的 amd64/arm64。
+- 每次正式发布前，用最终候选的真实网页界面重新截图，默认英文、使用合成任务与中性占位符；核对桌面、平板、手机三种布局。将本版截图直接嵌入英文主页 README，其他语言 README 指向同一版截图。历史截图单独保留，不得冒充当前界面。
 - 未经最终确认，不得创建正式 Tag、发布 Release 或推送正式 Docker 镜像。
 - 手动触发发布必须显式指定目标 Tag：桌面端需 `release_tag` + `source_ref` + `rebuild_existing=true`，Docker 需 `publish=true` + `tag`；默认手动运行只保留 Actions 内的构建产物；须显式开启 `publish_dev=true` 才创建公开开发预发布。
 - 发布规则以 `tools/release_preflight.py` 为准，修改规则必须同步 `tests/test_release_preflight.py`。

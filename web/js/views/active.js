@@ -132,6 +132,8 @@ export function overviewDetailText(states) {
 
 // S3 标题副文案（app.js:1156-1157 逐字）
 export function overviewSubText(n) {
+  if (n === 1) return tr("1 个任务下载中，按任务分组显示", "1 active download task, grouped by task",
+    "1 件のタスクがダウンロード中（タスク別に表示）");
   return n + local(" 个任务下载中，按任务分组显示");
 }
 

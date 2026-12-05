@@ -541,9 +541,9 @@ export function stagePhaseCopy(phase, scene) {
   if (phase === "downloading") {
     return {
       label: tr("下载中", "Downloading", "ダウンロード中"),
-      status: tr("正在下载 ", "Downloading: ", "ダウンロード中：") + active + tr(" 条", " ", " 件") + (waiting ? tr(" · 等待 ", " · Waiting: ", "・待機：") + waiting + " 条" : ""),
+      status: tr("正在下载 ", "Downloading: ", "ダウンロード中：") + active + tr(" 条", "", " 件") + (waiting ? tr(" · 等待 ", " · Waiting: ", "・待機：") + waiting + tr(" 条", "", " 件") : ""),
       tone: "live", motion: "transfer", speedMode: "speed",
-      sub: active ? tr("活跃视频块 · ", "Active video segments · ", "転送中の動画・") + active + " 条正在搬运" : tr("等待调度", "Waiting to start", "開始を待機中"),
+      sub: active ? tr("活跃视频块 · ", "Active video segments · ", "転送中の動画・") + active + tr(" 条正在搬运", "", " 件") : tr("等待调度", "Waiting to start", "開始を待機中"),
     };
   }
   if (phase === "refreshing") {
@@ -563,7 +563,7 @@ export function stagePhaseCopy(phase, scene) {
   if (phase === "done") {
     return {
       label: failed ? tr("完成但有失败", "Finished with errors", "エラーありで終了") : tr("完成", "Complete", "完了"),
-      status: failed ? tr("任务结束 · ", "Task ended · ", "タスク終了・") + failed + " 条失败" : tr("全部搬运完成", "All transfers complete", "すべての転送が完了"),
+      status: failed ? tr("任务结束 · ", "Task ended · ", "タスク終了・") + failed + tr(" 条失败", " failed", " 件失敗") : tr("全部搬运完成", "All transfers complete", "すべての転送が完了"),
       tone: failed ? "warn" : "ok", motion: "settle", speedMode: "none",
       sub: tr("任务结束 · 完成 ", "Task ended · Completed: ", "タスク終了・完了：") + finished + "/" + total,
     };
@@ -577,9 +577,9 @@ export function stagePhaseCopy(phase, scene) {
   if (phase === "error") {
     return {
       label: tr("失败", "Failed", "失敗"),
-      status: tr("任务失败", "Task failed", "タスクが失敗しました") + (failed ? tr(" · ", " · ", "・") + failed + " 条可重试" : ""),
+      status: tr("任务失败", "Task failed", "タスクが失敗しました") + (failed ? tr(" · ", " · ", "・") + failed + tr(" 条可重试", " can retry", " 件再試行可能") : ""),
       tone: "error", motion: "none", speedMode: "none",
-      sub: failed ? tr("失败 ", "Failed: ", "失敗：") + failed + " 条 · 可重试" : tr("任务失败", "Task failed", "タスクが失敗しました"),
+      sub: failed ? tr("失败 ", "Failed: ", "失敗：") + failed + tr(" 条 · 可重试", " · Can retry", " 件・再試行可能") : tr("任务失败", "Task failed", "タスクが失敗しました"),
     };
   }
   return {
@@ -1334,7 +1334,7 @@ function cardLimit(total) {
     if (hidden > 0) {
       const more = doc.createElement("span");
       more.className = "xian-stage-agg-more";
-      const failText = hiddenFails > 0 ? tr("（含 ", " (including ", "（うち ") + hiddenFails + " 条失败）" : "";
+      const failText = hiddenFails > 0 ? tr("（含 ", " (including ", "（うち ") + hiddenFails + tr(" 条失败）", " failed)", " 件失敗）") : "";
       more.textContent = tr("另有 ", "More: ", "ほか ") + hidden + tr(" 条", " ", " 件") + failText + " ›";
       node.appendChild(more);
     }

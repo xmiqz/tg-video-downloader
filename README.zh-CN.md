@@ -40,17 +40,58 @@
 3. **创建一批下载。** 在图形界面或浏览器版点 **新建下载**，输入频道或链接，筛选并预览结果，再勾选视频和保存位置。终端版按交互菜单操作。
 4. **管理下载队列。** 在 **下载中** 查看进度，在 **任务库** 继续中断的任务或重试失败条目。语言可在 **设置 → 界面语言** 切换，只影响当前浏览器或客户端，不改服务器设置。
 
+## Docker 与 NAS
+
+[官方容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader)提供同一套网页界面，支持 Linux `amd64` 和 `arm64`。家用服务器、NAS 或路由器类设备只要支持对应架构的 Linux 容器与 Docker Compose，并有足够的可写存储，都可以作为候选。不代表每款设备或 32 位 ARM 均受支持。
+
+### 使用 Docker Compose 启动
+
+下载本版的 [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.1/compose.yaml)，在该文件所在目录执行：
+
+```sh
+docker compose config --quiet
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+在 Docker 主机上打开 `http://localhost:8787/`，其他设备则用主机的可信网络地址。首次打开网页需设置管理员密码。如果页面需要一次性初始化令牌，请按服务端提示在**本机**读取；不要把令牌、令牌文件或命令输出贴到 Issue 或截图里。网页管理员登录和 Telegram 账号登录是两步。建议只在可信网络访问，或走自己管理的 HTTPS 入口，不要把默认 HTTP 端口直接暴露给公网。
+
+### 存储与配置
+
+| Compose 设置 | 用途 |
+| :-- | :-- |
+| `TGVD_IMAGE` | 镜像及版本标签，随附文件固定为 `v3.0.1`。建议记录可用的旧标签便于回退，不要假定 `latest` 不变。 |
+| `TGDL_PORT` | 主机端口，默认 `8787`，发生端口冲突时可改。 |
+| `TGVD_DATA_DIR` | 可选的宿主机绝对目录，映射至 `/data`。不设则使用命名卷。绑定目录需允许容器 UID/GID `10001:10001` 写入。 |
+
+任务、设置和会话持久化在 `/data`，默认下载到 `/data/downloads`。浏览器只负责操作；手机打开网页不会把文件下载到手机。同一个数据位置只允许一个运行实例写入。升级时先停容器，备份卷或绑定目录及额外的媒体目录，再选新标签、拉取镜像，以**相同的数据映射**重建容器。用 `docker compose ps` 和 `/healthz` 检查服务与构建号。需要回退时，恢复旧镜像标签及匹配的备份。日常升级或回退不要用 `docker compose down -v`。
+
+## 常用操作
+
+| 想做什么 | 从哪里开始 |
+| :-- | :-- |
+| 找到指定视频 | 在**新建下载**组合短语、关键词或正则与日期、大小和来源筛选，预览后再勾选。 |
+| 恢复中断的下载 | 在**任务库**继续原任务；在**下载中**看每条进度、暂停或重试。有效断点可用于续传。 |
+| 持续更新一个频道 | 扫新可创建独立任务、保留旧任务；也可以进编辑页把扫描结果追加到原任务。 |
+| 整理文件名与目录 | 建议先预览建议的文件名再应用，开跑前核对保存位置，目录也可以在任务编辑页修改。 |
+| 切换账号或外观 | 在**设置**管理 Telegram 账号、界面语言和外观；每个任务可指定账号或用自动调度。 |
+
 ## 界面预览
 
-下图是较早版本的下载中页面，使用示例数据展示不同布局；细节以实际运行版本为准。
+图为 v3.0.1 的英文网页界面，使用模拟任务。
 
-<img src="docs/images/hero-dashboard.png" width="880" alt="桌面下载界面：下载舞台和各文件进度">
+<p align="center"><img src="docs/images/v3.0.1/desktop-downloads.png" width="900" alt="桌面"></p>
 
-[平板布局](docs/images/widths/834-active.png) · [手机布局](docs/images/widths/390-active.png)
+<table>
+<tr><th>平板</th><th>手机</th></tr>
+<tr>
+<td><img src="docs/images/v3.0.1/tablet-downloads.png" width="420" alt="平板"></td>
+<td><img src="docs/images/v3.0.1/phone-downloads.png" width="240" alt="手机"></td>
+</tr>
+</table>
 
-外观示例：[深色](docs/images/theme-dark.png) · [浅色](docs/images/theme-light.png) · [每日壁纸](docs/images/theme-bing.png) · [液态玻璃](docs/images/theme-liquid.png)
-
-保存目录选择：[桌面](docs/images/task-edit-folder.png) · [手机](docs/images/mobile/task-edit-folder.png)
+[历史版本截图](docs/screenshot-archive.md)
 
 ## 3.0.1 有哪些变化
 

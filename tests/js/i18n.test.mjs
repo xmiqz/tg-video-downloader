@@ -47,3 +47,40 @@ test("remembers explicit preferences and only notifies for supported choices", (
   assert.equal(languagePreference(blocked), "zh-CN");
   assert.equal(count, 1);
 });
+
+
+test("stage counts and recent task rows stay in the selected language", async () => {
+  const { overviewSubText } = await import("../../web/js/views/active.js");
+  const { stagePhaseCopy } = await import("../../web/js/motion/stage.js");
+  const { mountDrawerRecent } = await import("../../web/js/drawer-recent.js");
+  const node = () => ({
+    children: [],
+    setAttribute() {}, removeAttribute() {}, addEventListener() {},
+    append(...children) { this.children.push(...children); },
+    appendChild(child) { this.append(child); },
+    replaceChildren(...children) { this.children = children; },
+  });
+  const storage = { getItem: () => null, setItem() {} };
+  const list = node(), note = node();
+  let rows = [];
+  const drawer = mountDrawerRecent({
+    doc: { createElement: node }, list, note, read: async () => rows, select() {},
+  });
+  const model = { counts: { active: 2 }, taskTotal: 5, taskFinished: 1 };
+  try {
+    setLanguage("en", storage);
+    await drawer.open();
+    assert.equal(note.textContent, "No download tasks yet");
+    assert.equal(stagePhaseCopy("downloading", model).status, "Downloading: 2 · Waiting: 2");
+    assert.equal(overviewSubText(1), "1 active download task, grouped by task");
+    rows = [{ id: "a", total: 2, finished: 1 }];
+    await drawer.open();
+    assert.equal(list.children[0].children[0].children[1].textContent, "Pending · 1/2 · 50%");
+    setLanguage("ja", storage);
+    assert.equal(stagePhaseCopy("downloading", model).status, "ダウンロード中：2 件・待機：2 件");
+    await drawer.open();
+    assert.equal(list.children[0].children[0].children[1].textContent, "ダウンロード待ち · 1/2 · 50%");
+  } finally {
+    setLanguage("zh-CN", storage);
+  }
+});
