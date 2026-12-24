@@ -22,15 +22,17 @@ import pathlib
 import re
 import secrets
 import socket
+import stat
 import sys
 import threading
 import time
 from contextlib import asynccontextmanager
 
+import anyio
 import fastapi
 import uvicorn
 from fastapi import FastAPI, Request, Response, WebSocket
-from fastapi.responses import (FileResponse, JSONResponse,
+from fastapi.responses import (FileResponse, JSONResponse, StreamingResponse,
                              RedirectResponse)
 from fastapi.staticfiles import StaticFiles
 
@@ -436,6 +438,142 @@ def _guess_media_type(name):
     return _MEDIA_TYPES.get(suffix, "application/octet-stream")
 
 
+_MEDIA_CHUNK = 64 * 1024
+_MEDIA_CONCURRENCY = 8
+_SINGLE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)", re.ASCII | re.IGNORECASE)
+
+
+def _byte_interval(value, size):
+    """Return inclusive bounds; reject malformed, unsatisfiable or multiple ranges."""
+    match = _SINGLE_RANGE.fullmatch(value.strip()) if len(value) <= 128 else None
+    if not match or not size:
+        raise ValueError
+    first, last = match.groups()
+    if not first:
+        if not last or int(last) == 0:
+            raise ValueError
+        return max(0, size - int(last)), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if start > end:
+        raise ValueError
+    return start, end
+
+
+def _open_media(api, key, config):
+    """Resolve a registered item (never a URL path); size and bytes use the same fd."""
+    info = api.item_file_info(*key)
+    if not info.get("exists"):
+        raise FileNotFoundError
+    path = pathlib.Path(info["path"])
+    # Task records can outlive a change to TGDL_ALLOWED_ROOTS.
+    if taskport.is_reparse_point(path):
+        raise FileNotFoundError
+    path = path.resolve(strict=True)
+    roots = tuple(pathlib.Path(root).expanduser().resolve() for root in config.allowed_roots)
+    if not config.desktop_mode and not any(path.is_relative_to(root) for root in roots):
+        raise FileNotFoundError
+    # Reject special files without blocking on FIFO open. O_NOFOLLOW and the
+    # descriptor identity check also reject an item swapped during resolution.
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise FileNotFoundError
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    with contextlib.ExitStack() as cleanup:
+        file = cleanup.enter_context(os.fdopen(os.open(path, flags), "rb", buffering=0))
+        meta = os.fstat(file.fileno())
+        if not stat.S_ISREG(meta.st_mode) or not os.path.samestat(before, meta):
+            raise FileNotFoundError
+        if not config.desktop_mode and not any(
+            path.resolve(strict=True).is_relative_to(root) for root in roots
+        ):
+            raise FileNotFoundError
+        cleanup.pop_all()
+        return file, meta, path.name
+
+
+class _MediaFile(Response):
+    """A single, backpressured descriptor; no new download and no NAS credentials."""
+    def __init__(self, api, key, config, headers, slots):
+        super().__init__()
+        self.lookup = (api, key, config)
+        self.ranges = headers.getlist("range")
+        self.if_range = headers.get("if-range")
+        self.slots = slots
+        self.lock = threading.Lock()
+        self.closed = False
+        self.file = None
+
+    def _claim(self):
+        result = _open_media(*self.lookup)
+        with self.lock:
+            if not self.closed:
+                self.file = result[0]
+                return result
+        result[0].close()  # Cancelled while the NAS was still opening the file.
+        raise FileNotFoundError
+
+    def _close(self):
+        with self.lock:
+            self.closed = True
+            file, self.file = self.file, None
+        if file is not None:
+            file.close()
+
+    async def __call__(self, scope, receive, send):
+        async with self.slots:
+            try:
+                return await self._send_file(scope, receive, send)
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(self._close)
+
+    async def _send_file(self, scope, receive, send):
+        try:
+            file, meta, name = await anyio.to_thread.run_sync(self._claim)
+        except (OSError, ValueError, KeyError, OverflowError, RuntimeError):
+            return await _json_error("文件不存在或不可读取", 404)(scope, receive, send)
+
+        size = meta.st_size
+        # Use Starlette's existing cache validators without reopening the
+        # path, sending it to a proxy, or relying on an ASGI extension.
+        validators = FileResponse(name, media_type=_guess_media_type(name),
+                                  stat_result=meta).headers
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600",
+                   "Last-Modified": validators["last-modified"], "ETag": validators["etag"]}
+        status, start, end = 200, 0, size - 1
+        if self.ranges and (not self.if_range or self.if_range in
+                            (headers["Last-Modified"], headers["ETag"])):
+            try:
+                if len(self.ranges) != 1:
+                    raise ValueError
+                start, end = _byte_interval(self.ranges[0], size)
+            except ValueError:
+                denied = _json_error("Range 非法", 416)
+                denied.headers["Content-Range"] = f"bytes */{size}"
+                denied.headers["Accept-Ranges"] = "bytes"
+                return await denied(scope, receive, send)
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = end - start + 1
+        headers["Content-Length"] = str(length)
+
+        async def chunks():
+            if start:
+                await anyio.to_thread.run_sync(file.seek, start)
+            remaining = length
+            while remaining:
+                chunk = await anyio.to_thread.run_sync(file.read, min(remaining, _MEDIA_CHUNK))
+                if not chunk:
+                    raise OSError("media changed during transfer")
+                remaining -= len(chunk)
+                yield chunk
+
+        await StreamingResponse(chunks(), status_code=status, media_type=_guess_media_type(name),
+                                headers=headers)(scope, receive, send)
+
+
 def _json_error(message, status_code, retry_after=0):
     headers = {"Cache-Control": "no-store"}
     if retry_after:
@@ -574,6 +712,8 @@ def create_app(config, *, engine, api, token="", auth=None):
     # One shared cap across RPC/auth JSON and image uploads. A request holds
     # one slot only while consuming its body, not while executing the handler.
     app.state.body_read_semaphore = asyncio.Semaphore(BODY_READ_CONCURRENCY)
+    # Bound open files and simultaneous offloaded NAS calls per server worker.
+    media_slots = asyncio.Semaphore(_MEDIA_CONCURRENCY)
     web_dir = gui.resource_dir()
     asset_prefix = _web_asset_prefix(web_dir)
     encoded_asset_prefix = asset_prefix.encode("ascii")
@@ -933,47 +1073,7 @@ def create_app(config, *, engine, api, token="", auth=None):
         """
         if not _asset_authorized(request, config, token, auth):
             return _json_error("未授权或会话已过期", 401)
-        info = api.item_file_info(str(task), str(src), str(mid))
-        if not info.get("exists"):
-            return _json_error("文件不存在", 404)
-        path = pathlib.Path(str(info["path"]))
-        size = path.stat().st_size
-        ctype = _guess_media_type(path.name)
-        range_header = request.headers.get("range", "")
-        if range_header.startswith("bytes="):
-            spec = range_header[6:].split(",", 1)[0].strip()
-            try:
-                start_s, _, end_s = spec.partition("-")
-                if start_s:
-                    start = max(0, int(start_s))
-                    end = int(end_s) if end_s else size - 1
-                else:
-                    length = int(end_s or 0)
-                    start = max(0, size - length)
-                    end = size - 1
-            except (TypeError, ValueError):
-                return _json_error("Range 非法", 416)
-            end = min(end, size - 1)
-            if start > end:
-                return _json_error("Range 非法", 416)
-            body = path.read_bytes()[start:end + 1]
-            return Response(
-                content=body,
-                status_code=206,
-                media_type=ctype,
-                headers={
-                    "Content-Range": f"bytes {start}-{end}/{size}",
-                    "Accept-Ranges": "bytes",
-                    "Content-Length": str(len(body)),
-                    "Cache-Control": "private, max-age=3600",
-                },
-            )
-        return FileResponse(
-            path,
-            media_type=ctype,
-            headers={"Accept-Ranges": "bytes",
-                     "Cache-Control": "private, max-age=3600"},
-        )
+        return _MediaFile(api, (task, src, mid), config, request.headers, media_slots)
 
     @app.post("/wallpaper/upload")
     async def wallpaper_upload(request: Request):

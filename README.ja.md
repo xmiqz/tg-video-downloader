@@ -46,7 +46,7 @@
 
 ### Docker Compose で起動する
 
-このバージョンの [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.1/compose.yaml) をダウンロードし、そのファイルがあるディレクトリで実行します。
+このバージョンの [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml) をダウンロードし、そのファイルがあるディレクトリで実行します。
 
 ```sh
 docker compose config --quiet
@@ -61,7 +61,7 @@ Docker ホストでは `http://localhost:8787/` を開きます。別の端末�
 
 | Compose の設定 | 用途 |
 | :-- | :-- |
-| `TGVD_IMAGE` | イメージとタグ。付属ファイルは `v3.0.1` に固定されています。切り戻しに備え、動作確認済みのタグを記録しておいてください。 |
+| `TGVD_IMAGE` | イメージとタグ。付属ファイルは `v3.0.2` に固定されています。切り戻しに備え、動作確認済みのタグを記録しておいてください。 |
 | `TGDL_PORT` | ホスト側ポート。既定は `8787` で、競合する場合は変更できます。 |
 | `TGVD_DATA_DIR` | `/data` にバインドマウントするホスト上の絶対パス。未設定なら名前付きボリュームを使います。バインド先は UID/GID `10001:10001` で書き込めるようにしてください。 |
 
@@ -79,19 +79,23 @@ Docker ホストでは `http://localhost:8787/` を開きます。別の端末�
 
 ## 画面プレビュー
 
-v3.0.1 の Web 画面を英語表示にし、サンプルのダウンロードタスクで撮影しています。
+v3.0.2 のタスクライブラリを英語表示にし、サンプルのタスクで撮影しています。
 
-<p align="center"><img src="docs/images/v3.0.1/desktop-downloads.png" width="900" alt="デスクトップ"></p>
+<p align="center"><img src="docs/images/v3.0.2/desktop-downloads.png" width="900" alt="デスクトップ"></p>
 
 <table>
 <tr><th>タブレット</th><th>スマートフォン</th></tr>
 <tr>
-<td><img src="docs/images/v3.0.1/tablet-downloads.png" width="420" alt="タブレット"></td>
-<td><img src="docs/images/v3.0.1/phone-downloads.png" width="240" alt="スマートフォン"></td>
+<td><img src="docs/images/v3.0.2/tablet-downloads.png" width="420" alt="タブレット"></td>
+<td><img src="docs/images/v3.0.2/phone-downloads.png" width="240" alt="スマートフォン"></td>
 </tr>
 </table>
 
 [過去のバージョンの画像](docs/screenshot-archive.md)
+
+## 3.0.2 の修正
+
+タスク編集画面でファイルを開くと、要求された範囲だけを読み取ります。低速な NAS の検索や読み取りが Web サービスのイベントループをブロックしません。[リリースノート](release-notes/v3.0.2.ja.md)
 
 ## 3.0.1 の変更点
 
