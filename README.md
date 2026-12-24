@@ -46,7 +46,7 @@ The [official image](https://github.com/xmiqz/tg-video-downloader/pkgs/container
 
 ### Start with Docker Compose
 
-Download [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.1/compose.yaml) for this version. From the directory containing it, run:
+Download [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml) for this version. From the directory containing it, run:
 
 ```sh
 docker compose config --quiet
@@ -61,7 +61,7 @@ Open `http://localhost:8787/` on the Docker host, or use its trusted network add
 
 | Compose setting | What it controls |
 | :-- | :-- |
-| `TGVD_IMAGE` | Image and tag; the supplied file pins `v3.0.1`. Keep a known-good tag for rollback rather than assuming `latest` is unchanged. |
+| `TGVD_IMAGE` | Image and tag; the supplied file pins `v3.0.2`. Keep a known-good tag for rollback rather than assuming `latest` is unchanged. |
 | `TGDL_PORT` | Host port (default `8787`); change this if the host port is already in use. |
 | `TGVD_DATA_DIR` | Optional absolute host directory mapped to `/data`. Leave it unset to use the named volume. A bind-mounted directory must be writable by container UID/GID `10001:10001`. |
 
@@ -79,19 +79,23 @@ Tasks, settings and sessions persist in `/data`, with downloads under `/data/dow
 
 ## Interface previews
 
-Fresh screenshots from the v3.0.1 web interface in English, using synthetic downloads.
+Fresh screenshots of the v3.0.2 task library in English, using synthetic task records.
 
-<p align="center"><img src="docs/images/v3.0.1/desktop-downloads.png" width="900" alt="Desktop"></p>
+<p align="center"><img src="docs/images/v3.0.2/desktop-downloads.png" width="900" alt="Desktop"></p>
 
 <table>
 <tr><th>Tablet</th><th>Phone</th></tr>
 <tr>
-<td><img src="docs/images/v3.0.1/tablet-downloads.png" width="420" alt="Tablet"></td>
-<td><img src="docs/images/v3.0.1/phone-downloads.png" width="240" alt="Phone"></td>
+<td><img src="docs/images/v3.0.2/tablet-downloads.png" width="420" alt="Tablet"></td>
+<td><img src="docs/images/v3.0.2/phone-downloads.png" width="240" alt="Phone"></td>
 </tr>
 </table>
 
 [Historical screenshots](docs/screenshot-archive.md)
+
+## What changed in 3.0.2
+
+Opening an existing file from the task editor streams only the requested bytes. Slow NAS mounts no longer block the web event loop during lookup and reads. [Release notes](release-notes/v3.0.2.en.md)
 
 ## What changed in 3.0.1
 
