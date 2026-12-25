@@ -17,7 +17,8 @@ DOCKERFILE = ROOT / "Dockerfile"
 # not installed from requirements-server.txt.
 LOCAL_MODULES = ["server_app", "server_auth", "server_config", "gui", "host",
                  "tg_video_dl", "wallpaper", "taskport", "telegram_login",
-                 "tvd_smb", "tvd_smb_registry", "tvd_smb_task_selection"]
+                 "tvd_smb", "tvd_smb_registry", "tvd_smb_task_selection",
+                 "tvd_smb_delivery", "tvd_smb_task_delivery"]
 
 
 def test_dockerfile_copies_every_local_module():

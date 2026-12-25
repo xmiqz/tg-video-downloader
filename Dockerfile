@@ -40,7 +40,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY server_app.py server_auth.py server_config.py gui.py host.py \
      tg_video_dl.py wallpaper.py taskport.py docker-entrypoint.py LICENSE /app/
 COPY telegram_login.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py /app/
-COPY tvd_smb.py tvd_smb_registry.py tvd_smb_task_selection.py /app/
+COPY tvd_smb.py tvd_smb_registry.py tvd_smb_task_selection.py tvd_smb_delivery.py tvd_smb_task_delivery.py /app/
 COPY web /app/web
 
 WORKDIR /app
