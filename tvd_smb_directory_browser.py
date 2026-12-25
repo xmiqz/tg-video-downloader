@@ -18,6 +18,11 @@ _MAX_PAGES = 32
 _MAX_RESPONSE = 512 * 1024
 _TIMEOUT = 20.0
 _ERROR = {"ok": False, "error": "Could not browse the saved SMB location."}
+_REASONS = frozenset({"connection", "authentication", "permission", "referral",
+                     "directory", "exists", "timeout", "unconfirmed", "unavailable"})
+
+def _failure(reason="unavailable"):
+    return {**_ERROR, "reason": reason if isinstance(reason, str) and reason in _REASONS else "unavailable"}
 
 
 def _relative_child(parent, name):
@@ -30,20 +35,30 @@ def _relative_child(parent, name):
         return None
 
 
-def _directory_rows(tree, parts, relative, *, open_factory=None):
+def _directory_rows(tree, parts, relative, *, open_factory=None, share_prefix=(), create_name=None):
     """Open directories only. Keep ancestor handles open without share-delete.
 
-    No file content, mutation, DFS referral, path outside the verified root,
-    special directories, or reparse traversal.
+    No file content, referral following, path outside the verified root,
+    or reparse traversal. A single explicit child creation is permitted
+    only when create_name is supplied by the confirmed user action.
     """
     from smbprotocol.open import (
         Open, CreateDisposition, CreateOptions, DirectoryAccessMask, FileAttributes,
         ImpersonationLevel, QueryDirectoryFlags, ShareAccess,
     )
     from smbprotocol.file_info import FileInformationClass
-    from smbprotocol.exceptions import NoMoreFiles
+    from smbprotocol.exceptions import NoMoreFiles, NoSuchFile
+    # The capability flag is not a referral. Use the same verified direct
+    # tree qualification as the existing SMB verification/delivery path.
+    # Never follow a referral or retry another host or tree.
     if tree.is_dfs_share:
-        raise ValueError("DFS browsing unavailable")
+        if len(share_prefix) != 2 or not all(type(x) is str and x for x in share_prefix):
+            raise ValueError("unverified SMB share prefix")
+        prefix = tuple(share_prefix)
+    else:
+        prefix = ()
+    if create_name is not None and _relative_child(relative, create_name) is None:
+        raise ValueError("invalid child directory")
     open_factory = open_factory or Open
     opened = []
     dirs = {}
@@ -53,7 +68,7 @@ def _directory_rows(tree, parts, relative, *, open_factory=None):
         # Hold the root and each ancestor against deletion/rename until
         # the listing is finished; do not traverse through a reparse point.
         for length in range(len(parts) + 1):
-            handle = open_factory(tree, "\\".join(parts[:length]))
+            handle = open_factory(tree, chr(92).join((*prefix, *parts[:length])))
             handle.create(
                 ImpersonationLevel.Impersonation,
                 DirectoryAccessMask.FILE_READ_ATTRIBUTES | (DirectoryAccessMask.FILE_LIST_DIRECTORY
@@ -69,6 +84,23 @@ def _directory_rows(tree, parts, relative, *, open_factory=None):
                     or attr & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise ValueError("unsafe SMB directory")
         current = opened[-1]
+        if create_name is not None:
+            # Download start authorizes opening or creating this exact child. Never overwrite or delete.
+            child = open_factory(tree, chr(92).join((*prefix, *parts, create_name)))
+            child.create(
+                ImpersonationLevel.Impersonation,
+                DirectoryAccessMask.FILE_READ_ATTRIBUTES,
+                FileAttributes.FILE_ATTRIBUTE_NORMAL,
+                ShareAccess.FILE_SHARE_READ | ShareAccess.FILE_SHARE_WRITE,
+                CreateDisposition.FILE_OPEN_IF,
+                CreateOptions.FILE_DIRECTORY_FILE | CreateOptions.FILE_OPEN_REPARSE_POINT,
+            )
+            opened.append(child)
+            attr = child.file_attributes
+            if (type(attr) is not int or not attr & FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                    or attr & FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError("child creation unconfirmed")
+            return _relative_child(relative, create_name), False
         for page in range(_MAX_PAGES):
             try:
                 rows = current.query_directory(
@@ -77,6 +109,10 @@ def _directory_rows(tree, parts, relative, *, open_factory=None):
                     max_output=65536,
                 )
             except NoMoreFiles:
+                break
+            except NoSuchFile:
+                if page != 0:
+                    raise
                 break
             if not rows:
                 break
@@ -109,7 +145,9 @@ def _directory_rows(tree, parts, relative, *, open_factory=None):
             raise OSError("SMB directory cleanup failed") from None
 
 
-def _browse_child(pipe, target, relative):
+def _browse_child(pipe, target, relative, create_name=None):
+    from smbprotocol.exceptions import AccessDenied, LogonFailure, ObjectNameCollision, ObjectNameNotFound, ObjectPathNotFound, PathNotCovered
+    stage = "connection"
     try:
         import logging
         logging.disable(logging.CRITICAL)
@@ -120,28 +158,47 @@ def _browse_child(pipe, target, relative):
             account, password = raw.decode("utf-8").split("\0")
             del raw
             try:
+                stage = "authentication"
                 parts = (*target.directories, *relative.split("/")) if relative else target.directories
                 scope = SimpleNamespace(target=target, directory=parts)
                 with _authenticated_directory(connection, scope, account, password) as directory:
-                    rows, truncated = _directory_rows(directory.tree, tuple(parts), relative)
+                    stage = "directory"
+                    rows, truncated = _directory_rows(directory.tree, tuple(parts), relative,
+                        share_prefix=(target.host, target.share), create_name=create_name)
             finally:
                 del account, password
-        result = json.dumps({"dirs": rows, "truncated": truncated}, ensure_ascii=False).encode("utf-8")
-        if len(result) <= _MAX_RESPONSE:
-            pipe.send_bytes(result)
-    except Exception:
-        # Never expose SMB names/paths, credentials, or raw exceptions to logs.
-        return
+        result = ({"created": rows} if create_name is not None else {"dirs": rows, "truncated": truncated})
+        encoded = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        if len(encoded) <= _MAX_RESPONSE:
+            pipe.send_bytes(encoded)
+    except Exception as error:
+        # Only controlled outcomes, never raw errors, credentials or target data.
+        if isinstance(error, PathNotCovered):
+            reason = "referral"
+        elif isinstance(error, ObjectNameCollision):
+            reason = "exists"
+        elif isinstance(error, LogonFailure):
+            reason = "authentication"
+        elif isinstance(error, AccessDenied):
+            reason = "permission"
+        elif isinstance(error, (ObjectNameNotFound, ObjectPathNotFound)):
+            reason = "directory"
+        else:
+            reason = "unconfirmed" if create_name is not None and stage == "directory" else stage
+        try:
+            pipe.send_bytes(json.dumps({"reason": reason}).encode("utf-8"))
+        except (EOFError, OSError):
+            pass
     finally:
         pipe.close()
 
 
-def _run_browser(target, relative, credentials, still_current):
+def _run_browser(target, relative, credentials, still_current, create_name=None):
     account, password = _validated_credentials(credentials)
     payload = bytearray(account + "\0" + password, "utf-8")
     context = multiprocessing.get_context("spawn")
     parent, child = context.Pipe()
-    process = context.Process(target=_browse_child, args=(child, target, relative),
+    process = context.Process(target=_browse_child, args=(child, target, relative, create_name),
                               name="tvd-smb-directory-browser", daemon=True)
     result = None
     try:
@@ -155,7 +212,13 @@ def _run_browser(target, relative, credentials, still_current):
             if parent.poll(0.05):
                 data = parent.recv_bytes(_MAX_RESPONSE)
                 if not sent:
-                    if data != b"ready" or not still_current():
+                    if data != b"ready":
+                        result = json.loads(data.decode("utf-8"))
+                        process.join(1.5)
+                        if process.exitcode != 0 or not still_current():
+                            result = None
+                        break
+                    if not still_current():
                         break
                     parent.send_bytes(payload)
                     payload[:] = bytes(len(payload))
@@ -183,13 +246,15 @@ def _run_browser(target, relative, credentials, still_current):
     return result
 
 
-def browse_saved_directory(store, target_id, subdir="", *, browser=_run_browser):
+def browse_saved_directory(store, target_id, subdir="", *, browser=_run_browser, create_name=None):
     """Only a verified stored profile ID and normalized share-relative path."""
     try:
         destination = validate_destination(store, {"kind": "smb", "id": target_id, "subdir": subdir})
         relative = destination["subdir"]
         if len(relative) > 240:
-            return dict(_ERROR)
+            return _failure("directory")
+        if create_name is not None and _relative_child(relative, create_name) is None:
+            return _failure("directory")
         with store.lock:
             profile = _verified_profile_locked(store, destination["id"])
             if not profile.checked:
@@ -210,9 +275,21 @@ def browse_saved_directory(store, target_id, subdir="", *, browser=_run_browser)
                     return False
         if credentials is None or not still_current():
             return dict(_ERROR)
-        result = browser(target, relative, credentials, still_current)
-        if not still_current() or not isinstance(result, dict) or not isinstance(result.get("dirs"), list):
-            return dict(_ERROR)
+        if create_name is None:
+            result = browser(target, relative, credentials, still_current)
+        else:
+            result = browser(target, relative, credentials, still_current, create_name)
+        if not still_current() or not isinstance(result, dict):
+            return _failure("unconfirmed" if create_name is not None else "timeout")
+        if "reason" in result:
+            return _failure(result["reason"])
+        if create_name is not None:
+            expected = _relative_child(relative, create_name)
+            if result.get("created") != expected:
+                return _failure("unconfirmed")
+            return {"ok": True, "id": destination["id"], "path": expected}
+        if not isinstance(result.get("dirs"), list):
+            return _failure()
         rows = result["dirs"]
         if len(rows) > _MAX_ROWS:
             return dict(_ERROR)
@@ -230,3 +307,10 @@ def browse_saved_directory(store, target_id, subdir="", *, browser=_run_browser)
                 "truncated": result.get("truncated") is True}
     except Exception:
         return dict(_ERROR)
+
+
+def create_saved_folder(store, target_id, parent, name, *, browser=_run_browser):
+    """Ensure one download folder, opened if already present; no overwrite or retry."""
+    if not isinstance(name, str) or not name:
+        return _failure("directory")
+    return browse_saved_directory(store, target_id, parent, browser=browser, create_name=name)

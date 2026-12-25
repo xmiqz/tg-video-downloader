@@ -138,3 +138,70 @@ def test_actual_rpc_requires_desktop_loopback_token_and_same_origin(tmp_path, mo
     with TestClient(headless,base_url="http://127.0.0.1",client=("127.0.0.1",50000)) as client:
         assert client.post("/rpc",json=body,headers=auth).status_code==400
     assert calls==[("fixture","")]
+
+def test_capability_advertised_is_not_referral_and_same_tree_qualification():
+    from smbprotocol.exceptions import PathNotCovered
+    seen=[]
+    class Handle:
+        def __init__(self,tree,path):self.path=path;self.file_attributes=D;seen.append(path)
+        def create(self,*args):pass
+        def query_directory(self,*args,**kwargs):return []
+        def close(self):pass
+    tree=SimpleNamespace(is_dfs_share=True)
+    rows,truncated=_directory_rows(tree,("authorized",),"",share_prefix=("fixture.invalid","share"),open_factory=Handle)
+    assert rows==[] and not truncated
+    assert seen==[chr(92).join(("fixture.invalid","share")),chr(92).join(("fixture.invalid","share","authorized"))]
+    class Referral(Handle):
+        def create(self,*a):raise PathNotCovered()
+    seen.clear()
+    with pytest.raises(PathNotCovered):
+        _directory_rows(tree,("authorized",),"",share_prefix=("fixture.invalid","share"),open_factory=Referral)
+    assert len(seen)==1
+
+def test_create_explicit_one_child_uses_exclusive_no_overwrite():
+    from tvd_smb_directory_browser import create_saved_folder
+    store=Store();calls=[]
+    def worker(target,relative,credentials,still_current,name):
+        assert target.directories==("authorized",)
+        assert relative=="sub" and name=="Channel"
+        assert still_current()
+        calls.append(name)
+        return {"created":"sub/Channel"}
+    result=create_saved_folder(store,store.profile.target_id,"sub","Channel",browser=worker)
+    assert result=={"ok":True,"id":store.profile.target_id,"path":"sub/Channel"} and calls==["Channel"]
+    for name in ("../outside","other/share","other"+chr(92)+"share","", "CON","a"*241):
+        assert not create_saved_folder(store,store.profile.target_id,"sub",name,browser=lambda *a:pytest.fail("unsafe creation"))["ok"]
+    ops=[]
+    class Handle:
+        def __init__(self,tree,path):self.path=path;self.file_attributes=D
+        def create(self,imp,access,attrs,sharing,disposition,options):
+            assert not options & CreateOptions.FILE_DELETE_ON_CLOSE
+            ops.append((self.path,disposition))
+        def close(self):pass
+    result,_=_directory_rows(SimpleNamespace(is_dfs_share=False),("authorized","sub"),"sub",
+                             open_factory=Handle,create_name="Channel")
+    assert result=="sub/Channel"
+    assert ops[-1]==(chr(92).join(("authorized","sub","Channel")),CreateDisposition.FILE_OPEN_IF)
+    assert all(o[1]==CreateDisposition.FILE_OPEN for o in ops[:-1])
+
+def test_existing_name_and_uncertain_results_are_not_retried():
+    from tvd_smb_directory_browser import create_saved_folder
+    store=Store()
+    for reason in ("exists","referral","permission","unconfirmed"):
+        calls=[]
+        def worker(*args):
+            calls.append(True);return {"reason":reason}
+        assert create_saved_folder(store,store.profile.target_id,"","Channel",browser=worker)["reason"]==reason
+        assert len(calls)==1
+
+def test_no_separate_folder_creation_rpc_and_headless_denied(tmp_path,monkeypatch):
+    from _v1_support import make_desktop_app, FakeApi
+    from fastapi.testclient import TestClient
+    import gui
+    a=object.__new__(gui.Api);a.runtime_mode="headless";a._desktop_smb_profiles=Store()
+    assert not a._ensure_smb_download_folder(a._desktop_smb_profiles.profile.target_id,"","Channel")["ok"]
+    app=make_desktop_app(tmp_path,monkeypatch,api=FakeApi())
+    auth={"Authorization":"Bearer desk-token"}
+    with TestClient(app,base_url="http://127.0.0.1",client=("127.0.0.1",50000)) as client:
+        for method in ("create_smb_folder","_ensure_smb_download_folder"):
+            assert client.post("/rpc",json={"method":method,"params":["fixture","","Channel"]},headers=auth).status_code==400

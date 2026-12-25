@@ -1844,7 +1844,7 @@ class Api:
     # ---------- 建任务并下载 ----------
     def start_download(self, channel, title, keys, parallel, folder="",
                        job_id="", query="", name_wide="", scan=None,
-                       destination=None):
+                       destination=None, folder_name=None):
         """T48：job_id 非空 → 从 _search_previews[job_id] 取记录（作业已
         cancelled 也允许用其已到达部分建任务）；job_id 空/缺失 → 走遗留
         全局 _preview（兼容窗口，至少保留一个版本）。其余逻辑逐行不变。"""
@@ -1872,14 +1872,14 @@ class Api:
             return self._start_download_impl(
                 channel, title, keys, parallel, folder=folder,
                 job_id=job_id, query=query, name_wide=name_wide, scan=scan,
-                destination=destination)
+                destination=destination, folder_name=folder_name)
         finally:
             if scan_token and scan.get("_token_verified"):
                 self._release_scan_token(scan_token)
 
     def _start_download_impl(self, channel, title, keys, parallel, folder="",
                              job_id="", query="", name_wide="", scan=None,
-                             destination=None):
+                             destination=None, folder_name=None):
         renames = None
         if destination is not None:
             renames = {
@@ -1893,7 +1893,7 @@ class Api:
         return job_application.start_download_impl(
             channel, title, keys, parallel, folder=folder, job_id=job_id,
             query=query, name_wide=name_wide, scan=scan,
-            destination=destination, renames=renames,
+            destination=destination, renames=renames, folder_name=folder_name,
             deps=self._job_dependencies())
 
     def _validate_smb_destination(self, destination):
@@ -2201,6 +2201,7 @@ class Api:
             is_task_active=core.is_task_active,
             reconcile_task=reconcile,
             validate_smb_destination=self._validate_smb_destination,
+            ensure_smb_folder=self._ensure_smb_download_folder,
             runtime_mode=self.runtime_mode,
             validate_custom_folder=self._validate_custom_download_folder,
         )
@@ -2576,6 +2577,18 @@ class Api:
         try:
             from tvd_smb_directory_browser import browse_saved_directory
             return browse_saved_directory(profiles, target_id, subdir)
+        finally:
+            lock.release()
+
+    def _ensure_smb_download_folder(self, target_id, parent, name):
+        """Called only after new download validation, not a public RPC."""
+        profiles = getattr(self, "_desktop_smb_profiles", None)
+        lock = getattr(self, "_smb_browse_lock", None)
+        if profiles is None or self.runtime_mode != "desktop" or lock is None or not lock.acquire(blocking=False):
+            return {"ok": False, "reason": "unavailable"}
+        try:
+            from tvd_smb_directory_browser import create_saved_folder
+            return create_saved_folder(profiles, target_id, parent, name)
         finally:
             lock.release()
 

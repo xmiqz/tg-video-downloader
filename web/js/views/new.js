@@ -376,13 +376,14 @@ export function buildStartDownloadArguments(fields) {
     source.nameWide || "",
   ];
   if (source.scan) {
-    if (source.destination) {
+    if (source.destination || source.folderName != null) {
       throw new TypeError("scan-new cannot override its destination");
     }
     return args.concat([source.scan]);
   }
   args.push(null);
-  if (source.destination) args.push(source.destination);
+  if (source.folderName != null) args.push(source.destination || null, source.folderName);
+  else if (source.destination) args.push(source.destination);
   return args;
 }
 
@@ -1053,7 +1054,9 @@ function buildDom() {
         customSavePath.focus();
         return;
       }
-      void doStart(folder);
+      const newName = readCustomFolderName();
+      if (newName === undefined) return;
+      void doStart(folder, null, newName);
     },
   });
   const localSave = el("div", { class: "nw-custom-save-local" }, [
@@ -1098,7 +1101,9 @@ function buildDom() {
         else if (!smbChoice.disabled) smbChoice.focus();
         return;
       }
-      void doStart("", selection.destination);
+      const newName = readCustomFolderName();
+      if (newName === undefined) return;
+      void doStart("", selection.destination, newName);
     },
   });
   const smbList = el("div", {
@@ -1109,6 +1114,29 @@ function buildDom() {
     el("div", { class: "nw-save-path-row" }, [smbSubfolder, browseSmb]),
     smbHelp,
   ]);
+  const customSaveNameLabel = el("label", { for:"nw-custom-save-name", text:t("newCustomFolderName", activeLanguage()) });
+  const customSaveName = el("input", { id:"nw-custom-save-name", class:"u-input nw-input",
+    type:"text", autocomplete:"off", maxlength:"80", placeholder:t("newCustomFolderNamePlaceholder",activeLanguage()) });
+  const customSaveCreate = el("input", {id:"nw-custom-save-create",type:"checkbox"});
+  customSaveCreate.checked = true;
+  const customSaveCreateText = el("span", {text:t("newCustomFolderCreate",activeLanguage())});
+  const customSaveCreateLabel = el("label", {class:"nw-custom-folder-check",for:"nw-custom-save-create"}, [customSaveCreate,customSaveCreateText]);
+  const customSaveNameHelp = el("small", {text:t("newCustomFolderNameHelp",activeLanguage())});
+  function readCustomFolderName() {
+    if (!customSaveCreate.checked) return "";
+    const name = customSaveName.value.trim();
+    if (!name) {
+      refs.saveNote.textContent = t("newCustomFolderInvalid", activeLanguage());
+      customSaveName.focus();
+      return undefined;
+    }
+    return name;
+  }
+  customSaveCreate.addEventListener("change",()=>{customSaveName.disabled = !customSaveCreate.checked;});
+  const customNameGroup = el("div", {class:"nw-custom-save-local"}, [
+    customSaveNameLabel,
+    el("div",{class:"nw-save-path-row nw-custom-folder-row"},[customSaveName,customSaveCreateLabel]),
+    customSaveNameHelp]);
   const saveNote = el("p", {
     class: "nw-save-note", role: "status", "aria-live": "polite",
   });
@@ -1126,6 +1154,7 @@ function buildDom() {
       customSaveSeg.el,
       localSave,
       smbList,
+      customNameGroup,
       saveNote,
       el("div", { class: "nw-actions nw-actions--between nw-save-footer" }, [
         customBack, localSaveConfirm, smbSaveConfirm,
@@ -1150,6 +1179,9 @@ function buildDom() {
         list: list.scrollTop,
         ancestors: saveScrollAncestors(wiz2),
       };
+      customSaveName.value = smbDefaultFolderName(previewData?.title || previewData?.channel);
+      customSaveCreate.checked = true;
+      customSaveName.disabled = false;
       gotoStep(3);
       customPanelTitle.focus({ preventScroll: true });
       document.scrollingElement?.scrollTo?.({ top: 0 });
@@ -1220,6 +1252,7 @@ function buildDom() {
     customPanelTitle: customPanelTitle,
     customLocalMode: customLocalMode, customSmbMode: customSmbMode, customSaveSeg: customSaveSeg,
     customSavePathLabel: customSavePathLabel, customSavePath: customSavePath, browseSave: browseSave,
+    customSaveNameLabel, customSaveName, customSaveNameHelp, customSaveCreate, customSaveCreateText,
     localSaveHelp: localSaveHelp, localSaveConfirm: localSaveConfirm,
     smbChoiceLabel: smbChoiceLabel, smbChoice: smbChoice,
     smbSubfolderLabel: smbSubfolderLabel, smbSubfolder: smbSubfolder, browseSmb: browseSmb,
@@ -1292,6 +1325,10 @@ function updateCustomSaveCopy() {
   refs.smbSubfolderLabel.textContent = t("newSaveSubdir", language);
   refs.smbSubfolder.placeholder = t("newSaveSubdirPlaceholder", language);
   refs.browseSmb.textContent = t("newSaveBrowse", language);
+  refs.customSaveNameLabel.textContent = t("newCustomFolderName", language);
+  refs.customSaveName.placeholder = t("newCustomFolderNamePlaceholder", language);
+  refs.customSaveCreateText.textContent = t("newCustomFolderCreate", language);
+  refs.customSaveNameHelp.textContent = t("newCustomFolderNameHelp", language);
   refs.smbHelp.textContent = t("newSaveSmbHelp", language);
   refs.smbSaveConfirm.textContent = t("newSaveStartAction", language);
   renderCustomProfiles();
@@ -1316,6 +1353,22 @@ export function customSmbFolderChoice(reply, id) {
       typeof reply.path !== "string") return null;
   const chosen = smbDestinationFrom(id, reply.path);
   return chosen && chosen.subdir === reply.path ? chosen : null;
+}
+
+export function smbDefaultFolderName(title) {
+  const cleaned = String(title || "").replace(/[<>:"/|?*]/g, "_")
+    .replaceAll(String.fromCharCode(92), "_")
+    .replace(/[\u0000-\u001f\u007f]/g, "_").trim().replace(/[. ]+$/, "").slice(0, 80);
+  if (!cleaned || cleaned === "." || cleaned === "..") return "Download";
+  return /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(cleaned) ? "_" + cleaned : cleaned;
+}
+
+export function smbFolderErrorKey(reason) {
+  const names = { connection:"newSmbFolderConnection", authentication:"newSmbFolderAuth",
+    permission:"newSmbFolderPermission", referral:"newSmbFolderReferral",
+    directory:"newFolderReadFailed", exists:"newSmbFolderExists",
+    timeout:"newSmbFolderTimeout", unconfirmed:"newSmbFolderUnconfirmed" };
+  return Object.hasOwn(names, reason) ? names[reason] : "newFolderReadFailed";
 }
 
 function openCustomFolderBrowser(trigger, mode = "local") {
@@ -1351,9 +1404,16 @@ function openCustomFolderBrowser(trigger, mode = "local") {
   });
   customFolderOverlay = ov;
   const choose = ov.el.querySelector('[data-action="choose"]');
-  const setChoice = value => { choice = value; choose.disabled = !value; };
+  const setChoice = value => {
+    choice = value; choose.disabled = !value;
+    choose.setAttribute("aria-disabled", String(choose.disabled));
+  };
   async function browse(path) {
     const ticket = ++gen; parent = null; up.disabled = true; setChoice(null);
+    if (smb) {
+      pathField.value = "/" + (path || "");
+      roots.replaceChildren(el("button", {class:"u-btn u-btn--ghost",type:"button",text:profile.name || T("newSmbFolderRoot"),onclick:()=>void browse("")}));
+    }
     list.replaceChildren(); list.setAttribute("aria-busy", "true"); status.textContent = T("newFolderLoading");
     const stillCurrent = () => ticket === gen && ov.isOpen() && epoch === customSaveEpoch;
     try {
@@ -1361,7 +1421,7 @@ function openCustomFolderBrowser(trigger, mode = "local") {
         ? await window.pywebview.api.browse_smb_folders(profile.id, path || "")
         : await window.pywebview.api.browse_folders(path || "");
       if (!stillCurrent()) return;
-      if (!reply?.ok) { status.textContent = T("newFolderReadFailed"); return; }
+      if (!reply?.ok) { status.textContent = T(smb ? smbFolderErrorKey(reply?.reason) : "newFolderReadFailed"); return; }
       if (smb && (reply.id !== profile.id || refs.smbChoice.value !== profile.id)) {
         status.textContent = T("newFolderReadFailed"); return;
       }
@@ -1418,6 +1478,9 @@ function resetCustomSaveSelection() {
   if (!refs) return;
   refs.customPanel.hidden = true;
   refs.customSavePath.value = "";
+  refs.customSaveName.value = "";
+  refs.customSaveCreate.checked = true;
+  refs.customSaveName.disabled = false;
   refs.smbChoice.replaceChildren();
   refs.smbChoice.disabled = true;
   refs.smbChoice.value = "";
@@ -2166,7 +2229,7 @@ async function loadAcctAlts() {
 // ============================================================
 // 开始下载（app.js:852-872；两处 alert → toast，T10 契约 §4 承接）
 // ============================================================
-async function doStart(saveFolder = "", destination = null) {
+async function doStart(saveFolder = "", destination = null, folderName = null) {
   if (!refs || startBusy) return;
   startBusy = true;
   const usingCustom = !refs.customPanel.hidden;
@@ -2177,8 +2240,14 @@ async function doStart(saveFolder = "", destination = null) {
     feedback.textContent = message;
     toast("warn", message);
   }
-  if (scanFlow && (saveFolder || destination)) {
+  if (scanFlow && (saveFolder || destination || folderName !== null)) {
     rejectStart(t("newSaveScanUnavailable", activeLanguage()));
+    return;
+  }
+  if (folderName !== null && (typeof folderName !== "string" || folderName.length > 80 ||
+      (folderName && (folderName.includes("/") || folderName.includes(String.fromCharCode(92)) ||
+      normalizeSmbSubdir(folderName) !== folderName || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(folderName))))) {
+    rejectStart(t("newCustomFolderInvalid", activeLanguage()));
     return;
   }
   if (saveFolder && customLocalSavePath(saveFolder, !!scanFlow) === null) {
@@ -2244,6 +2313,8 @@ async function doStart(saveFolder = "", destination = null) {
   refs.browseSave.disabled = true;
   refs.localSaveConfirm.disabled = true;
   refs.smbSaveConfirm.disabled = true;
+  refs.customSaveName.disabled = true;
+  refs.customSaveCreate.disabled = true;
   refs.customBack.disabled = true;
   const creating = t(destination ? "newStartValidating" : "newStartCreating", activeLanguage());
   feedback.textContent = creating;
@@ -2259,6 +2330,8 @@ async function doStart(saveFolder = "", destination = null) {
     refs.browseSave.disabled = false;
     refs.localSaveConfirm.disabled = false;
     refs.smbSaveConfirm.disabled = !customProfiles.length;
+    refs.customSaveCreate.disabled = false;
+    refs.customSaveName.disabled = !refs.customSaveCreate.checked;
     refs.customBack.disabled = false;
     feedbackButton.removeAttribute("aria-busy");
     refs.localSaveConfirm.textContent = t("newSaveStartAction", activeLanguage());
@@ -2291,6 +2364,7 @@ async function doStart(saveFolder = "", destination = null) {
       nameWide: lockedNameWide,
       scan: lockedScan,
       destination: lockedScan ? null : destination,
+      folderName: lockedScan ? null : folderName,
     });
     r = await window.pywebview.api.start_download(...args);
   } catch (e) {

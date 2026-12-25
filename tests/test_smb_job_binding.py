@@ -716,3 +716,39 @@ def test_real_resolver_accepts_only_the_job_spool_identity_and_cancels(tmp_path,
     assert completed == "ok"
     assert len(calls) == 1
     assert calls[0][3] == source
+
+@pytest.mark.parametrize("name", ["Channel name", ""])
+def test_smb_custom_name_prepares_exact_child_or_uses_selected_parent(tmp_path,monkeypatch,name):
+    deps=deps_for(tmp_path)
+    deps.preview=lambda:{("channel",1):record()}
+    calls=[]
+    def ensure(target,parent,child):
+        calls.append((target,parent,child))
+        return {"ok":True,"id":target,"path":parent+"/"+child}
+    deps.ensure_smb_folder=ensure
+    from tvd_smb import normalize_smb_subdir
+    deps.validate_smb_destination=lambda d:dict(d,subdir=normalize_smb_subdir(d["subdir"]))
+    monkeypatch.setattr(jobs.asyncio,"run_coroutine_threadsafe",lambda coro,loop:FakeFuture(coro))
+    monkeypatch.setattr(jobs.threading,"Thread",FakeThread)
+    result=jobs.start_download_impl(**start_args(deps),destination=dict(RAW_DESTINATION),folder_name=name)
+    assert result["ok"]
+    assert deps.created[0]["smb_destination"]["subdir"]==("batch/one/"+name if name else "batch/one")
+    assert calls==([(TARGET_ID,"batch/one",name)] if name else [])
+
+@pytest.mark.parametrize("name", ["My directory", ""])
+def test_local_custom_folder_name_respects_checkbox(tmp_path,monkeypatch,name):
+    deps=deps_for(tmp_path)
+    deps.preview=lambda:{("channel",1):record()}
+    monkeypatch.setattr(jobs.asyncio,"run_coroutine_threadsafe",lambda coro,loop:FakeFuture(coro))
+    monkeypatch.setattr(jobs.threading,"Thread",FakeThread)
+    parent=tmp_path/"parent"
+    result=jobs.start_download_impl(**start_args(deps),folder=str(parent),folder_name=name)
+    assert result["ok"]
+    assert pathlib.Path(deps.created[0]["folder"])==(parent/name if name else parent)
+
+@pytest.mark.parametrize("name", ["../outside", "a/b", "CON", "  space", "a"*81])
+def test_invalid_folder_name_fails_before_remote_preparation(tmp_path,name):
+    deps=deps_for(tmp_path);deps.preview=lambda:{("channel",1):record()}
+    deps.ensure_smb_folder=lambda *a:pytest.fail("unsafe remote folder preparation")
+    assert not jobs.start_download_impl(**start_args(deps),destination=dict(RAW_DESTINATION),folder_name=name)["ok"]
+    assert not deps.created

@@ -292,3 +292,22 @@ test("verified SMB chooser supports root, nested path and refuses stale or unsaf
  assert.match(SOURCE,/refs.smbSubfolder.value = choice.subdir/);
  assert.match(SOURCE,/parent !== null/);
 });
+
+test("local and SMB custom folder name defaults to channel title and checkbox controls direct save",async()=>{
+ const {smbDefaultFolderName,smbFolderErrorKey,buildStartDownloadArguments}=await import("../../web/js/views/new.js");
+ assert.equal(smbDefaultFolderName("新闻频道"),"新闻频道");
+ assert.equal(smbDefaultFolderName("频道/视频"),"频道_视频");
+ assert.equal(smbDefaultFolderName("CON"),"_CON");
+ assert.equal(smbFolderErrorKey("permission"),"newSmbFolderPermission");
+ assert.equal(smbFolderErrorKey("unconfirmed"),"newSmbFolderUnconfirmed");
+ assert.match(SOURCE,/customSaveName.value = smbDefaultFolderName\(previewData\?\.title/);
+ assert.match(SOURCE,/customSaveCreate.checked = true/);
+ assert.match(SOURCE,/if \(!customSaveCreate.checked\) return ""/);
+ assert.doesNotMatch(SOURCE,/api.create_smb_folder/);
+ const local=buildStartDownloadArguments({channel:"c",title:"t",keys:[],parallel:1,folder:"C:/test",folderName:""});
+ assert.deepEqual(local.slice(-3),[null,null,""]);
+ const smb=buildStartDownloadArguments({channel:"c",title:"t",keys:[],parallel:1,destination:{kind:"smb",id:TARGET_ID,subdir:"test"},folderName:"Custom"});
+ assert.equal(smb.at(-1),"Custom");
+ assert.equal(smb.at(-2).subdir,"test");
+ assert.throws(()=>buildStartDownloadArguments({scan:{},folderName:""}));
+});

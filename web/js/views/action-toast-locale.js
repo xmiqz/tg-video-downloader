@@ -20,6 +20,8 @@ const M = Object.freeze({
 // Exact app-owned SMB error strings also need Chinese and Japanese display.
 // Do not translate arbitrary server responses or expose additional details.
 const SMB_ERRORS=Object.freeze({
+ "Could not prepare the SMB download folder.":["无法创建或访问 SMB 下载文件夹，请检查保存位置。","Could not prepare the SMB download folder. Check the selected location.","SMB のダウンロードフォルダーを準備できません。保存先を確認してください。"],
+ "Invalid custom folder name.":["自定义文件夹名称无效。","Invalid custom folder name.","指定したフォルダー名が無効です。"],
  "Could not verify the download destination.":["无法确认下载保存位置，请检查保存位置后重试。","Could not verify the download location. Check it and try again.","保存先を確認できません。保存先を確認して再試行してください。"],
  "Selected SMB destination is unavailable.":["SMB 保存位置不可用，请检查已保存的连接。","The selected SMB location is unavailable. Check the saved connection.","SMB の保存先を利用できません。保存済みの接続を確認してください。"],
  "SMB source tasks cannot be used for scan-new batches.":["当前版本暂不支持对 SMB 保存的任务执行扫新下载。","Incremental downloads from SMB tasks are not supported in this version.","このバージョンでは SMB 保存タスクの新着ダウンロードに対応していません。"],

@@ -81,6 +81,7 @@ class JobDependencies:
     data_dir: Any = None
     validate_custom_folder: Callable | None = None
     runtime_mode: str = ""
+    ensure_smb_folder: Callable | None = None
 
 
 _SMB_DESTINATION_ERROR = "Selected SMB destination is unavailable."
@@ -801,8 +802,18 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
 
 def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                         query="", name_wide="", scan=None, destination=None,
-                        renames=None,
+                        renames=None, folder_name=None,
                         *, deps):
+    if folder_name is not None:
+        if scan is not None or (destination is None and not folder):
+            return {"ok": False, "error": "Invalid custom folder name."}
+        if type(folder_name) is not str or len(folder_name) > 80 or folder_name != folder_name.strip():
+            return {"ok": False, "error": "Invalid custom folder name."}
+        try:
+            if folder_name:
+                taskport.validate_media_name(folder_name)
+        except (TypeError, ValueError):
+            return {"ok":False,"error":"Invalid custom folder name."}
     if destination is not None and str(folder or "").strip():
         return {
             "ok": False,
@@ -940,8 +951,15 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         )
         if folder_error:
             return {"ok": False, "error": folder_error}
-        if scan:
+        if scan or folder_name == "":
             folder_dest = root
+        elif folder_name is not None:
+            folder_dest = root / folder_name
+            try:
+                if taskport.is_reparse_point(folder_dest):
+                    return {"ok":False,"error":"Local folder is unavailable."}
+            except (OSError,ValueError):
+                return {"ok":False,"error":"Local folder is unavailable."}
         else:
             safe = "".join(
                 c for c in (title or channel) if c not in '\\/:*?"<>|').strip()
@@ -955,6 +973,23 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             return {"ok": False,
                     "error": f"目录不可用：{type(e).__name__}: {e}"}
 
+    if smb_destination is not None and scan is None and folder_name:
+        ensure = getattr(deps, "ensure_smb_folder", None)
+        if not callable(ensure):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
+        parent = smb_destination["subdir"]
+        expected = "/".join(filter(None, (parent, folder_name)))
+        try:
+            from tvd_smb import normalize_smb_subdir
+            if len(expected) > 240 or normalize_smb_subdir(expected) != expected:
+                return {"ok":False,"error":"Invalid custom folder name."}
+            result = ensure(smb_destination["id"], parent, folder_name)
+            if not isinstance(result, dict) or not result.get("ok") or (
+                result.get("id"),result.get("path")) != (smb_destination["id"],expected):
+                return {"ok":False,"error":"Could not prepare the SMB download folder."}
+            smb_destination = dict(smb_destination, subdir=expected)
+        except (OSError, ValueError, TypeError, ImportError):
+            return {"ok":False,"error":"Could not prepare the SMB download folder."}
     task_items = [deps.make_task_item(r) for r in todo]
     task_params = {
         "parallel": max(1, min(int(parallel), 8)),

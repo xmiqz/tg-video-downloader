@@ -278,6 +278,12 @@ html.liquid .u-toast {
   gap: var(--space-3);
   min-width: 0;
 }
+/* Disabled confirmation is visibly inactive, not a highlighted action. */
+.u-overlay-actions button:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
 .u-overlay-actions {
   display: flex;
   flex-wrap: wrap;
