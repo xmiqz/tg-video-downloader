@@ -20,6 +20,8 @@ const M = Object.freeze({
 // Exact app-owned SMB error strings also need Chinese and Japanese display.
 // Do not translate arbitrary server responses or expose additional details.
 const SMB_ERRORS=Object.freeze({
+ "Could not verify the download destination.":["无法确认下载保存位置，请检查保存位置后重试。","Could not verify the download location. Check it and try again.","保存先を確認できません。保存先を確認して再試行してください。"],
+ "Selected SMB destination is unavailable.":["SMB 保存位置不可用，请检查已保存的连接。","The selected SMB location is unavailable. Check the saved connection.","SMB の保存先を利用できません。保存済みの接続を確認してください。"],
  "SMB source tasks cannot be used for scan-new batches.":["当前版本暂不支持对 SMB 保存的任务执行扫新下载。","Incremental downloads from SMB tasks are not supported in this version.","このバージョンでは SMB 保存タスクの新着ダウンロードに対応していません。"],
  "SMB destination is not available for scan-new batches.":["追加扫描暂不支持自定义 SMB 保存位置。","Custom SMB destinations are not supported for incremental scans.","新着スキャンでは SMB の保存先を指定できません。"],
  "SMB destination is unavailable.":["SMB 保存位置不可用，请检查已保存的连接。","SMB destination is unavailable. Check the saved connection.","SMB 保存先を利用できません。保存済みの接続を確認してください。"],

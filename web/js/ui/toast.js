@@ -105,6 +105,16 @@ export function createToaster(opts) {
     const s = spec || {};
     const type = s.type === "error" || s.type === "warn" || s.type === "ok" ? s.type : "ok";
     const h = ensureHost();
+    // A persistent identical error is already visible; do not stack copies.
+    // Distinct detail or text remains a distinct warning.
+    const errorKey = type === "error" ? JSON.stringify([
+      s.textKey || "", String(s.text ?? ""), s.detailKey || "", String(s.detail ?? "")
+    ]) : null;
+    if (errorKey !== null) {
+      const duplicate = currentIds().find(r => r.type === "error"
+        && r.el.dataset.tErrorKey === errorKey && !r.el.classList.contains("is-out"));
+      if (duplicate) return duplicate.id;
+    }
     // 队列策略（planToastStack）：满员 + 非本条 error → 淘汰插入序最旧非 error
     const stack = currentIds().map(function (r) { return { id: r.id, type: r.type }; });
     const plan = planToastStack(stack, { type: type }, { max: max });
@@ -118,6 +128,7 @@ export function createToaster(opts) {
     card.className = "u-toast u-toast--" + type;
     card.dataset.tId = id;
     card.dataset.tType = type;
+    if (errorKey !== null) card.dataset.tErrorKey = errorKey;
 
     const mark = doc.createElement("span");
     mark.className = "u-toast-mark";

@@ -167,3 +167,55 @@ def test_startup_relocation_skips_future_schema_and_mismatched_ids(tmp_path):
     assert calls == []
     assert not list(root.iterdir())
     assert {p.name: p.read_bytes() for p in tasks.iterdir()} == before
+
+def test_copied_smb_spool_uses_existing_current_cache_without_touching_old(tmp_path):
+    import tvd_config
+    name=tvd_config.PORTABLE_DATA_NAMES["en"]
+    old_data=tmp_path/"old"/name
+    data=tmp_path/"new"/name
+    tasks=data/"tasks"
+    tasks.mkdir(parents=True)
+    root=data/"downloads"
+    root.mkdir()
+    old=old_data/"smb-spool"/"task1"
+    new=data/"smb-spool"/"task1"
+    old.mkdir(parents=True)
+    new.mkdir(parents=True)
+    (old/"part").write_bytes(b"original")
+    (new/"part").write_bytes(b"copy")
+    raw={"id":"task1","folder":str(old),"items":[],
+         "smb_destination":{"kind":"smb","id":"smb-"+"a"*64,"subdir":"safe"}}
+    (tasks/"task1.json").write_text(json.dumps(raw),encoding="utf-8")
+    saved=[]
+    def save(task, force=False):
+        assert force
+        saved.append(dict(task))
+        return True
+    assert tvd_config.relocate_imported_tasks(task_root=tasks,load_config=lambda:{},
+        get_download_root=lambda _:root,save_task=save)==[("task1",str(old),str(new))]
+    assert saved[0]["smb_destination"]==raw["smb_destination"]
+    assert saved[0]["folder"]==str(new)
+    assert (old/"part").read_bytes()==b"original"
+    assert (new/"part").read_bytes()==b"copy"
+
+
+def test_smb_spool_never_falls_back_to_ordinary_directory(tmp_path):
+    import tvd_config
+    data=tmp_path/tvd_config.PORTABLE_DATA_NAMES["en"]
+    tasks=data/"tasks"
+    tasks.mkdir(parents=True)
+    root=data/"downloads"
+    root.mkdir()
+    for key, folder in [
+        ("missing",tmp_path/"old"/data.name/"smb-spool"/"missing"),
+        ("wrong_id",tmp_path/"old"/data.name/"smb-spool"/"other"),
+        ("arbitrary",tmp_path/"other"/"smb-spool"/"arbitrary"),
+    ]:
+        if key!="missing":
+            (data/"smb-spool"/key).mkdir(parents=True)
+        (tasks/(key+".json")).write_text(json.dumps({"id":key,"folder":str(folder),
+          "items":[],"smb_destination":{"kind":"smb","id":"smb-"+"b"*64,"subdir":""}}),encoding="utf-8")
+    calls=[]
+    assert tvd_config.relocate_imported_tasks(task_root=tasks,load_config=lambda:{},
+        get_download_root=lambda _:root,save_task=lambda *a,**kw:calls.append(a))==[]
+    assert not calls and not list(root.iterdir())

@@ -85,6 +85,41 @@ def get_download_root(cfg, *, default_root):
     return root
 
 
+def _copied_smb_spool(task, task_root, download_root):
+    """Rebase a copied portable task to its existing private cache only.
+
+    Never open the recorded old folder, create a missing spool, move files,
+    or change the destination/profile. The delivery preflight still verifies
+    the profile and every item before any network access.
+    """
+    import re
+    from tvd_smb_task_delivery import is_local_folder
+
+    task_id = task.get("id")
+    raw = task.get("folder")
+    if (not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id)
+            or not isinstance(raw, str) or not raw):
+        return None
+    if raw.startswith(('\\\\', "//")):
+        return None
+    old = pathlib.PureWindowsPath(raw) if '\\' in raw else pathlib.PurePath(raw)
+    if (not old.is_absolute() or ".." in old.parts or len(old.parts) < 4
+            or old.name != task_id or old.parent.name != "smb-spool"):
+        return None
+    data = pathlib.Path(task_root).parent.absolute()
+    # Only the known portable data-root layouts, never an arbitrary old path.
+    if old.parent.parent.name not in set(PORTABLE_DATA_NAMES.values()) | {data.name}:
+        return None
+    target = data / "smb-spool" / task_id
+    if str(target) == raw or not is_local_folder(target):
+        return None
+    try:
+        target.relative_to(pathlib.Path(download_root).absolute().resolve())
+    except ValueError:
+        return target
+    return None
+
+
 def relocate_imported_tasks(*, task_root, load_config, get_download_root,
                             save_task, schema_version=1):
     """Repair task folders after a data directory is copied to another machine.
@@ -117,6 +152,18 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root,
             continue
         raw = str(task.get("folder") or "").strip()
         if not raw:
+            continue
+        if "smb_destination" in task:
+            # SMB folders are private local cache paths, never ordinary
+            # destination folders. Do not apply generic relocation to them.
+            target = _copied_smb_spool(task, task_root, root)
+            if target is not None:
+                try:
+                    task["folder"] = str(target)
+                    if save_task(task, force=True):
+                        changed.append((task["id"], raw, str(target)))
+                except OSError:
+                    pass
             continue
         old = pathlib.Path(raw).expanduser()
         if old.exists():

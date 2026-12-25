@@ -25,3 +25,11 @@ test("SMB scan source restriction is clear in all three interface languages",()=
  assert.match(tr(error,"ja"),/対応していません/);
  assert.equal(tr("other raw diagnostic","zh-CN"),"other raw diagnostic");
 });
+
+test("download destination failures are localized",()=>{
+ for(const error of ["Could not verify the download destination.","Selected SMB destination is unavailable."]){
+  assert.notEqual(tr(error,"zh"),error);
+  assert.notEqual(tr(error,"ja"),error);
+  assert.match(tr(error,"en"),/location/);
+ }
+});
