@@ -3405,6 +3405,7 @@ def main():
         host_app = wv2_app.NativeHost(
             os.path.join(str(core.DATA_DIR), "wv2"),
             smb_panel_provider=lambda: api._desktop_smb_profiles,
+            smb_panel_opened=lambda: handle.push_event("smb_panel_opened", [{}]),
             smb_panel_closed=lambda: handle.push_event("smb_profiles_changed", [{}]))
 
         # 4) 注入连接信息与事件推送句柄

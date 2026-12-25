@@ -23,6 +23,8 @@
 // ============================================================
 
 export const OVERLAY_FORM_BREAKPOINT = 768;
+// Only the uppermost live overlay handles user dismissal and keyboard focus.
+const OPEN_OVERLAYS=new WeakMap();
 
 export function resolveOverlayForm(width) {
   const w = typeof width === "number" ? width : Number(width);
@@ -107,6 +109,11 @@ export function createOverlay(opts) {
   root.append(panel);
 
   const lockTarget = o.lockScrollTarget || doc.documentElement;
+  function stack() {
+    if(!OPEN_OVERLAYS.has(lockTarget))OPEN_OVERLAYS.set(lockTarget,[]);
+    return OPEN_OVERLAYS.get(lockTarget);
+  }
+  function isTop(){const frames=stack();return frames[frames.length-1]===root;}
 
   const mqListeners = [];
 
@@ -124,7 +131,7 @@ export function createOverlay(opts) {
   }
 
   function onKeydown(e) {
-    if (disposed || !opened) return;
+    if (disposed || !opened || e.defaultPrevented || !isTop()) return;
     if (e.key === "Escape") {
       e.preventDefault();
       api.close("esc");
@@ -197,12 +204,15 @@ export function createOverlay(opts) {
   function releaseOverlayState(restoreFocus) {
     cancelOpenFrame();
     root.classList.remove("is-open");
-    lockTarget.classList.remove("u-scroll-lock");
-    if (restoreFocus !== false) restoreTriggerFocus();
+    const frames=stack(), top=frames[frames.length-1]===root;
+    const at=frames.lastIndexOf(root);
+    if(at>=0)frames.splice(at,1);
+    if(!frames.length)lockTarget.classList.remove("u-scroll-lock");
+    if (top && restoreFocus !== false) restoreTriggerFocus();
   }
 
-  mask.addEventListener("click", function () { api.close("mask"); });
-  xBtn.addEventListener("click", function () { api.close("x"); });
+  mask.addEventListener("click", function () { if(isTop())api.close("mask"); });
+  xBtn.addEventListener("click", function () { if(isTop())api.close("x"); });
   doc.addEventListener("keydown", onKeydown);
   if (win && win.addEventListener) {
     win.addEventListener("resize", onResize);
@@ -238,6 +248,7 @@ export function createOverlay(opts) {
       // 原位展开并在关闭时沿同一路径收回。
       setTriggerOrigin(triggerEl);
       opened = true;
+      stack().push(root);
       const reveal = function () {
         openFrame = 0;
         if (!disposed && opened) root.classList.add("is-open");

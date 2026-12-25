@@ -234,7 +234,9 @@ let startBusy=false,scanFlow=null;function closeCustomSaveStep(){gotoStep(2)};re
   assert.equal(refs.customSave.attrs['aria-expanded'],'false');
   run.gotoStep(3);run.setBusy(true);run.setSelCount(2);assert.equal(refs.customSave.disabled,true);
   run.setSelCount(0);assert.equal(refs.customPanel.hidden,false,'do not interrupt in-flight submission');
-  assert.match(SOURCE,/if \(!selected\.size \|\| scanFlow \|\| startBusy\) return/);
+  assert.match(SOURCE,/if \(startBusy\) return/);
+  assert.match(SOURCE,/if \(!selected\.size \|\| scanFlow\) \{[\s\S]{0,280}newSaveUseTaskRoot[\s\S]{0,280}newSaveSelectFirst/);
+  assert.match(SOURCE,/refs\.customSave\.disabled = startBusy/);
 });
 
 test('custom save validates an explicit verified connection separately from its subfolder', async () => {

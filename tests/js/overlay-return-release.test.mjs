@@ -175,3 +175,26 @@ test("shared CSS preserves task-detail right entry and reduced motion", async ()
   assert.match(tasks, /\.u-overlay\.tk-sheet-ov \.u-overlay-panel[\s\S]*transform:\s*translateX\(calc\(100% \+ 30px\)\)/);
   assert.match(tasks, /@media \(max-width: 767\.98px\)[\s\S]*\.u-overlay\.tk-sheet-ov \.u-overlay-panel[\s\S]*transform:\s*translateX\(calc\(100% \+ 16px\)\)[\s\S]*\.u-overlay\.tk-sheet-ov\.is-open \.u-overlay-panel\s*\{\s*transform:\s*none/);
 });
+
+test("nested overlays keep background locked until the final live panel closes", () => {
+  const {doc,win}=fixture({reduced:true});
+  const lower=createOverlay({doc,win,form:"modal",title:"Account overview"});
+  const upper=createOverlay({doc,win,form:"modal",title:"Confirm"});
+  lower.open();upper.open();
+  assert.equal(doc.documentElement.classList.contains("u-scroll-lock"),true);
+  upper.close("mask");upper.destroy();
+  assert.equal(lower.isOpen(),true);
+  assert.equal(doc.documentElement.classList.contains("u-scroll-lock"),true);
+  lower.close("mask");lower.destroy();
+  assert.equal(doc.documentElement.classList.contains("u-scroll-lock"),false);
+});
+test("destroying a closing lower layer does not unlock a newer overlay",()=>{
+  const {doc,win}=fixture({reduced:true});
+  const old=createOverlay({doc,win,title:"Old"});
+  const current=createOverlay({doc,win,title:"Current"});
+  old.open();old.close("cancel");current.open();old.destroy();
+  assert.equal(current.isOpen(),true);
+  assert.equal(doc.documentElement.classList.contains("u-scroll-lock"),true);
+  current.close("x");
+  assert.equal(doc.documentElement.classList.contains("u-scroll-lock"),false);
+});

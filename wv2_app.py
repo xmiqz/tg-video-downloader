@@ -781,9 +781,10 @@ class _Interval(host.TimerHandle):
 class NativeHost(host.HostApp):
     """ctypes 直宿主系统 WebView2 的窗口宿主。"""
 
-    def __init__(self, data_dir, loader_path=None, debug=False, *, smb_panel_provider=None, smb_panel_closed=None):
+    def __init__(self, data_dir, loader_path=None, debug=False, *, smb_panel_provider=None, smb_panel_closed=None, smb_panel_opened=None):
         self._smb_panel_provider = smb_panel_provider
         self._smb_panel_closed = smb_panel_closed
+        self._smb_panel_opened = smb_panel_opened
         self.data_dir = os.path.abspath(data_dir)
         self.debug = bool(debug)
         self.failures = []
@@ -918,6 +919,11 @@ class NativeHost(host.HostApp):
         from tvd_smb_add_panel import show_native_panel
         self._smb_dialog_open = True
         try:
+            # Presentation only, emitted after the existing native trust gates.
+            opened = getattr(self, "_smb_panel_opened", None)
+            if callable(opened):
+                try: opened()
+                except Exception: pass
             show_native_panel(
                 hwnd,
                 getattr(self, "_smb_panel_provider", None),

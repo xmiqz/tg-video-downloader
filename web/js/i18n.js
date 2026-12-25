@@ -347,6 +347,8 @@ const STRINGS = Object.freeze({
     "No verified SMB connection is available. Verify one in Settings first.",
     "利用できる検証済み SMB 接続がありません。先に設定で検証してください。",
   ],
+  newSaveSelectFirst: ["请先选择要下载的视频。", "Select videos to download first.", "先にダウンロードする動画を選択してください。"],
+  newSaveUseTaskRoot: ["追加扫描沿用原任务的保存位置。", "Additional scans use the original task destination.", "追加スキャンは元のタスクの保存先を使用します。"],
   newSaveLoadFailed: [
     "无法读取已保存的 SMB 连接。",
     "Could not load saved SMB connections.",

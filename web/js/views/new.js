@@ -1127,7 +1127,13 @@ function buildDom() {
     text: t("newCustomSave", activeLanguage()), disabled: true,
     "aria-controls": "nw-custom-save", "aria-expanded": "false",
     onclick: async function () {
-      if (!selected.size || scanFlow || startBusy) return;
+      if (startBusy) return;
+      if (!selected.size || scanFlow) {
+        startStatus.textContent=t(scanFlow?"newSaveUseTaskRoot":"newSaveSelectFirst",activeLanguage());
+        toast("warn",startStatus.textContent);
+        return;
+      }
+      startStatus.textContent="";
       const openEpoch = ++customSaveEpoch;
       customReturnScroll = {
         page: document.scrollingElement?.scrollTop || 0,
@@ -1730,7 +1736,7 @@ function onRenameInput(k, v) {
 
 function setSelCount(n) {
   refs.selCount.textContent = String(n);      // app.js:837
-  refs.customSave.disabled = !n || !!scanFlow || startBusy;
+  refs.customSave.disabled = startBusy;
   if ((!n || scanFlow) && !refs.customPanel.hidden && !startBusy) {
     // A fresh snapshot can invalidate every selected key while the save page
     // is open. Never hide the only visible wizard step; return to results.
@@ -2206,7 +2212,7 @@ async function doStart(saveFolder = "", destination = null) {
   function restoreBtn() {
     startBusy = false;
     btn.disabled = false;
-    refs.customSave.disabled = !selected.size || !!scanFlow;
+    refs.customSave.disabled = false;
     refs.customLocalMode.disabled = false;
     refs.customSmbMode.disabled = false;
     refs.customSaveSeg.el.inert = false;

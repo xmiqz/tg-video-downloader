@@ -1691,3 +1691,8 @@ html.app-hidden * { animation-play-state: paused !important; }
 .sh-me-alt { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
 .sh-me-alt:hover { background: var(--drawer-pill); border-radius: var(--radius-md); }
 .sh-me-alt:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: var(--radius-md); }
+
+/* Native SMB window uses the same backdrop material. Native form ownership
+   remains independent, and closing the native panel dismisses this scrim. */
+.sh-native-smb-scrim { position:fixed; z-index:var(--z-modal); pointer-events:none; }
+.sh-native-smb-scrim.is-open { opacity:1; }

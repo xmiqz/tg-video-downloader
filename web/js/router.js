@@ -1,4 +1,5 @@
 import { installWallpaperMaterial } from "./wallpaper-material.js";
+import { createOverlay } from "./ui/overlay.js";
 // ============================================================
 // router.js — T8 v2.2 新壳路由与响应式应用外壳（全版地基）
 //
@@ -243,6 +244,7 @@ export function createRouter(deps) {
   //    版面上、底层视图保持挂载可见；/login 不参与视图切换，进入只叠卡、
   //    离开只收卡，不触发底层视图 onLeave/重入）——
   let loginOpen = false;
+  let loginOverlay = null;
   // T19f-G：叠卡前底层视图路径（点弹窗外收卡后回原版面；深链直进兜默认）
   let loginReturnPath = DEFAULT_ROUTE;
 
@@ -284,12 +286,17 @@ export function createRouter(deps) {
       nodes.set("login", node);
       mounts.delete("login");
     }
-    // 弹层节点直挂 body（fixed 遮罩；视图宿主之外不占版面流）
-    if (node && node.parentNode !== doc.body) doc.body.appendChild(node);
-    // T19f-G：记底层路径（仅非重入时覆盖）+遮罩点击收卡（重复 add 幂等）
+    // The browser uses the exact same overlay lifecycle as directory browsing.
+    // Injected router-only test hosts retain the original direct mount seam.
     if (state.current && state.current !== path) loginReturnPath = state.current;
-    if (node) node.addEventListener("click", onLoginMaskClick);
     loginOpen = true;
+    if(node && d.makeLoginOverlay) {
+      if(!loginOverlay) loginOverlay=d.makeLoginOverlay(node,()=>{if(loginOpen)dismissLoginOverlay();});
+      if(!loginOverlay.isOpen())loginOverlay.open(params?.trigger);
+    } else {
+      if (node && node.parentNode !== doc.body) doc.body.appendChild(node);
+      if (node) node.addEventListener("click", onLoginMaskClick);
+    }
     if (typeof lv.onEnter === "function") lv.onEnter(params || {});
     if (typeof lv.title === "string" && lv.title) doc.title = lv.title;
     state.current = path;
@@ -303,7 +310,13 @@ export function createRouter(deps) {
     const lv = viewSet.login;
     if (lv && typeof lv.onLeave === "function") lv.onLeave();
     const ln = nodes.get("login");
-    if (ln) {
+    if (loginOverlay) {
+      const previous=loginOverlay;
+      loginOverlay=null;
+      previous.close("route");
+      const delay=win.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:440;
+      setTimeout(()=>previous.destroy(),delay);
+    } else if (ln) {
       ln.removeEventListener("click", onLoginMaskClick); // T19f-G 对称回收
       if (ln.parentNode) ln.parentNode.removeChild(ln);
     }
@@ -393,6 +406,7 @@ export function createRouter(deps) {
     if (r.name === "login") {
       const params={notice:(opts && opts.notice)||""};
       if(opts?.accountId)params.accountId=opts.accountId;
+      if(opts?.trigger)params.trigger=opts.trigger;
       await renderLogin(params, r.path);
       return;
     }
@@ -808,6 +822,14 @@ export async function boot() {
     doc.title = routeTitle ? t(routeTitle, language) + " - " + t("app", language) : t("app", language);
   }
   doc.body.appendChild(root);
+  // The trusted native SMB panel still owns its own form, credentials and
+  // dismissal. Mirror its open/close visually without adding a web RPC.
+  const smbScrim=doc.createElement("div");
+  smbScrim.className="u-overlay-mask sh-native-smb-scrim";
+  smbScrim.setAttribute("aria-hidden","true");
+  doc.body.appendChild(smbScrim);
+  win.addEventListener("tg:smb_panel_opened",()=>smbScrim.classList.add("is-open"));
+  win.addEventListener("tg:smb_profiles_changed",()=>smbScrim.classList.remove("is-open"));
   updateShellLanguage();
   function refreshLocale() {
     updateShellLanguage();
@@ -1164,6 +1186,12 @@ export async function boot() {
     scroll: scrollEl,
     host: doc.getElementById("sh-viewhost"),
     views: views,
+    makeLoginOverlay(node,onClose) {
+      const overlay=createOverlay({content:node,ariaLabel:t("account"),onClose});
+      overlay.el.classList.add("lg-shared-overlay");
+      doc.body.appendChild(overlay.el);
+      return overlay;
+    },
     onNav: function (name, path) {
       routeTitle = path === "/login" ? "login" : name;
       updateShellLanguage();
@@ -1186,7 +1214,7 @@ export async function boot() {
     e.preventDefault();
     const nm = t.getAttribute("data-nav");
     recentSelection++;
-    if(t.dataset.accountId) router.navigate("/login",{force:true,accountId:t.dataset.accountId});
+    if(t.dataset.accountId) router.navigate("/login",{force:true,accountId:t.dataset.accountId,trigger:t});
     else router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
   });
 
@@ -1424,7 +1452,7 @@ export async function boot() {
     meBoxEl.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        router.navigate("/login",{force:true,accountId:meBoxEl.dataset.accountId||"main"});
+        router.navigate("/login",{force:true,accountId:meBoxEl.dataset.accountId||"main",trigger:meBoxEl});
       }
     });
   });
