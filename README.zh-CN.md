@@ -8,7 +8,7 @@
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md)
 
-[稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.2) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
+[稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -55,7 +55,7 @@
 | --- | --- |
 | `latest` / `stable` | 正式版跟踪标签 |
 | `rc` | 预发布跟踪标签 |
-| `v3.1.0-rc.2` | 3.1 固定预发布版本 |
+| `v3.1.0-rc.3` | 3.1 固定预发布版本 |
 | `v3.0.2` | 3.0.2 固定正式版本 |
 
 ~~~sh
@@ -93,7 +93,7 @@ Windows 添加 SMB 时在系统原生连接窗口确认目标并输入账号凭�
 - **3.1.1**：Docker/Web SMB 直连、去重和媒体处理等改进。
 - **3.2**：完整智能体 CLI/TUI 控制、终端三语、多平台客户端、原生 NAS 应用封装。
 
-3.1 的当前预发布候选为 v3.1.0-rc.2，此前 rc.1 未完成桌面端打包。后续版本功能不属于当前 RC，预发布不替代稳定版。
+3.1 的当前预发布候选为 v3.1.0-rc.3，此前 rc.1 与 rc.2 均未完成完整桌面端发布。后续版本功能不属于当前 RC，预发布不替代稳定版。
 
 ## 反馈与开发
 

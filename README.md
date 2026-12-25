@@ -8,7 +8,7 @@
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[Stable download](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.2) · [Container images](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [Changelog](CHANGELOG.md)
+[Stable download](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [Container images](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -55,7 +55,7 @@ Use [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/comp
 | --- | --- |
 | `latest` / `stable` | Tracks stable releases |
 | `rc` | Tracks release candidates |
-| `v3.1.0-rc.2` | Pinned 3.1 pre-release |
+| `v3.1.0-rc.3` | Pinned 3.1 pre-release |
 | `v3.0.2` | Pinned stable 3.0.2 |
 
 ~~~sh
@@ -92,7 +92,7 @@ TVD stores tasks, settings, sessions and checkpoints in its data directory; Dock
 - **3.1.1:** Direct Docker/Web SMB connections, deduplication and media processing.
 - **3.2:** Full agent CLI/TUI control, terminal localization, native platform clients and NAS application packages.
 
-The current 3.1 release candidate is v3.1.0-rc.2; the earlier rc.1 did not complete desktop packaging. Later-version features are not part of this RC. Release candidates do not replace the stable release.
+The current 3.1 release candidate is v3.1.0-rc.3; the earlier rc.1 and rc.2 did not complete the full desktop release. Later-version features are not part of this RC. Release candidates do not replace the stable release.
 
 ## Feedback and development
 
