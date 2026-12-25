@@ -260,6 +260,10 @@ test("TR2-E 同路径幂等 / force 重开 /login", async () => {
   deep(login.__enters[1], { notice: "" }, "force 无 notice 时传空串");
   await h.router.navigate("/login", { force: true, notice: "已退出" });
   deep(login.__enters[2], { notice: "已退出" }, "notice 直达 onEnter");
+  await h.router.navigate("/login", { force:true, accountId:"alt1" });
+  deep(login.__enters[3], {notice:"",accountId:"alt1"}, "小号打开同一账号总览并传递选中项");
+  await h.router.navigate("/login", { force:true, accountId:"main" });
+  deep(login.__enters[4], {notice:"",accountId:"main"}, "主号与小号可重复打开同一弹层");
   eq(h.views.tasks.__leaves, 1, "登录为叠加弹层：不触发底层 onLeave（仅切到 active 时计一次）");
 });
 

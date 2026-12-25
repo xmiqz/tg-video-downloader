@@ -514,3 +514,10 @@ html body .lg-confirm.u-overlay .u-overlay-panel {
   .lg-input { min-height: 44px; }
   .lg-block { min-height: 44px; }
 }
+
+/* Account overview, shared visual card; selected is navigation context only. */
+.lg-overview-alternates { display:grid; gap:var(--space-2); margin-top:var(--space-2); }
+.lg-overview-alternates[hidden] { display:none; }
+.lg-account .lg-me { border:1px solid transparent; }
+.lg-account .lg-me[data-selected="true"] { border-color:var(--la-action); }
+.lg-account .lg-me-role { color:var(--la-muted); font-size:11px; }

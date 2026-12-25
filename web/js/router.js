@@ -391,7 +391,9 @@ export function createRouter(deps) {
     applyAddress(r, path, !!(opts && opts.replace));
     // /login 携受控提示（2.1 showLoginCard(notice)）：opts.notice 直达 onEnter
     if (r.name === "login") {
-      await renderLogin({ notice: (opts && opts.notice) || "" }, r.path);
+      const params={notice:(opts && opts.notice)||""};
+      if(opts?.accountId)params.accountId=opts.accountId;
+      await renderLogin(params, r.path);
       return;
     }
     await render(r.name, r.params, r.path);
@@ -516,25 +518,11 @@ function drawerLink(it) {
 // Account-list is the authoritative cached account snapshot, not the primary
 // me() profile. Do not expose a full phone in navigation or invent online state.
 export function navAccountRows(reply) {
-  if (!reply || !reply.ok || !Array.isArray(reply.accounts)) return null;
-  if (reply.guest) return [];
-  const seen=new Set(), rows=[];
-  for (const a of reply.accounts) {
-    if (!a || !a.id || seen.has(a.id) || !["ready","has_session","standby"].includes(a.state)) continue;
-    seen.add(a.id);
-    const me=a.me || {};
-    const profile=loginView.accountIdentity({
-      name:me.name || me.first_name || me.username || "",
-      username:me.username, phone:me.phone || a.phone,
-    });
-    rows.push({id:a.id,name:profile.name,avatar:profile.avatar,
-      identifier:profile.identifier,state:a.state==="ready"?"online":"standby"});
-  }
-  return rows.sort((a,b)=>Number(b.id==="main")-Number(a.id==="main"));
+  return loginView.accountOverviewRows(reply);
 }
 
 function meBoxHtml() {
-  return '<div class="sh-me" data-nav="login" role="button" tabindex="0" ' +
+  return  '<div class="sh-me" data-nav="login" data-account-id="main" role="button" tabindex="0" ' +
     'aria-label="账号与登录" data-i18n-aria="account">' +
     '<div class="sh-me-avatar" aria-hidden="true"></div>' +
     '<div class="sh-me-meta"><div class="sh-me-name" data-i18n="signedOut">未登录</div>' +
@@ -1198,7 +1186,8 @@ export async function boot() {
     e.preventDefault();
     const nm = t.getAttribute("data-nav");
     recentSelection++;
-    router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
+    if(t.dataset.accountId) router.navigate("/login",{force:true,accountId:t.dataset.accountId});
+    else router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
   });
 
   await router.start();
@@ -1328,16 +1317,31 @@ export async function boot() {
   //    T19b：侧栏+抽屉双实例统一类钩子同刷。
   let meGeneration=0;
   let alternateRows=[];
+  let mainState="",mainIdentifier="";
+  function renderPrimaryStatus() {
+    const node=root.querySelector('.sh-me[data-account-id="main"] .sh-me-user');
+    if(!node)return;
+    node.replaceChildren();
+    if(mainState) {
+      const state=doc.createElement("span");
+      const key=mainState==="online"?"navAccountOnline":"navAccountStandby";
+      state.textContent=t(key);state.dataset.i18n=key;
+      node.append(state);
+      if(mainIdentifier)node.append(" · "+mainIdentifier);
+    } else node.textContent=mainIdentifier;
+  }
   function meSet(name, user, avatar) {
-    const primary=root.querySelector('.sh-me[data-nav="login"]');
+    const primary=root.querySelector('.sh-me[data-account-id="main"]');
     if(!primary)return;
     const n=primary.querySelector(".sh-me-name");
     n.removeAttribute("data-i18n");
     n.textContent=name || t("qaUi2_23");
-    primary.querySelector(".sh-me-user").textContent=user || "";
+    mainIdentifier=user || "";
+    renderPrimaryStatus();
     primary.querySelector(".sh-me-avatar").textContent=avatar && avatar!=="·"?avatar:"";
   }
   function renderAlternates() {
+    renderPrimaryStatus();
     const host=root.querySelector(".sh-me-alternates");
     if(!host)return;
     host.replaceChildren();
@@ -1346,7 +1350,8 @@ export async function boot() {
       const button=doc.createElement("button");
       button.type="button";
       button.className="sh-me sh-me-alt";
-      button.dataset.nav="settings";
+      button.dataset.nav="login";
+      button.dataset.accountId=a.id;
       button.setAttribute("aria-label",a.name+" · "+t(a.state==="online"?"navAccountOnline":"navAccountStandby"));
       const avatar=doc.createElement("div");
       avatar.className="sh-me-avatar";
@@ -1372,9 +1377,11 @@ export async function boot() {
   function meReset() {
     ++meGeneration;
     alternateRows=[];
+    mainState="";
+    mainIdentifier="";
     renderAlternates();
     meSet(t("signedOut"), "", "");
-    const n=root.querySelector('.sh-me[data-nav="login"] .sh-me-name');
+    const n=root.querySelector('.sh-me[data-account-id="main"] .sh-me-name');
     if(n)n.setAttribute("data-i18n","signedOut");
   }
   function applyAccountSnapshot(reply) {
@@ -1382,6 +1389,7 @@ export async function boot() {
     if(rows===null)return false;
     if(reply.guest){meReset();return true;}
     const main=rows.find(a=>a.id==="main");
+    mainState=main?.state||"";
     alternateRows=rows.filter(a=>a.id!=="main");
     renderAlternates();
     if(main)meSet(main.name,main.identifier,main.avatar);
@@ -1416,7 +1424,7 @@ export async function boot() {
     meBoxEl.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        router.navigate("/login");
+        router.navigate("/login",{force:true,accountId:meBoxEl.dataset.accountId||"main"});
       }
     });
   });

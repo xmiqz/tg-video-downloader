@@ -450,6 +450,51 @@ export function accountIdentity(me) {
   };
 }
 
+export function accountOverviewRows(reply) {
+  if (!reply || !reply.ok || !Array.isArray(reply.accounts)) return null;
+  if (reply.guest) return [];
+  const seen=new Set(), rows=[];
+  for (const a of reply.accounts) {
+    if (!a || !a.id || seen.has(a.id) || !["ready","has_session","standby"].includes(a.state)) continue;
+    seen.add(a.id);
+    const me=a.me || {};
+    const profile=accountIdentity({
+      name:me.name || me.first_name || me.username || "",
+      username:me.username, phone:me.phone || a.phone,
+    });
+    rows.push({id:a.id,name:profile.name,avatar:profile.avatar,
+      identifier:profile.identifier,state:a.state==="ready"?"online":"standby"});
+  }
+  return rows.sort((a,b)=>Number(b.id==="main")-Number(a.id==="main"));
+}
+
+let overviewRows=[];
+let selectedOverviewId="main";
+function overviewStatusKey(row){return row?.state==="online"?"navAccountOnline":"navAccountStandby";}
+function renderAccountOverview() {
+  if(!$.meRow || !$.overviewAlternates)return;
+  const rows=overviewRows;
+  const main=rows.find(a=>a.id==="main");
+  $.meRow.dataset.selected=String(selectedOverviewId==="main");
+  $.meRole.hidden=!main;
+  $.meRole.textContent=main?t("skydiveUi73")+" · "+t(overviewStatusKey(main)):"";
+  $.overviewAlternates.replaceChildren();
+  for(const row of rows.filter(a=>a.id!=="main")) {
+    $.overviewAlternates.append(el("div", {class:"lg-me", dataset:{selected:String(row.id===selectedOverviewId)}},[
+      el("div",{class:"lg-avatar","aria-hidden":"true",text:row.avatar}),
+      el("div",{class:"lg-me-meta"},[
+        el("div",{class:"lg-me-name",text:row.name}),
+        el("div",{class:"lg-me-user",text:row.identifier}),
+        el("div",{class:"lg-me-role",text:t("skydiveUi74")+" · "+t(overviewStatusKey(row))}),
+      ]),
+    ]));
+  }
+  $.overviewAlternates.hidden=!rows.some(a=>a.id!=="main");
+  $.overviewStatus.textContent=rows.length?t("navAccountCount").replace("{0}",String(rows.length)):qaText("qaUi2_23");
+  $.overviewStatus.removeAttribute("data-i18n");
+}
+export function onLanguageChange() { if(root && $.overviewStatus)renderAccountOverview(); }
+
 function setMeIdentifier(value, accessible = "") {
   $.meUser.textContent = value;
   if (accessible) $.meUser.setAttribute("aria-hidden", "true");
@@ -512,7 +557,15 @@ async function fetchMe(my) {
 // 先挂一句「获取账号资料中…」等网络往返；fetchMe 回来再覆盖成最新值。
 async function renderCachedMe() {
   try {
+    const my=epoch;
     const al = await api().account_list();
+    if(idle(my) || $.acctCard.hidden)return;
+    const normalized=accountOverviewRows(al);
+    if(normalized!==null){
+      overviewRows=normalized;
+      window.__t8me?.updateAccounts?.(al);
+      renderAccountOverview();
+    }
     const rows = (al && Array.isArray(al.accounts)) ? al.accounts : [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i] || {};
@@ -528,6 +581,8 @@ async function renderCachedMe() {
 function showAccountCard() {
   $.loginCard.hidden = true;
   $.acctCard.hidden = false;
+  overviewRows=[];
+  renderAccountOverview();
   renderMePending();
   renderCachedMe();
 }
@@ -729,10 +784,13 @@ function buildDom() {
   $.meName = el("div", { class: "lg-me-name", text: "" });
   $.meUser = el("div", { class: "lg-me-user", text: "" });
   $.meUserAccessible = el("span", { class: "lg-account-sr", text: "" });
-  const meRow = el("div", { class: "lg-me" }, [
+  $.meRole=el("div",{class:"lg-me-role",hidden:true});
+  $.meRow = el("div", { class: "lg-me", dataset:{selected:"true"} }, [
     $.meAvatar,
-    el("div", { class: "lg-me-meta" }, [$.meName, $.meUser, $.meUserAccessible]),
+    el("div", { class: "lg-me-meta" }, [$.meName, $.meUser, $.meRole, $.meUserAccessible]),
   ]);
+  $.overviewAlternates=el("div",{class:"lg-overview-alternates",hidden:true});
+  $.overviewStatus=el("span",{class:"lg-account-status",text:qaText("qaUi2_23")});
   $.acctErr = el("p", { class: "lg-err", role: "alert", hidden: true, text: "" });
   $.btnRetryMe = el("button", {
     class: "lg-account-link", type: "button", hidden: true,
@@ -765,9 +823,9 @@ function buildDom() {
     el("header", { class: "lg-account-head" }, [
       brandBadge(34),
       el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle, "data-i18n": "app" }),
-      el("span", { class: "lg-account-status", text: qaText("qaUi2_23"), "data-i18n": "qaUi2_23" }),
+      $.overviewStatus,
     ]),
-    meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
+    $.meRow, $.overviewAlternates, $.acctErr, $.btnRetryMe, $.btnAddAcct,
     el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout]),
   ]);
 
@@ -860,6 +918,8 @@ async function loadBuildFoot() {
 //   已就绪 → 账号卡。guest 态卡片前台期间起 2s 轮询。
 export function onEnter(params) {
   resetTransient();
+  selectedOverviewId=params?.accountId || "main";
+  overviewRows=[];
   loadBuildFoot();
   // 受控提示消费（2.1 showLoginCard(notice) 口径：notice 与错误互不残留；
   // params.notice 经 router.navigate opts 直达，pendingNotice 兜 openLogin 入口）
