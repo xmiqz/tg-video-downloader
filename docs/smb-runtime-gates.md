@@ -1,0 +1,7 @@
+# Desktop SMB3 validation and release gates
+
+The desktop supports explicitly selected ordinary SMB3.1.1 shares on TCP port 445. The trusted native dialog confirms the destination, then requests credentials. The current implementation requires authenticated signing and encryption; it does not follow DFS referrals or silently downgrade to SMB1 or anonymous access. Currently saved links are local to the Windows user. Credentials are protected by Windows DPAPI, not accepted from browser RPC, and never written to logs. The prior pinned-TLS experimental path is not the default direct SMB workflow.
+
+Connection validation checks a temporary file in the selected authorized share and verifies its read-back and removal. Download delivery is separate: the local file is verified before scoped delivery, and failure retains the local copy. Do not report a saved task before remote verification; never treat saved credentials as consent for an unrelated share. Removing a connection removes only its local configuration and credentials.
+
+An ordinary SMB negotiation is not a certificate-pinned identity proof; confirm the intended server before entering credentials. Use a share with the appropriate permissions and encryption enabled. Retain verified version/runtime and actual file read-back evidence for acceptance; fixture and local-host tests are not proof of an independent NAS or a live Telegram download.

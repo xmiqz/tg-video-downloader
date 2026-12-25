@@ -1,3 +1,4 @@
+import { actionToastText } from "./action-toast-locale.js";
 // ============================================================
 // views/settings.js — T15 设置视图（T19b 回 2.1 三卡平铺形态：
 //                   账号 / 界面外观 / 下载根目录）
@@ -71,8 +72,9 @@
 import {
   el, createSegmented, createOverlay, createToaster,
 } from "../ui/index.js";
+import { stageEffectsReduced, setStageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
 import { logoutBrowser } from "../browser-session.js";
-import { applyTranslations, languageOptions, languagePreference, setLanguage, tr } from "../i18n.js";
+import { activeLanguage, applyTranslations, languageOptions, languagePreference, setLanguage, t } from "../i18n.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
 import { attachEdgeBack, attachFocusKeep } from "../gestures.js";
@@ -81,174 +83,13 @@ export const path = "settings";
 
 export const title = "设置 - TG 视频下载器";
 
-const copy = {
-  "设置视图加载失败，请稍后重试。": ["Could not load Settings. Please try again.", "設定を読み込めませんでした。しばらくしてから再試行してください。"],
-  "账号凭据": ["Account credentials", "アカウント認証情報"],
-  "＋ 添加小号": ["+ Add a secondary account", "＋ サブアカウントを追加"],
-  "退出后本地登录授权将被删除，重新登录需输入手机号与验证码；任务清单和已下载视频不会被删除。下载进行中无法退出。": ["When you sign out, this session is removed. To sign in again, you will need your phone number and verification code. Tasks and downloaded videos are kept. Stop active downloads before signing out.", "ログアウトするとセッションが削除されます。再ログインには電話番号と確認コードが必要です。タスクとダウンロード済み動画は保持されます。ダウンロードを停止してからログアウトしてください。"],
-  "账号": ["Accounts", "アカウント"],
-  "界面外观": ["Appearance", "外観"],
-  "静态暗": ["Dark", "ダーク"],
-  "静态亮": ["Light", "ライト"],
-  "每日壁纸": ["Daily wallpaper", "日替わり壁紙"],
-  "液态玻璃": ["Liquid Glass", "リキッドガラス"],
-  "静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新；液态玻璃：实时采样窗口正后方的真实画面（仅 Windows），更耗性能。": ["Dark (default) and Light use static glass. Daily wallpaper uses Bing's daily picture, refreshed at 00:00. Liquid Glass samples what is behind the window in real time, may use more resources, and is available only on Windows.", "ダーク（既定）とライトは静的ガラスです。日替わり壁紙は Bing の画像を 00:00 に更新します。リキッドガラスはウィンドウの背後をリアルタイムで取り込みます。Windows 専用で負荷が高くなります。"],
-  "静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新。": ["Dark (default) and Light use static glass. Daily wallpaper uses Bing's daily picture, refreshed at 00:00.", "ダーク（既定）とライトは静的ガラスです。日替わり壁紙は Bing の画像を 00:00 に更新します。"],
-  "任务导入 / 导出": ["Import / export tasks", "タスクのインポート／エクスポート"],
-  "导出的任务包只含条目元数据（名称/大小/日期/状态），不含任何视频文件；": ["The export contains item metadata (name, size, date, and status) only, not video files. ", "エクスポートには名前、サイズ、日付、状態のみが含まれ、動画ファイルは含まれません。"],
-  "导入时会按本机下载根目录重新落位，条目一律回到待下载状态。": ["Imported items use the local download root and are marked pending.", "インポートされた項目はローカルのダウンロード先に配置され、未ダウンロード状態になります。"],
-  "下载根目录": ["Download root", "ダウンロード先のルート"],
-  "退出此浏览器失败": ["Could not sign out of this browser", "このブラウザーからログアウトできませんでした"],
-  "请重试。": ["Try again.", "再試行してください。"],
-  "重试连接": ["Retry connection", "接続を再試行"],
-  "重试中…": ["Retrying…", "再試行中…"],
-  "验证码错误，请重试": ["Incorrect code. Try again.", "確認コードが正しくありません。再試行してください。"],
-  "在线": ["Online", "オンライン"],
-  "连接中": ["Connecting", "接続中"],
-  "待连接": ["Waiting for connection", "接続待ち"],
-  "未授权": ["Not authorized", "未認証"],
-  "限流冷却 ": ["Rate limited for ", "レート制限の残り "],
-  "限速中": ["Rate limited", "レート制限中"],
-  "在线 · 下载中 ": ["Online · Downloads: ", "オンライン · ダウンロード "],
-  " 路": [" ", " 件"],
-  "主号（未获取资料）": ["Primary account (details unavailable)", "メインアカウント（情報未取得）"],
-  "小号（未获取资料）": ["Secondary account (details unavailable)", "サブアカウント（情報未取得）"],
-  "该小号正被任务使用，暂不能移除": ["This account is in use and cannot be removed yet.", "このアカウントは使用中のため削除できません。"],
-  "移除失败": ["Could not remove the account", "アカウントを削除できませんでした"],
-  "确认操作": ["Confirm action", "操作を確認"],
-  "确定": ["Confirm", "確認"],
-  "取消": ["Cancel", "キャンセル"],
-  "浏览": ["Browse", "参照"],
-  "打开": ["Open", "開く"],
-  "复制": ["Copy", "コピー"],
-  "保存": ["Save", "保存"],
-  "账号会话、任务清单与下载内容都保存在程序平级的「TG视频下载器数据」目录，不会上传。": ["Account sessions, tasks and downloads are kept in the TVD data folder next to the app. They are not uploaded.", "ログインセッション、タスク、ダウンロードはアプリの隣にあるデータフォルダーに保存され、アップロードされません。"],
-  "退出此浏览器": ["Sign out of this browser", "このブラウザーからログアウト"],
-  "Web 服务": ["Web service", "Web サービス"],
-  "只结束浏览器管理员会话；Telegram 登录与下载任务保持不变。": ["Ends the browser admin session only. Telegram and downloads are unchanged.", "ブラウザーの管理者セッションのみ終了します。Telegram とダウンロードには影響しません。"],
-  "浏览器模式请直接输入服务器路径；允许范围：": ["Enter a server path in one of the allowed locations: ", "許可されているサーバーパスを入力してください："],
-  "浏览器模式请直接输入服务器路径。": ["Enter the server path.", "サーバーパスを入力してください。"],
-  "选择要导出的任务": ["Select tasks to export", "エクスポートするタスクを選択"],
-  "导出所选": ["Export selected", "選択項目をエクスポート"],
-  "导入任务包": ["Import task bundle", "タスクバンドルをインポート"],
-  "读取任务列表失败：桥接未就绪（请刷新页面）": ["The task list is unavailable. Reload the page to reconnect.", "タスク一覧を取得できません。ページを再読み込みしてください。"],
-  "读取任务列表失败：": ["Could not read the task list: ", "タスク一覧を取得できませんでした："],
-  "未知错误": ["Unknown error", "不明なエラー"],
-  "任务库为空，没有可导出的任务。": ["The task library is empty. There is nothing to export.", "タスク一覧が空のため、エクスポートできません。"],
-  " 条 · 已完成 ": [" items · completed: ", " 件 · 完了："],
-  "勾选后点「导出所选」。": ["Select tasks and click Export selected.", "タスクを選び、「選択項目をエクスポート」を押してください。"],
-  "没有可导出的任务": ["No exportable tasks", "エクスポートできるタスクがありません"],
-  "没有选择任务": ["No tasks selected", "タスクが選択されていません"],
-  "任务库为空，或尚未加载完成": ["The task library is empty or still loading.", "タスク一覧が空か、読み込み中です。"],
-  "请先勾选要导出的任务": ["Select at least one task to export.", "エクスポートするタスクを選択してください。"],
-  "导出失败": ["Export failed", "エクスポートできませんでした"],
-  "桥接未就绪（请刷新页面）": ["The service is not connected. Reload the page.", "サービス未接続です。ページを再読み込みしてください。"],
-  "已导出 ": ["Exported ", "エクスポート済み："],
-  " 个任务。": [" tasks.", " 件。"],
-  "任务包无法解析": ["Invalid task bundle", "タスクバンドルを読み取れません"],
-  "不是有效的 JSON 文件": ["The file is not valid JSON.", "有効な JSON ファイルではありません。"],
-  "导入失败": ["Import failed", "インポートできませんでした"],
-  "任务包超过 1 MiB 请求上限；请分批导出或使用停机数据目录迁移。": ["The bundle exceeds the 1 MiB request limit. Export smaller batches or migrate the data folder while the service is stopped.", "上限の 1 MiB を超えています。小分けに書き出すか、サービスを停止してデータフォルダーを移行してください。"],
-  "部分导入：仍有 ": ["Partial import: ", "一部インポート："],
-  " 个任务保留；重新打开列表可查看。": [" tasks were kept. Reopen the list to check.", " 件が保持されています。一覧を開き直して確認してください。"],
-  "部分导入": ["Partially imported", "一部をインポートしました"],
-  "；仍有 ": [". Kept: ", "。保持："],
-  " 个任务保留，请重新打开任务列表核对。": [" tasks. Reopen the task library to verify.", " 件。タスク一覧を開き直して確認してください。"],
-  "导入失败：": ["Import failed: ", "インポートできませんでした："],
-  "已导入 ": ["Imported ", "インポート済み："],
-  "导入完成": ["Import complete", "インポート完了"],
-  " 个任务已加入任务库": [" tasks added to the library", " 件をタスク一覧に追加しました"],
-  "已保存的壁纸": ["Saved wallpapers", "保存済みの壁紙"],
-  "上传背景": ["Upload background", "背景をアップロード"],
-  "立即同步": ["Sync now", "今すぐ同期"],
-  " 保存历史壁纸（之后可随时切回）": [" Keep previous wallpapers to switch back later", " 過去の壁紙を保存して後で切り替える"],
-  "壁纸状态读取失败": ["Could not load wallpaper status", "壁紙の状態を取得できませんでした"],
-  "壁纸同步失败": ["Wallpaper sync failed", "壁紙を同期できませんでした"],
-  "尚未缓存壁纸，点「立即同步」获取今天的图。": ["No wallpaper is cached. Click Sync now to get today's picture.", "壁紙が保存されていません。「今すぐ同期」を押して今日の画像を取得してください。"],
-  "（Bing 已更新为 ": ["(Bing has a new wallpaper for ", "（Bing の新しい壁紙："],
-  "，点「立即同步」换新）": [". Click Sync now.)", "。「今すぐ同期」で切り替え）"],
-  "当前：": ["Current: ", "現在："],
-  "已保存的壁纸 · ": ["Saved wallpapers · ", "保存済みの壁紙 · "],
-  " 张": [" images", " 枚"],
-  "（最近 ": [" (latest ", "（最新 "],
-  "自定义背景": ["Custom background", "カスタム背景"],
-  "自定义": ["Custom", "カスタム"],
-  "（无标题）": ["(Untitled)", "（無題）"],
-  "使用": ["Use", "使用"],
-  "使用这张壁纸": ["Use this wallpaper", "この壁紙を使う"],
-  "删除这张": ["Delete this wallpaper", "この壁紙を削除"],
-  "切换壁纸失败": ["Could not change wallpaper", "壁紙を切り替えられませんでした"],
-  "删除失败": ["Could not delete", "削除できませんでした"],
-  "保存设置失败": ["Could not save settings", "設定を保存できませんでした"],
-  "上传失败": ["Upload failed", "アップロードできませんでした"],
-  "外观设置保存失败（本地已切换，重启应用后需重新选择）": ["The appearance changed locally but could not be saved. You may need to select it again after restarting.", "外観は切り替わりましたが、保存に失敗しました。再起動後に選び直してください。"],
-  "后端保存未生效": ["The server did not save this setting.", "サーバーに保存されませんでした。"],
-  "路径已复制": ["Path copied", "パスをコピーしました"],
-  "复制路径失败": ["Could not copy the path", "パスをコピーできませんでした"],
-  "选择目录失败": ["Could not select the folder", "フォルダーを選択できませんでした"],
-  "打开目录失败": ["Could not open the folder", "フォルダーを開けませんでした"],
-  "目录不存在或无法打开": ["The folder is missing or cannot be opened.", "フォルダーが存在しないか開けません。"],
-  "保存中…": ["Saving…", "保存中…"],
-  "保存下载目录失败": ["Could not save the download folder", "ダウンロード先を保存できませんでした"],
-  "保存未生效": ["Your changes were not saved.", "変更は保存されませんでした。"],
-  "已保存": ["Saved", "保存しました"],
-  "未登录 · 点此登录": ["Not signed in · Sign in", "未ログイン · ログイン"],
-  "主号": ["Primary", "メイン"],
-  "未登录": ["Not signed in", "未ログイン"],
-  "小号": ["Secondary", "サブ"],
-  "移除": ["Remove", "削除"],
-  "退出登录": ["Sign out", "ログアウト"],
-  "连接失败": ["Connection failed", "接続できませんでした"],
-  "如 12345": ["e.g. 12345", "例：12345"],
-  "2FA 密码": ["Two-step verification password", "二段階認証パスワード"],
-  "已收到验证码？直接输入": ["Already have a code? Enter it", "確認コードを受信済みですか？ コードを入力"],
-  "小号手机号（含国家区号，不带 +）": ["Secondary account phone number, including country code without +", "サブアカウントの電話番号（国番号付き、+ は不要）"],
-  "发送验证码": ["Send verification code", "確認コードを送信"],
-  "扫码登录（推荐）": ["Sign in with QR code (recommended)", "QR コードでログイン（推奨）"],
-  "Telegram 登录验证码": ["Telegram verification code", "Telegram ログイン確認コード"],
-  "验证并登录": ["Verify and sign in", "確認してログイン"],
-  "返回": ["Back", "戻る"],
-  "两步验证密码": ["Two-step verification password", "二段階認証パスワード"],
-  "确认": ["Confirm", "確認"],
-  "刷新二维码": ["Refresh QR code", "QR コードを更新"],
-  "用手机 Telegram 的“已登录设备”扫码添加小号；二维码过期后点刷新。": ["In Telegram mobile, open Devices and scan the QR code to add a secondary account. Refresh it if it expires.", "Telegram モバイルアプリの「デバイス」で QR コードを読み取ります。有効期限が切れたら更新してください。"],
-  "生成中…": ["Generating…", "作成中…"],
-  "生成失败：": ["Could not generate: ", "作成できませんでした："],
-  "生成二维码失败": ["Could not generate the QR code", "QR コードを作成できませんでした"],
-  "扫码登录失败：": ["QR sign-in failed: ", "QR コードでのログインに失敗しました："],
-  "二维码已失效，请刷新": ["This QR code expired. Refresh it to try again.", "QR コードの有効期限が切れました。更新してください。"],
-  "请输入手机号": ["Enter your phone number", "電話番号を入力してください"],
-  "发送中…": ["Sending…", "送信中…"],
-  "发送失败：": ["Could not send: ", "送信できませんでした："],
-  "发送验证码失败": ["Could not send the verification code", "確認コードを送信できませんでした"],
-  "验证中…": ["Verifying…", "確認中…"],
-  "验证失败：": ["Verification failed: ", "確認できませんでした："],
-  "确认中…": ["Confirming…", "確認中…"],
-  "确认失败：": ["Could not confirm: ", "確認できませんでした："],
-  "两步验证密码错误": ["Incorrect two-step verification password", "二段階認証パスワードが正しくありません"],
-  "移除小号？": ["Remove secondary account?", "サブアカウントを削除しますか？"],
-  "：仅移除本地登录授权，不影响已下载任务。": [": Removes local authorization only. Downloads are kept.", "：ローカルの認証のみ削除します。ダウンロードには影響しません。"],
-  "移除失败：": ["Could not remove the account: ", "アカウントを削除できませんでした："],
-  "有下载任务正在进行，请先到「下载中」中止下载后再退出。": ["Stop active tasks in Downloads before signing out.", "「ダウンロード中」でタスクを停止してからログアウトしてください。"],
-  "退出当前主号？": ["Sign out of the primary account?", "メインアカウントからログアウトしますか？"],
-  "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。": ["The signed-in secondary account becomes primary. Local tasks and downloads are kept.", "ログイン中のサブアカウントがメインになります。ローカルタスクとダウンロードは保持されます。"],
-  "退出并提升小号": ["Sign out and promote secondary account", "ログアウトしてサブをメインにする"],
-  "退出当前账号？": ["Sign out of this account?", "このアカウントからログアウトしますか？"],
-  "· 本地登录信息将被删除，重新登录需输入手机号与验证码": ["· The local session will be removed. You will need your phone and verification code to sign in again.", "· ローカルのセッション情報を削除します。再ログインには電話番号と確認コードが必要です。"],
-  "· 任务清单与已下载视频不受影响": ["· Tasks and downloaded videos are kept.", "· タスク一覧とダウンロード済み動画は保持されます。"],
-  "退出登录失败": ["Could not sign out", "ログアウトできませんでした"],
-  "小号已提升为主号": ["Secondary account is now primary", "サブアカウントがメインになりました"],
-  "重新连接中，重启后可自动恢复": ["Reconnecting. The session can recover after a restart.", "再接続中です。再起動後にセッションが復旧する場合があります。"]
-};
-const local = zh => tr(zh, ...copy[zh]);
-
 // ============================================================
 // 常量（照搬旧壳语义，出处就近注明）
 // ============================================================
 
 // 账号状态中文映射（app.js:3190-3191 逐字）
 export const ACCT_STATE_TEXT = {
-  ready: local("在线"), connecting: local("连接中"), standby: local("待连接"), absent: local("未授权"),
+  ready: "在线", connecting: "连接中", standby: "待连接", absent: "未授权",
 };
 
 // T51 AccountPool.snapshot() 状态枚举 -> UI 三态（app.js:3193-3199 逐字）
@@ -272,11 +113,11 @@ let HOST_MODE = "headless";
 
 function appearanceSegs(hostMode) {
   const segs = [
-    { value: "dark", label: local("静态暗") },
-    { value: "light", label: local("静态亮") },
-    { value: "bing", label: local("每日壁纸") },
+    { value: "dark", label: t("stAppearanceDark"), labelKey: "stAppearanceDark" },
+    { value: "light", label: t("stAppearanceLight"), labelKey: "stAppearanceLight" },
+    { value: "bing", label: t("stAppearanceBing"), labelKey: "stAppearanceBing" },
   ];
-  if (hostMode !== "headless") segs.push({ value: "liquid", label: local("液态玻璃") });
+  if (hostMode !== "headless") segs.push({ value: "liquid", label: t("stAppearanceLiquid"), labelKey: "stAppearanceLiquid" });
   return segs;
 }
 
@@ -317,10 +158,10 @@ export function uiState(a, warmDone) {
 // ============================================================
 export function stateText(a, hint, warmDone) {
   if (!a) return "";
-  if ((Number(a.flood_remain) || 0) > 0) return local("限流冷却 ") + Math.ceil(a.flood_remain) + "s";
-  if (hint && hint.account_id === a.id && hint.reason) return local("限速中");
+  if ((Number(a.flood_remain) || 0) > 0) return "限流冷却 " + Math.ceil(a.flood_remain) + "s";
+  if (hint && hint.account_id === a.id && hint.reason) return "限速中";
   const st = uiState(a, warmDone);
-  if (st === "ready" && (Number(a.busy) || 0) > 0) return local("在线 · 下载中 ") + a.busy + local(" 路");
+  if (st === "ready" && (Number(a.busy) || 0) > 0) return "在线 · 下载中 " + a.busy + " 路";
   return ACCT_STATE_TEXT[st] || a.state || "";
 }
 
@@ -333,7 +174,7 @@ export function nameOf(a) {
   const me = a.me || {};
   if (me.username) return "@" + me.username;
   if (me.first_name || me.name) return me.first_name || me.name;
-  return a.id === "main" ? local("主号（未获取资料）") : local("小号（未获取资料）");
+  return a.id === "main" ? "主号（未获取资料）" : "小号（未获取资料）";
 }
 
 export function subOf(a) {
@@ -471,8 +312,8 @@ export function classifyVerifyCode(r) {
 // S10 removeFailText —— 移除失败文案（app.js:3471-3473 逐字）
 // ============================================================
 export function removeFailText(r) {
-  if (r && r.busy) return local("该小号正被任务使用，暂不能移除");
-  return (r && r.error) || local("移除失败");
+  if (r && r.busy) return "该小号正被任务使用，暂不能移除";
+  return (r && r.error) || "移除失败";
 }
 
 // ============================================================
@@ -524,7 +365,7 @@ function ensureApi() {
 let toaster = null;
 function toast(type, text, detail) {
   if (!toaster) toaster = createToaster({ max: 5 });
-  toaster.show({ type: type, text: text, detail: detail });
+  toaster.show({ type: type, text: actionToastText(text), detail: actionToastText(detail) });
 }
 
 // 忙碌按钮（app.js withBusy 同构）：禁用 + 临时文案，返回还原函数
@@ -564,23 +405,23 @@ function confirmAskP(opts) {
     };
     destroyConfirm();
     confirmOv = createOverlay({
-      title: (opts && opts.title) || local("确认操作"),
+      title: (opts && opts.title) || "确认操作",
       content: (opts && opts.content) || "",
       form: "modal",
       actions: [
         {
           key: "ok",
-          label: (opts && opts.confirmLabel) || local("确定"),
+          label: (opts && opts.confirmLabel) || "确定",
           primary: !(opts && opts.danger),
           danger: !!(opts && opts.danger),
         },
-        { key: "cancel", label: local("取消") },
+        { key: "cancel", label: "取消" },
       ],
       onAction: function (k) {
         if (k === "ok") done(true);   // 非 false → 组件自动 close
       },
       onClose: function () { done(false); },
-      ariaLabel: (opts && opts.title) || local("确认操作"),
+      ariaLabel: (opts && opts.title) || "确认操作",
     });
     document.body.appendChild(confirmOv.el);
     confirmOv.open();
@@ -632,7 +473,7 @@ export function mount() {
     cached = el("div", { class: "vw-settings" }, [
       el("p", {
         class: "st-err-line", role: "alert",
-        text: local("设置视图加载失败，请稍后重试。"),
+        text: "设置视图加载失败，请稍后重试。",
       }),
     ]);
   }
@@ -642,7 +483,10 @@ export function mount() {
 export function onEnter() {
   if (cached && refs) {
     bindHint();
+    window.addEventListener("focus", refreshSmbProfiles);
+    window.addEventListener("tg:smb_profiles_changed", refreshSmbProfiles);
     bindBackdropRecovery();
+    refs.selectStageProfile(stageViewportProfile(window.innerWidth));
     attachGestures();   // T17 手势增量（幂等）
     loadAll();
   }
@@ -681,6 +525,9 @@ export function onLeave() {
   destroyConfirm();
   closeAddQuiet();
   unbindHint();
+  window.removeEventListener("focus", refreshSmbProfiles);
+  window.removeEventListener("tg:smb_profiles_changed", refreshSmbProfiles);
+  smbRefreshGeneration++;
   // T17 手势增量对称回收（attach* 均返回 detach）
   for (let i = 0; i < gsDetach.length; i++) gsDetach[i]();
   gsDetach = [];
@@ -717,6 +564,132 @@ function onAcctHint(raw) {
 // ============================================================
 // DOM 构建（仅 mount 一次执行；顶层与 onEnter 无 DOM 依赖）
 // ============================================================
+const SMB_STATUS = {
+  saved: ["已保存 · 未验证", "Saved · Not verified", "保存済み・未確認"],
+  verified: ["连接成功", "Connected", "接続済み"],
+  address: ["地址或共享路径无效", "Invalid address or share path", "アドレスまたは共有パスが無効です"],
+  invalid_address: ["地址或共享路径无效", "Invalid address or share path", "アドレスまたは共有パスが無効です"],
+  identity: ["服务器身份未确认", "Server identity unverified", "サーバーの識別に失敗"],
+  trust_changed: ["服务器身份已变更", "Server identity changed", "サーバーの識別情報が変更されました"],
+  auth_failed: ["认证失败", "Sign-in failed", "認証失敗"],
+  permission: ["共享权限不足", "Permission denied", "権限不足"],
+  path: ["共享或目录不存在", "Share or directory not found", "共有またはフォルダーが見つかりません"],
+  protocol: ["加密连接不可用", "Encrypted SMB unavailable", "暗号化接続を利用できません"],
+  timeout: ["超时 · 请核查清理", "Timed out · Check cleanup", "タイムアウト・削除を確認してください"],
+  mismatch: ["文件保存验证失败", "Could not confirm file saving", "ファイルの保存を確認できません"],
+  cleanup: ["删除未确认", "Deletion unconfirmed", "削除未確認"],
+  write_failed: ["写入未完成", "Write incomplete", "書き込み未完了"],
+  create_failed: ["无法创建测试文件", "Cannot create test file", "テストファイルを作成できません"],
+  flush_failed: ["服务器未确认刷新", "Server did not confirm flush", "フラッシュ未確認"],
+  read_failed: ["回读失败", "Readback failed", "読み戻し失敗"],
+  dfs_unsupported: ["不跟随 DFS 重定向", "DFS referral not followed", "DFS リダイレクトは未対応"],
+  encryption_failed: ["SMB 会话未加密", "SMB session not encrypted", "SMB セッションが未暗号化"],
+  cancelled: ["验证已取消", "Verification cancelled", "確認をキャンセルしました"],
+  interrupted: ["验证中断 · 请核查清理", "Interrupted · Check cleanup", "中断・削除を確認してください"],
+  storage_error: ["无法读取本机加密存储", "Cannot read local vault", "ローカルの保管庫を読み込めません"],
+  unavailable: ["连接不可用", "Connection unavailable", "接続できません"],
+};
+
+function renderSmbProfiles(rows) {
+  const lang = activeLanguage();
+  const i = lang === "ja" ? 2 : lang === "en" ? 1 : 0;
+  const items = Array.isArray(rows) ? rows : [];
+  refs.storageList.hidden = !items.length;
+  refs.storageList.replaceChildren(...items.map(row => {
+    const state = Object.hasOwn(SMB_STATUS, row.status) ? row.status : "unavailable";
+    const time = row.checked ? new Date(row.checked).toLocaleString(lang) : "";
+    const name = String(row?.name || "SMB");
+    return el("li", { dataset: { state } }, [
+      el("strong", { text: name }),
+      el("span", { text: SMB_STATUS[state][i] }),
+      el("small", { text: time }),
+    ]);
+  }));
+}
+
+let smbRefreshGeneration = 0;
+async function refreshSmbProfiles() {
+  const generation = ++smbRefreshGeneration;
+  if (!refs || refs.storageCard.hidden || !canAddSmb(HOST_MODE)) return;
+  try {
+    const data = await window.pywebview.api.get_settings();
+    if (generation === smbRefreshGeneration && refs && canAddSmb(data?.mode)) renderSmbProfiles(data.smb_profiles);
+  } catch {
+    if (generation === smbRefreshGeneration && refs) renderSmbProfiles([{ name: "SMB", status: "storage_error" }]);
+  }
+}
+
+export function parseSmbAddressInput(hostInput, pathInput, pathFocused = false) {
+  let host = String(hostInput ?? "").trim();
+  let path = String(pathInput ?? "").trim();
+  const slash = String.fromCharCode(92);
+  const unc = slash + slash;
+  const fullFromPath = pathFocused && (
+    path.startsWith(unc) || /^smb:\/\//i.test(path)
+  );
+  const fullFromHost = host.startsWith(unc) || /^smb:\/\//i.test(host);
+  const full = fullFromPath ? path : fullFromHost ? host : "";
+  let pasted = false;
+  if (full) {
+    const pieces = full
+      .replace(/^smb:\/\//i, "")
+      .replaceAll(slash, "/")
+      .replace(/^\/+/, "")
+      .split("/");
+    host = pieces.shift() || "";
+    path = pieces.join("/");
+    pasted = true;
+  }
+
+  const labels = host.split(".");
+  const ipv4 = labels.length === 4 &&
+    labels.every(part =>
+      /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+  const hostname = host.length > 0 && host.length <= 253 &&
+    labels.every(part =>
+      part.length >= 1 && part.length <= 63 &&
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(part));
+  const goodHost = ipv4 || (hostname && !/^[\d.]+$/.test(host));
+
+  const normalizedPath = path
+    .replaceAll(slash, "/")
+    .replace(/^\/+|\/+$/g, "");
+  const parts = normalizedPath ? normalizedPath.split("/") : [];
+  const goodPath = parts.every(part =>
+    part && part === part.trim() && part !== "." && part !== ".." &&
+    !/[<>:"|?*\u0000-\u001f]/.test(part) &&
+    !/[. ]$/.test(part));
+  const address = goodHost && goodPath && parts.length
+    ? unc + host + slash + parts.join(slash)
+    : "";
+  return {
+    host,
+    path: parts.join("/"),
+    pasted,
+    address: address.length <= 1024 ? address : "",
+  };
+}
+
+function canAddSmb(mode) {
+  return mode === "desktop" && window.top === window && !!window.chrome?.webview
+    && window.location.hostname === "127.0.0.1" && window.location.pathname === "/";
+}
+
+function requestSmbPanel(event) {
+  if (!canAddSmb(HOST_MODE) || !event.isTrusted || !window.navigator.userActivation?.isActive
+      || !document.hasFocus() || document.visibilityState !== "visible"
+      || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+    event.preventDefault();
+  } else {
+    const link = event.currentTarget;
+    const href = link.getAttribute("href");
+    if (href?.startsWith("about:blank#tvd-add-smb")) {
+      link.setAttribute("href", href.replace(/\/locale\/(?:zh-CN|en|ja)(?:\/theme\/(?:dark|light))?$/, "") + "/locale/" + activeLanguage() + "/theme/" + (document.documentElement?.dataset.theme === "light" || (!document.documentElement?.dataset.theme && window.matchMedia?.("(prefers-color-scheme: light)")?.matches) ? "light" : "dark"));
+    }
+  }
+  // Preserve default link activation for WebView2's IsUserInitiated check.
+}
+
 function buildDom() {
   const root = el("div", { class: "vw-settings", dataset: { viewName: "settings" } });
 
@@ -742,20 +715,14 @@ function buildDom() {
     }
     languageSelect.value = languagePreference();
   }
-  const applyNote = el("p", {
-    class: "st-hint", "data-i18n": "languageApplyNote", role: "status", hidden: true,
-  });
-  const applyButton = el("button", {
-    class: "u-btn u-btn--ghost st-language-apply", type: "button",
-    "data-i18n": "languageApply", hidden: true,
-    onclick: () => window.location.reload(),
-  });
   languageSelect.addEventListener("change", () => {
     if (setLanguage(languageSelect.value)) {
       updateLanguageOptions();
-      applyTranslations(root);
-      applyNote.hidden = false;
-      applyButton.hidden = false;
+      applyTranslations(root, activeLanguage());
+      refreshPanelLocales(root);
+      showStageProfile(stageProfile);
+      refreshSmbProfiles();
+      applyLogoutScopeHint();
     }
   });
   updateLanguageOptions();
@@ -765,30 +732,117 @@ function buildDom() {
     el("p", {
       id: "st-interface-language-note", class: "st-hint", "data-i18n": "languageNote",
     }),
-    applyNote,
-    applyButton,
   ]));
+  const storageList = el("ul", { class: "st-smb-list", "aria-live": "polite" });
+  const smbHost = el("input", {
+    id: "st-smb-host", class: "u-input st-smb-input",
+    type: "text", maxlength: "253", autocomplete: "off",
+    spellcheck: "false", placeholder: "nas.local / 192.168.1.10",
+    "aria-describedby": "st-smb-direct-note",
+  });
+  const smbPath = el("input", {
+    id: "st-smb-path", class: "u-input st-smb-input",
+    type: "text", maxlength: "1024", autocomplete: "off",
+    spellcheck: "false", placeholder: "share/folder",
+    "aria-describedby": "st-smb-direct-note",
+  });
+  const smbConnect = el("a", {
+    class: "u-btn u-btn--ghost st-smb-connect",
+    href: "#", "aria-disabled": "true", tabindex: "-1",
+    text: "连接 SMB", "data-i18n": "settingsSmbConnect",
+    onclick: function (event) {
+      if (smbConnect.getAttribute("aria-disabled") === "true") {
+        event.preventDefault();
+        return;
+      }
+      requestSmbPanel(event);
+    },
+  });
+  function updateSmbDirect(event) {
+    const parsed = parseSmbAddressInput(
+      smbHost.value, smbPath.value, event?.target === smbPath);
+    if (parsed.pasted && parsed.address) {
+      smbHost.value = parsed.host;
+      smbPath.value = parsed.path;
+    }
+    const enabled = !!parsed.address;
+    smbConnect.setAttribute("aria-disabled", String(!enabled));
+    smbConnect.setAttribute("tabindex", enabled ? "0" : "-1");
+    smbConnect.setAttribute(
+      "href",
+      enabled
+        ? "about:blank#tvd-add-smb/direct/" + encodeURIComponent(parsed.address)
+        : "#");
+  }
+  for (const field of [smbHost, smbPath]) {
+    field.addEventListener("input", updateSmbDirect);
+    field.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+      updateSmbDirect(event);
+      if (smbConnect.getAttribute("aria-disabled") !== "false") return;
+      event.preventDefault();
+      smbConnect.focus();
+    });
+  }
+  const storageCard = el("section", { class: "st-card st-storage", hidden: true }, [
+    el("h3", { class: "st-card-label", text: "存储", "data-i18n": "settingsStorage" }),
+    el("div", { class: "st-smb-form" }, [
+      el("div", { class: "st-smb-field" }, [
+        el("label", {
+          class: "st-hint", for: "st-smb-host",
+          text: "服务器 IP 或域名", "data-i18n": "settingsSmbHost",
+        }),
+        smbHost,
+      ]),
+      el("div", { class: "st-smb-field" }, [
+        el("label", {
+          class: "st-hint", for: "st-smb-path",
+          text: "共享名／路径", "data-i18n": "settingsSmbPath",
+        }),
+        smbPath,
+      ]),
+      smbConnect,
+    ]),
+    el("p", {
+      id: "st-smb-direct-note", class: "st-hint",
+      text: "可粘贴完整共享地址。默认使用 SMB3 / 445，用户名和密码只在受信的本机窗口中输入。",
+      "data-i18n": "settingsSmbDirectNote",
+    }),
+    el("p", {
+      class: "st-hint st-smb-policy",
+      text: "连接成功后，可在下载时选择此共享。",
+      "data-i18n": "settingsSmbPolicy",
+    }),
+    el("a", {
+      class: "st-smb-advanced", href: "about:blank#tvd-add-smb",
+      text: "管理已保存连接",
+      "data-i18n": "settingsSmbAdvanced", onclick: requestSmbPanel,
+    }),
+  ]);
+  storageCard.append(storageList);
+  root.append(storageCard);
+
   applyTranslations(root);
 
   // —— 卡一：账号（index.html:342-379 逐序：label→账号行区→错误行→
   //    添加小号→三步卡→hint；T19b 凭据/多账号合并回 2.1 单区，
   //    主号/小号行同落 #acct-region 等价位）——
   const acctRegion = el("div", {
-    class: "st-region", role: "list", "aria-label": local("账号凭据"),
+    class: "st-region", role: "list", "aria-label": t("stAccountRegion"), "data-i18n-aria": "stAccountRegion",
   });
   const acctErr = el("p", { class: "st-err-line", role: "alert", text: "" });
   const btnAdd = el("button", {
     class: "u-btn u-btn--ghost st-add-btn", type: "button",
-    text: local("＋ 添加小号"),
+    text: t("stAddAlt"), "data-i18n": "stAddAlt",
     onclick: function () { openAdd(); },
   });
   const addCard = buildAddCard();
   const credHint = el("p", {
     class: "st-hint",
-    // index.html:378 逐字（2.1 静态恒显，不随登录态隐现）
-    text: local("退出后本地登录授权将被删除，重新登录需输入手机号与验证码；任务清单和已下载视频不会被删除。下载进行中无法退出。"),
+    "data-i18n": HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote",
+    text: t(HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote", activeLanguage()),
   });
-  root.append(makeCard(local("账号"),
+  root.append(makeCard("stAccountCard",
     // addCard.el：DOM 节点才可入树（el() 对非节点子项会 String() 化）
     [acctRegion, acctErr, btnAdd, addCard.el, credHint]));
 
@@ -797,31 +851,61 @@ function buildDom() {
   // 静默构造，杜绝 mount 期 set_appearance 副作用覆盖已存外观。
   segSilent = true;
   const appearanceSeg = createSegmented(appearanceSegs(HOST_MODE), {
-    value: "dark", ariaLabel: local("界面外观"),
+    value: "dark", ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
     onChange: function (v) { onAppearanceSeg(v); },
   });
   appearanceSeg.el.classList.add("st-appearance");
   segSilent = false;
   // 壁纸面板：仅在选中「每日壁纸」时展开
   const wpPanel = buildWallpaperPanel();
-  root.append(makeCard(local("界面外观"), [
+  const reduceStage = el("input", {
+    class: "st-stage-switch", type: "checkbox", role: "switch",
+    "aria-describedby": "st-stage-effects-hint",
+  });
+  let stageProfile = stageViewportProfile(window.innerWidth);
+  const stageProfileOptions = [
+    { value: "mobile", label: t("stStageMobile"), labelKey: "stStageMobile" },
+    { value: "tablet", label: t("stStageTablet"), labelKey: "stStageTablet" },
+    { value: "desktop", label: t("stStageDesktop"), labelKey: "stStageDesktop" },
+  ];
+  function showStageProfile(value) {
+    stageProfile = value;
+    reduceStage.checked = stageEffectsReduced(value);
+    reduceStage.setAttribute("aria-label", t("stStageReduce") + ": " + t(stageProfileOptions.find(item => item.value === value).labelKey));
+  }
+  const stageProfileField = createSegmented(stageProfileOptions, {
+    value: stageProfile,
+    ariaLabel: t("stStageScope"), ariaKey: "stStageScope",
+    onChange: showStageProfile,
+  });
+  stageProfileField.el.classList.add("st-stage-profile");
+  showStageProfile(stageProfile);
+  reduceStage.addEventListener("change", () => setStageEffectsReduced(stageProfile, reduceStage.checked));
+  const stageEffectsRow = el("section", { class: "st-stage-pref", "aria-labelledby": "st-stage-effects-title" }, [
+    el("div", { class: "st-stage-effects-copy" }, [
+      el("strong", { id: "st-stage-effects-title", text: t("stStageReduce"), "data-i18n": "stStageReduce" }),
+      el("span", { class: "st-hint", id: "st-stage-effects-hint", text: t("stStageNote"), "data-i18n": "stStageNote" }),
+    ]),
+    el("div", { class: "st-stage-effects-controls" }, [stageProfileField.el, reduceStage]),
+  ]);
+  root.append(makeCard("stAppearanceCard", [
     appearanceSeg.el,
     el("p", {
       class: "st-hint",
-      text: HOST_MODE !== "headless"
-        ? local("静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新；液态玻璃：实时采样窗口正后方的真实画面（仅 Windows），更耗性能。")
-        : local("静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新。"),
+      id: "st-appearance-note",
+      text: t(HOST_MODE !== "headless" ? "stAppearanceNoteLocal" : "stAppearanceNoteHeadless"),
+      "data-i18n": HOST_MODE !== "headless" ? "stAppearanceNoteLocal" : "stAppearanceNoteHeadless",
     }),
     wpPanel.el,
+    stageEffectsRow,
   ]));
 
   // —— 卡：任务导入 / 导出（仅元数据，绝不含视频本体）——
   const taskPanel = buildTaskPortPanel();
-  root.append(makeCard(local("任务导入 / 导出"), [
+  root.append(makeCard("stTaskPortCard", [
     el("p", {
       class: "st-hint",
-      text: local("导出的任务包只含条目元数据（名称/大小/日期/状态），不含任何视频文件；")
-          + local("导入时会按本机下载根目录重新落位，条目一律回到待下载状态。"),
+      text: t("stTaskPortNote"), "data-i18n": "stTaskPortNote",
     }),
     taskPanel.el,
   ]));
@@ -833,29 +917,29 @@ function buildDom() {
   });
   if (window.TVGPath) window.TVGPath.bind(rootInput);
   const btnChoose = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: local("浏览"),
+    class: "u-btn u-btn--ghost", type: "button", text: t("stBrowse"), "data-i18n": "stBrowse",
     onclick: function () { chooseFolder(rootInput, btnChoose); },
   });
   const btnOpen = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: local("打开"),
+    class: "u-btn u-btn--ghost", type: "button", text: t("stOpen"), "data-i18n": "stOpen",
     onclick: function () { openRoot(rootInput, btnOpen); },
   });
   const btnCopy = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: local("复制"),
+    class: "u-btn u-btn--ghost", type: "button", text: t("stCopy"), "data-i18n": "stCopy",
     onclick: function () { copyRoot(rootInput); },
   });
   const btnSave = el("button", {
-    class: "u-btn u-btn--primary", type: "button", text: local("保存"),
+    class: "u-btn u-btn--primary", type: "button", text: t("stSave"), "data-i18n": "stSave",
     onclick: function () { saveRoot(rootInput, btnSave); },
   });
   const pathHint = el("p", {
     class: "st-hint",
     // index.html:408 逐字
-    text: local("账号会话、任务清单与下载内容都保存在程序平级的「TG视频下载器数据」目录，不会上传。"),
+    text: t("stRootNote"), "data-i18n": "stRootNote",
   });
-  root.append(makeCard(local("下载根目录"), [
+  root.append(makeCard("stRootCard", [
     el("div", { class: "st-path-row" }, [
-      el("label", { class: "st-sr-only", for: "st-root", text: local("下载根目录") }),
+      el("label", { class: "st-sr-only", for: "st-root", text: t("stRootCard"), "data-i18n": "stRootCard" }),
       rootInput,
       btnChoose,
       btnCopy,
@@ -866,15 +950,16 @@ function buildDom() {
   ]));
 
   const btnWebLogout = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: local("退出此浏览器"),
+    class: "u-btn u-btn--ghost", type: "button", text: t("browserLogout", activeLanguage()),
+    "data-i18n": "browserLogout",
     hidden: true,
     onclick: logoutWeb,
   });
-  const webCard = makeCard(local("Web 服务"), [
+  const webCard = makeCard("stWebCard", [
     btnWebLogout,
     el("p", {
       class: "st-hint",
-      text: local("只结束浏览器管理员会话；Telegram 登录与下载任务保持不变。"),
+      text: t("stWebNote"), "data-i18n": "stWebNote",
     }),
   ]);
   webCard.hidden = true;
@@ -883,6 +968,7 @@ function buildDom() {
   refs = {
     root: root,
     appearanceSeg: appearanceSeg,
+    selectStageProfile(value) { stageProfileField.set(value); },
     wpPanel: wpPanel,
     tpPanel: taskPanel,
     acctRegion: acctRegion,
@@ -896,8 +982,11 @@ function buildDom() {
     btnOpen: btnOpen,
     pathHint: pathHint,
     btnWebLogout: btnWebLogout,
+    storageList, storageCard,
     webCard: webCard,
   };
+  applyTranslations(root, activeLanguage());
+      refreshPanelLocales(root);
   return root;
 }
 
@@ -906,7 +995,7 @@ function buildDom() {
 // 2.1 margin 语汇（label 16/7、hint 18、block 钮 10），不做 flex gap。
 function makeCard(label, children) {
   return el("div", { class: "st-card" },
-    [el("label", { class: "st-card-label", text: label })].concat(children));
+    [el("label", { class: "st-card-label", text: t(label), "data-i18n": label })].concat(children));
 }
 
 // ============================================================
@@ -921,6 +1010,7 @@ async function loadAll() {
     ready = false;
   }
   if (!ready) {
+    applyLogoutScopeHint();
     renderAccounts();
     return;
   }
@@ -956,8 +1046,11 @@ async function loadAll() {
     if (r && typeof r.mode === "string" && r.mode !== HOST_MODE) {
       HOST_MODE = r.mode;
       if (typeof window !== "undefined") window.__TVG_HOST_MODE = r.mode;
+      applyLogoutScopeHint();
       rebuildAppearanceSeg();
     }
+    refs.storageCard.hidden = !canAddSmb(r?.mode);
+    if (!refs.storageCard.hidden) renderSmbProfiles(r.smb_profiles);
     if (r && r.mode === "headless") {
       refs.rootInput.readOnly = false;
       refs.btnChoose.hidden = true;
@@ -966,8 +1059,8 @@ async function loadAll() {
       refs.webCard.hidden = false;
       const roots = Array.isArray(r.allowed_roots) ? r.allowed_roots : [];
       refs.pathHint.textContent = roots.length
-        ? local("浏览器模式请直接输入服务器路径；允许范围：") + roots.join("、")
-        : local("浏览器模式请直接输入服务器路径。");
+        ? "浏览器模式请直接输入服务器路径；允许范围：" + roots.join("、")
+        : "浏览器模式请直接输入服务器路径。";
     }
   } catch (e) { /* 失败保留输入现值 */ }
   // 外观引导（app.js:2585-2593 bootAppearance）
@@ -987,7 +1080,7 @@ async function logoutWeb(event) {
   try {
     await logoutBrowser();
   } catch {
-    toast("error", local("退出此浏览器失败"), local("请重试。"));
+    toast("error", "退出此浏览器失败", "请重试。");
     if (button) button.disabled = false;
   }
 }
@@ -1046,23 +1139,44 @@ function syncSeg(mode) {
 // ---------------------------------------------------------------
 // Task export / import panel
 // ---------------------------------------------------------------
+// Formatted state is retained on the node so a language switch does not
+// require network re-fetch, discard selections, or roll back dynamic status.
+function panelPhrase(key, ...args) { return { key, args, localizedPanelPhrase: true }; }
+function panelText(key, args = []) {
+  return t(key).replace(/\{([0-9]+)\}/g, (_, n) => {
+    const arg = args[Number(n)];
+    return arg?.localizedPanelPhrase === true ? panelText(arg.key, arg.args) : String(arg ?? "");
+  });
+}
+function panelLocale(node, key, ...args) {
+  node._stPanelLocale = { key, args };
+  node.setAttribute("data-st-panel-locale", "");
+  node.textContent = panelText(key, args);
+  return node;
+}
+function refreshPanelLocales(root) {
+  for (const node of root.querySelectorAll("[data-st-panel-locale]")) {
+    const state = node._stPanelLocale;
+    if (state) node.textContent = panelText(state.key, state.args);
+  }
+}
 function buildTaskPortPanel() {
   const listWrap = el("div", { class: "tp-list", hidden: true });
   const list = el("div", { class: "tp-items" });
   const statusLine = el("p", { class: "st-hint", text: "" });
   const openPickerBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: local("选择要导出的任务"),
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stTpChoose"), "data-i18n": "stTpChoose",
     onclick: function () { toggleTaskPicker(); },
   });
   const exportBtn = el("button", {
-    class: "u-btn u-btn--primary u-btn--sm", type: "button", text: local("导出所选"),
+    class: "u-btn u-btn--primary u-btn--sm", type: "button", text: t("stTpExport"), "data-i18n": "stTpExport",
     onclick: function () { exportSelectedTasks(); },
   });
   const importInput = el("input", {
     type: "file", accept: "application/json,.json", hidden: true,
   });
   const importBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: local("导入任务包"),
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stTpImport"), "data-i18n": "stTpImport",
     onclick: function () { importInput.click(); },
   });
   importInput.addEventListener("change", function () {
@@ -1095,7 +1209,7 @@ async function toggleTaskPicker() {
   let ready = false;
   try { ready = await ensureApi(); } catch (e) { ready = false; }
   if (!ready) {
-    panel.statusLine.textContent = local("读取任务列表失败：桥接未就绪（请刷新页面）");
+    panelLocale(panel.statusLine, "stTpLoadError", panelPhrase("stTpBridge"));
     return;
   }
   let r = null;
@@ -1106,19 +1220,17 @@ async function toggleTaskPicker() {
     failure = (e && e.message) || String(e);
   }
   if (!r) {
-    panel.statusLine.textContent = failure
-      ? local("读取任务列表失败：") + failure
-      : local("读取任务列表失败：桥接未就绪（请刷新页面）");
+    panelLocale(panel.statusLine, "stTpLoadError", failure || panelPhrase("stTpBridge"));
     return;
   }
   if (!r.ok) {
-    panel.statusLine.textContent = local("读取任务列表失败：") + (r.error || local("未知错误"));
+    panelLocale(panel.statusLine, "stTpLoadError", r.error || panelPhrase("stTpUnknown"));
     return;
   }
   const tasks = Array.isArray(r.tasks) ? r.tasks : [];
   panel.list.textContent = "";
   if (!tasks.length) {
-    panel.statusLine.textContent = local("任务库为空，没有可导出的任务。");
+    panelLocale(panel.statusLine, "stTpEmpty");
     return;
   }
   tasks.forEach(function (t) {
@@ -1126,12 +1238,11 @@ async function toggleTaskPicker() {
     panel.list.append(el("label", { class: "tp-row" }, [
       cb,
       el("span", { class: "tp-title", text: t.title || t.id }),
-      el("span", { class: "tp-meta",
-        text: t.count + local(" 条 · 已完成 ") + t.done + " · " + (t.created || "") }),
+      panelLocale(el("span", { class: "tp-meta" }), "stTpMeta", t.count, t.done, t.created || ""),
     ]));
   });
   panel.listWrap.hidden = false;
-  panel.statusLine.textContent = local("勾选后点「导出所选」。");
+  panelLocale(panel.statusLine, "stTpSelectHint");
 }
 
 function tpApi(name, args) {
@@ -1161,25 +1272,25 @@ async function exportSelectedTasks() {
     .map(function (c) { return c.value; });
   if (!ids.length) {
     const empty = !panel.list.children.length;
-    toast("error", empty ? local("没有可导出的任务") : local("没有选择任务"),
-          empty ? local("任务库为空，或尚未加载完成") : local("请先勾选要导出的任务"));
+    toast("error", empty ? "没有可导出的任务" : "没有选择任务",
+          empty ? "任务库为空，或尚未加载完成" : "请先勾选要导出的任务");
     return;
   }
   let ready = false;
   try { ready = await ensureApi(); } catch (e) { ready = false; }
   if (!ready) {
-    toast("error", local("导出失败"), local("桥接未就绪（请刷新页面）"));
+    toast("error", "导出失败", "桥接未就绪（请刷新页面）");
     return;
   }
   let r = null;
   try { r = await tpApi("export_tasks", [ids]); }
   catch (e) { r = {ok: false, error: e && e.message}; }
   if (!r || !r.ok) {
-    toast("error", local("导出失败"), (r && r.error) || local("未知错误"));
+    toast("error", "导出失败", (r && r.error) || "未知错误");
     return;
   }
   downloadJson(r.filename, r.bundle);
-  panel.statusLine.textContent = local("已导出 ") + r.count + local(" 个任务。");
+  panelLocale(panel.statusLine, "stTpExported", r.count);
 }
 
 async function importTaskBundle(file) {
@@ -1188,46 +1299,46 @@ async function importTaskBundle(file) {
   try {
     bundle = JSON.parse(await file.text());
   } catch (e) {
-    toast("error", local("任务包无法解析"), local("不是有效的 JSON 文件"));
+    toast("error", "任务包无法解析", "不是有效的 JSON 文件");
     return;
   }
   let ready = false;
   try { ready = await ensureApi(); } catch (e) { ready = false; }
   if (!ready) {
-    toast("error", local("导入失败"), local("桥接未就绪（请刷新页面）"));
+    toast("error", "导入失败", "桥接未就绪（请刷新页面）");
     return;
   }
   let r = null;
   try { r = await tpApi("import_tasks", [bundle]); }
   catch (e) {
     r = {ok: false, error: e && e.status === 413
-      ? local("任务包超过 1 MiB 请求上限；请分批导出或使用停机数据目录迁移。")
+      ? "任务包超过 1 MiB 请求上限；请分批导出或使用停机数据目录迁移。"
       : (e && e.message)};
   }
   if (!r || !r.ok) {
-    const message = (r && r.error) || local("未知错误");
+    const message = (r && r.error) || "未知错误";
     if (r && r.partial) {
       if (panel) {
         panel.listWrap.hidden = true;
-        panel.statusLine.textContent =
-          local("部分导入：仍有 ") + r.count + local(" 个任务保留；重新打开列表可查看。");
+        // 部分导入：明确保留已写入任务。
+        panelLocale(panel.statusLine, "stTpPartial", r.count);
       }
-      toast("error", local("部分导入"),
-        message + local("；仍有 ") + r.count + local(" 个任务保留，请重新打开任务列表核对。"));
+      toast("error", t("stTpPartialTitle"),
+        actionToastText(message) + " · " + panelText("stTpPartial", [r.count]));
     } else {
       if (panel) {
         panel.listWrap.hidden = true;
-        panel.statusLine.textContent = local("导入失败：") + message;
+        panelLocale(panel.statusLine, "stTpImportError", actionToastText(message));
       }
-      toast("error", local("导入失败"), message);
+      toast("error", "导入失败", message);
     }
     return;
   }
   if (panel) {
     panel.listWrap.hidden = true;
-    panel.statusLine.textContent = local("已导入 ") + r.count + local(" 个任务。");
+    panelLocale(panel.statusLine, "stTpImported", r.count);
   }
-  toast("success", local("导入完成"), r.count + local(" 个任务已加入任务库"));
+  toast("success", "导入完成", panelText("stTpImported", [r.count]));
 }
 
 // ---------------------------------------------------------------
@@ -1236,7 +1347,7 @@ async function importTaskBundle(file) {
 // Rebuild the appearance segment once the host mode is known.
 //
 // loadSettings() can run more than once per mount (mount + onEnter), so this
-// must be idempotent: drop every stray .u-seg already in the card, then insert
+// must be idempotent: drop every stray appearance selector already in the card, then insert
 // the fresh one at the old position. Relying on replaceChild alone left
 // duplicates behind when the old node had already been detached.
 function rebuildAppearanceSeg() {
@@ -1244,7 +1355,7 @@ function rebuildAppearanceSeg() {
   const cur = refs.appearanceSeg.get();
   const oldEl = refs.appearanceSeg.el;
   const fresh = createSegmented(appearanceSegs(HOST_MODE), {
-    value: cur, ariaLabel: local("界面外观"),
+    value: cur, ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
     onChange: function (v) { onAppearanceSeg(v); },
   });
   fresh.el.classList.add("st-appearance");
@@ -1255,13 +1366,15 @@ function rebuildAppearanceSeg() {
     // querySelectorAll(".u-seg") also sees the mirror and must not touch it.
     const card = oldEl.closest ? oldEl.closest(".st-card") : null;
     if (card && card !== oldEl) {
-      card.querySelectorAll(".u-seg").forEach(function (n) {
+      card.querySelectorAll(".u-seg.st-appearance").forEach(function (n) {
         if (n !== oldEl) n.remove();
       });
     }
     parent.replaceChild(fresh.el, oldEl);
   }
   refs.appearanceSeg = fresh;
+  const note=refs.root.querySelector("#st-appearance-note");
+  if(note){const key=HOST_MODE!=="headless"?"stAppearanceNoteLocal":"stAppearanceNoteHeadless";note.setAttribute("data-i18n",key);note.textContent=t(key);}
 }
 
 function buildWallpaperPanel() {
@@ -1270,7 +1383,7 @@ function buildWallpaperPanel() {
   // 拉成几万像素高。
   const histWrap = el("div", { class: "wp-hist", hidden: true });
   const histList = el("div", { class: "wp-hist-list" });
-  const histSummary = el("span", { class: "wp-hist-sum", text: local("已保存的壁纸") });
+  const histSummary = panelLocale(el("span", { class: "wp-hist-sum" }), "stWpSaved");
   const histCaret = el("span", { class: "wp-hist-caret", "aria-hidden": "true", text: "▸" });
   const histToggle = el("button", {
     class: "wp-hist-toggle", type: "button", "aria-expanded": "false",
@@ -1282,11 +1395,11 @@ function buildWallpaperPanel() {
     type: "file", id: "wp-upload", accept: "image/*", hidden: true,
   });
   const uploadBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: local("上传背景"),
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stWpUpload"), "data-i18n": "stWpUpload",
     onclick: function () { uploadInput.click(); },
   });
   const refreshBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: local("立即同步"),
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stWpSync"), "data-i18n": "stWpSync",
     onclick: function () { refreshWallpaper(true); },
   });
   const row = el("div", { class: "wp-actions" }, [refreshBtn, uploadBtn, uploadInput]);
@@ -1303,7 +1416,7 @@ function buildWallpaperPanel() {
   const el_ = el("div", { class: "wp-panel", hidden: true }, [
     statusLine,
     el("label", { class: "check-line" }, [
-      saveToggle, document.createTextNode(local(" 保存历史壁纸（之后可随时切回）")),
+      saveToggle, el("span", { text: t("stWpKeep"), "data-i18n": "stWpKeep" }),
     ]),
     row,
     histBox,
@@ -1341,22 +1454,20 @@ async function refreshWallpaper(force) {
     st = await (force ? wpApi("wallpaper_refresh", [true])
                       : wpApi("wallpaper_status", []));
   } catch (e) {
-    panel.statusLine.textContent = local("壁纸状态读取失败");
+    panelLocale(panel.statusLine, "stWpLoadError");
     return;
   }
   if (!st || !st.ok) {
-    panel.statusLine.textContent = (st && st.error) || local("壁纸同步失败");
+    if (st && st.error) { delete panel.statusLine._stPanelLocale; panel.statusLine.textContent = st.error; }
+    else panelLocale(panel.statusLine, "stWpSyncError");
     return;
   }
   panel.saveToggle.checked = !!st.save_history;
   const cur = st.current;
   if (!cur) {
-    panel.statusLine.textContent = local("尚未缓存壁纸，点「立即同步」获取今天的图。");
+    panelLocale(panel.statusLine, "stWpNone");
   } else {
-    const stale = st.outdated && st.latest_date
-      ? local("（Bing 已更新为 ") + st.latest_date + local("，点「立即同步」换新）") : "";
-    panel.statusLine.textContent = local("当前：") + (cur.date || "—")
-      + (cur.copyright ? " · " + cur.copyright : "") + stale;
+    panelLocale(panel.statusLine, "stWpCurrent", cur.date || "—", cur.copyright ? " · " + cur.copyright : "", st.outdated && st.latest_date ? panelPhrase("stWpStale", st.latest_date) : "");
     if (cur.file) setWallpaperImage(cur.file);
   }
   renderWallpaperHistory();
@@ -1375,10 +1486,9 @@ async function renderWallpaperHistory() {
   }
   if (panel.histSummary) {
     const latest = items.length ? (items[0].date || "") : "";
-    panel.histSummary.textContent = items.length
-      ? local("已保存的壁纸 · ") + items.length + local(" 张")
-        + (latest ? local("（最近 ") + latest + "）" : "")
-      : local("已保存的壁纸");
+    if (items.length && latest) panelLocale(panel.histSummary, "stWpSavedLatest", items.length, latest);
+    else if (items.length) panelLocale(panel.histSummary, "stWpSavedCount", items.length);
+    else panelLocale(panel.histSummary, "stWpSaved");
   }
   items.forEach(function (it) {
     const isUpload = String(it.date || "").startsWith("upload-");
@@ -1387,24 +1497,24 @@ async function renderWallpaperHistory() {
       loading: "lazy",
     });
     const dateLabel = el("span", {
-      class: "wp-date", text: isUpload ? local("自定义背景") : (it.date || ""),
+      class: "wp-date", text: isUpload ? "自定义背景" : (it.date || ""),
     });
     const badge = isUpload
-      ? el("span", { class: "wp-badge", text: local("自定义") })
+      ? el("span", { class: "wp-badge", text: "自定义" })
       : null;
     const line1 = el("div", { class: "wp-line1" }, badge ? [dateLabel, badge] : [dateLabel]);
     const titleText = String(it.title || it.copyright || "");
     const titleEl = el("div", {
-      class: "wp-title", title: titleText, text: titleText || local("（无标题）"),
+      class: "wp-title", title: titleText, text: titleText || "（无标题）",
     });
     const use = el("button", {
-      class: "wp-use", type: "button", text: local("使用"),
-      title: local("使用这张壁纸"),
+      class: "wp-use", type: "button", text: "使用",
+      title: "使用这张壁纸",
       onclick: function () { selectWallpaper(it.date, use); },
     });
     const thumbWrap = el("div", { class: "wp-thumbwrap" }, [thumb, use]);
     const del = el("button", {
-      class: "wp-del", type: "button", text: "✕", title: local("删除这张"),
+      class: "wp-del", type: "button", text: "✕", title: "删除这张",
       onclick: function () { deleteWallpaper(it.date, del); },
     });
     panel.histList.append(el("article", { class: "wp-item" }, [
@@ -1423,7 +1533,7 @@ async function selectWallpaper(date, btn) {
   try { r = await wpApi("wallpaper_select", [date]); } catch (e) {}
   btn.disabled = false;
   if (!r || !r.ok) {
-    toast("error", local("切换壁纸失败"), (r && r.error) || local("未知错误"));
+    toast("error", "切换壁纸失败", (r && r.error) || "未知错误");
     return;
   }
   if (r.current && r.current.file) setWallpaperImage(r.current.file, r.current.lum);
@@ -1437,7 +1547,7 @@ async function deleteWallpaper(date, btn) {
   try { r = await wpApi("wallpaper_delete", [date]); } catch (e) {}
   btn.disabled = false;
   if (!r || !r.ok) {
-    toast("error", local("删除失败"), (r && r.error) || local("未知错误"));
+    toast("error", "删除失败", (r && r.error) || "未知错误");
     return;
   }
   refreshWallpaper(false);
@@ -1447,7 +1557,7 @@ async function setWallpaperHistory(enabled) {
   let r = null;
   try { r = await wpApi("set_wallpaper_history", [enabled]); } catch (e) {}
   if (!r || !r.ok) {
-    toast("error", local("保存设置失败"), (r && r.error) || local("未知错误"));
+    toast("error", "保存设置失败", (r && r.error) || "未知错误");
     return;
   }
   refreshWallpaper(false);
@@ -1466,13 +1576,13 @@ async function uploadWallpaper(file) {
       headers: headers,
     });
   } catch (e) {
-    toast("error", local("上传失败"), (e && e.message) || String(e));
+    toast("error", "上传失败", (e && e.message) || String(e));
     return;
   }
   let body = null;
   try { body = await resp.json(); } catch (e) {}
   if (!resp.ok || !body || !body.ok) {
-    toast("error", local("上传失败"), (body && body.error) || ("HTTP " + resp.status));
+    toast("error", "上传失败", (body && body.error) || ("HTTP " + resp.status));
     return;
   }
   if (body.current && body.current.file) setWallpaperImage(body.current.file, body.current.lum);
@@ -1495,13 +1605,13 @@ async function setAppearance(mode) {
     r = await window.pywebview.api.set_appearance(mode);   // 同步直调
   } catch (e) {
     return toast("error",
-      local("外观设置保存失败（本地已切换，重启应用后需重新选择）"),  // app.js:2578 逐字
+      "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2578 逐字
       (e && e.message) || String(e));
   }
   if (!r || !r.ok) {
     toast("error",
-      local("外观设置保存失败（本地已切换，重启应用后需重新选择）"),  // app.js:2581 逐字
-      (r && (r.error || r)) || local("后端保存未生效"));
+      "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2581 逐字
+      (r && (r.error || r)) || "后端保存未生效");
   }
 }
 
@@ -1535,9 +1645,9 @@ async function copyRoot(input) {
       document.execCommand("copy");
       ta.remove();
     }
-    toast("ok", local("路径已复制"), text);
+    toast("ok", "路径已复制", text);
   } catch (e) {
-    toast("error", local("复制路径失败"), (e && e.message) || String(e));
+    toast("error", "复制路径失败", (e && e.message) || String(e));
   }
 }
 
@@ -1553,14 +1663,14 @@ async function chooseFolder(input, btn) {
   } catch (e) {
     restore();
     folderPickBusy = false;
-    toast("error", local("选择目录失败"), (e && e.message) || String(e));  // app.js:2495
+    toast("error", "选择目录失败", (e && e.message) || String(e));  // app.js:2495
     return;
   }
   restore();
   folderPickBusy = false;
   if (!r || !r.ok) {
     // 用户取消保持静默（app.js:2498-2499 有 path 才回填；错误可见）
-    if (r && r.error) toast("error", local("选择目录失败"), r.error);
+    if (r && r.error) toast("error", "选择目录失败", r.error);
     return;
   }
   if (r.path) setDownloadPath(input, r.path);
@@ -1578,21 +1688,21 @@ async function openRoot(input, btn) {
   } catch (e) {
     restore();
     openRootBusy = false;
-    toast("error", local("打开目录失败"), (e && e.message) || String(e));  // app.js:2516
+    toast("error", "打开目录失败", (e && e.message) || String(e));  // app.js:2516
     return;
   }
   restore();
   openRootBusy = false;
   if (!r || !r.ok) {
-    toast("error", local("打开目录失败"),                  // app.js:2518
-      (r && r.error) || local("目录不存在或无法打开"));
+    toast("error", "打开目录失败",                  // app.js:2518
+      (r && r.error) || "目录不存在或无法打开");
   }
 }
 
 async function saveRoot(input, btn) {
   if (saveRootBusy) return;                         // app.js:2525 防重
   saveRootBusy = true;
-  const restore = busyOn(btn, local("保存中…"));
+  const restore = busyOn(btn, "保存中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -1601,17 +1711,17 @@ async function saveRoot(input, btn) {
   } catch (e) {
     restore();
     saveRootBusy = false;
-    toast("error", local("保存下载目录失败"), (e && e.message) || String(e));  // app.js:2535
+    toast("error", "保存下载目录失败", (e && e.message) || String(e));  // app.js:2535
     return;
   }
   restore();
   saveRootBusy = false;
   if (!r || !r.ok) {
-    toast("error", local("保存下载目录失败"),              // app.js:2538
-      (r && r.error) || local("保存未生效"));
+    toast("error", "保存下载目录失败",              // app.js:2538
+      (r && r.error) || "保存未生效");
     return;
   }
-  toast("ok", local("已保存"));                            // app.js:2541（仅真正成功）
+  toast("ok", "已保存");                            // app.js:2541（仅真正成功）
 }
 
 // ============================================================
@@ -1683,7 +1793,7 @@ function renderAccounts() {
 function guestRow() {
   return el("div", {
     class: "st-guest-row", role: "listitem", tabindex: "0",
-    text: local("未登录 · 点此登录"),
+    text: t("skydiveUi69"), "data-i18n": "skydiveUi69",
     onclick: function () { navigate("/login"); },
     onkeydown: function (e) {
       if (e.key === "Enter" || e.key === " ") {
@@ -1698,9 +1808,9 @@ function guestRow() {
 function fallbackRow() {
   const m = meCache || {};
   return el("div", { class: "st-row", role: "listitem" }, [
-    el("span", { class: "st-tag", text: local("主号") }),
+    el("span", { class: "st-tag", text: t("skydiveUi73"), "data-i18n": "skydiveUi73" }),
     el("div", { class: "st-info" }, [
-      el("div", { class: "st-name", text: m.name || local("未登录") }),
+      el("div", { class: "st-name", text: m.name || "未登录" }),
       el("div", {
         class: "st-asub",
         text: m.username ? "@" + m.username : (m.phone || ""),
@@ -1713,7 +1823,7 @@ function fallbackRow() {
 function mainRow(main) {
   const standby = uiState(main, warmDone) === "standby";
   const nodes = [
-    el("span", { class: "st-tag", text: local("主号") }),
+    el("span", { class: "st-tag", text: t("skydiveUi73"), "data-i18n": "skydiveUi73" }),
     el("div", { class: "st-info" }, [
       el("div", { class: "st-name", text: nameOf(main) }),
       el("div", { class: "st-asub", text: subOf(main) }),
@@ -1727,7 +1837,7 @@ function mainRow(main) {
     // T58 契约 3.4（R6）：待连接行重试（app.js:3476-3502）
     const reconnErr = el("span", { class: "st-reconn-err", text: "" });
     const btnReconn = el("button", {
-      class: "u-btn u-btn--ghost st-sm", type: "button", text: local("重试连接"),
+      class: "u-btn u-btn--ghost st-sm", type: "button", text: t("skydiveUi75"), "data-i18n": "skydiveUi75",
       onclick: function () { reconnectMain(btnReconn, reconnErr); },
     });
     nodes.push(btnReconn, reconnErr);
@@ -1742,7 +1852,7 @@ function altRow(a) {
   return el("div", {
     class: "st-row st-row--alt", role: "listitem", dataset: { aid: a.id },
   }, [
-    el("span", { class: "st-tag st-tag--alt", text: local("小号") }),
+    el("span", { class: "st-tag st-tag--alt", text: t("skydiveUi74"), "data-i18n": "skydiveUi74" }),
     el("div", { class: "st-info" }, [
       el("div", { class: "st-name", text: nameOf(a) }),
       el("div", {
@@ -1755,7 +1865,8 @@ function altRow(a) {
       text: stateText(a, hint, warmDone),
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-sm", type: "button", text: local("移除"),
+      class: "u-btn u-btn--ghost st-sm", type: "button", text: t("disconnectAlt", activeLanguage()),
+      "data-i18n": "disconnectAlt",
       onclick: function () { askRemove(a.id); },
     }),
   ]);
@@ -1763,10 +1874,18 @@ function altRow(a) {
 
 function logoutButton() {
   return el("button", {
-    class: "u-btn u-btn--danger st-sm", type: "button", text: local("退出登录"),
+    class: "u-btn u-btn--danger st-sm", type: "button", text: t("logoutAction", activeLanguage()),
+    "data-i18n": "logoutAction",
     disabled: logoutBusy,
     onclick: function (e) { doLogout(e.currentTarget); },
   });
+}
+
+function applyLogoutScopeHint() {
+  if (!refs || !refs.credHint) return;
+  const key = HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote";
+  refs.credHint.setAttribute("data-i18n", key);
+  refs.credHint.textContent = t(key, activeLanguage());
 }
 
 // 2.1 .login-err 口径（style.css:250）：只写文案、不隐现——常驻 min-height
@@ -1818,7 +1937,7 @@ async function warmTick() {
 // 成功→刷新行（按钮随行重建消失）；失败→行内错误（不弹层）。
 // ============================================================
 async function reconnectMain(btn, errSlot) {
-  const restore = busyOn(btn, local("重试中…"));
+  const restore = busyOn(btn, "重试中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -1835,7 +1954,7 @@ async function reconnectMain(btn, errSlot) {
     await refreshAccounts();
     return;
   }
-  errSlot.textContent = (r && (r.error || r.warning)) || local("连接失败");
+  errSlot.textContent = (r && (r.error || r.warning)) || "连接失败";
 }
 
 // ============================================================
@@ -1848,71 +1967,71 @@ function buildAddCard() {
   });
   const inputCode = el("input", {
     id: "st-add-code", type: "text", class: "st-input",
-    placeholder: local("如 12345"), autocomplete: "off",
+    placeholder: t("qaUi2_4"), "data-i18n-placeholder": "qaUi2_4", autocomplete: "off",
   });
   const inputPwd = el("input", {
     id: "st-add-pwd", type: "password", class: "st-input",
-    placeholder: local("2FA 密码"), autocomplete: "off",
+    placeholder: t("qaUi2_6"), "data-i18n-placeholder": "qaUi2_6", autocomplete: "off",
   });
   const addErrEl = el("p", { class: "st-err-line", role: "alert", text: "" });
 
   const btnRecover = el("button", {
     class: "u-btn u-btn--ghost st-block", type: "button", hidden: true,
     // index.html:356 逐字（T58 补充1 可恢复入口）
-    text: local("已收到验证码？直接输入"),
+    text: t("qaUi2_10"), "data-i18n": "qaUi2_10",
     onclick: function () { addRecover(); },
   });
 
   const stepPhone = el("div", { class: "st-step" }, [
     el("label", { class: "st-label", for: "st-add-phone",
-      text: local("小号手机号（含国家区号，不带 +）") }),
+      text: t("stAltPhoneLabel"), "data-i18n": "stAltPhoneLabel" }),
     inputPhone,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: local("发送验证码"),
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("qaUi2_7"), "data-i18n": "qaUi2_7",
       onclick: function (e) { addStart(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("扫码登录（推荐）"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_8"), "data-i18n": "qaUi2_8",
       onclick: function () { addQrStart(null); },
     }),
     btnRecover,
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("取消"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
 
   const stepCode = el("div", { class: "st-step", hidden: true }, [
     el("label", { class: "st-label", for: "st-add-code",
-      text: local("Telegram 登录验证码") }),
+      text: t("qaUi2_1"), "data-i18n": "qaUi2_1" }),
     inputCode,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: local("验证并登录"),
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("stAltVerifyLogin"), "data-i18n": "stAltVerifyLogin",
       onclick: function (e) { verifyCode(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("返回"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_12"), "data-i18n": "qaUi2_12",
       onclick: function () { addCodeBack(); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("取消"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
 
   const stepPwd = el("div", { class: "st-step", hidden: true }, [
-    el("label", { class: "st-label", for: "st-add-pwd", text: local("两步验证密码") }),
+    el("label", { class: "st-label", for: "st-add-pwd", text: t("qaUi2_2"), "data-i18n": "qaUi2_2" }),
     inputPwd,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: local("确认"),
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("qaUi2_14"), "data-i18n": "qaUi2_14",
       onclick: function (e) { verifyAddPasswordQrAware(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("返回"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_12"), "data-i18n": "qaUi2_12",
       onclick: function () { addPwdBack(); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("取消"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
@@ -1920,15 +2039,15 @@ function buildAddCard() {
   const qrImage = el("div", { class: "st-add-qr", hidden: true });
   const btnQrRefresh = el("button", {
     class: "u-btn u-btn--ghost st-block", type: "button", hidden: true,
-    text: local("刷新二维码"),
+    text: t("qaUi2_9"), "data-i18n": "qaUi2_9",
     onclick: function () { addQrStart(null); },
   });
   const stepQr = el("div", { class: "st-step", hidden: true }, [
-    el("p", { class: "st-hint", text: local("用手机 Telegram 的“已登录设备”扫码添加小号；二维码过期后点刷新。") }),
+    el("p", { class: "st-hint", text: t("stAltQrHint"), "data-i18n": "stAltQrHint" }),
     qrImage,
     btnQrRefresh,
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: local("取消"),
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { addQrCancel(); },
     }),
   ]);
@@ -1989,7 +2108,7 @@ async function addQrStart(btn) {
   a.qrImage.hidden = true;
   a.btnQrRefresh.hidden = true;
   setAddStep("qr");
-  const restore = btn ? busyOn(btn, local("生成中…")) : null;
+  const restore = btn ? busyOn(btn, "生成中…") : null;
   let r = null;
   try {
     const ready = await ensureApi();
@@ -1997,10 +2116,10 @@ async function addQrStart(btn) {
     r = await window.pywebview.api.account_add_qr_start(addingId);
   } catch (e) {
     if (restore) restore();
-    return addErr(local("生成失败：") + ((e && e.message) || e));
+    return addErr("生成失败：" + ((e && e.message) || e));
   }
   if (restore) restore();
-  if (!r || !r.ok) return addErr((r && r.error) || local("生成二维码失败"));
+  if (!r || !r.ok) return addErr((r && r.error) || "生成二维码失败");
   a.qrImage.innerHTML = r.svg || "";
   a.qrImage.hidden = false;
   a.btnQrRefresh.hidden = false;
@@ -2011,11 +2130,11 @@ async function addQrStart(btn) {
       s = await window.pywebview.api.account_add_qr_poll(addingId);
     } catch (e) {
       stopAddQrPoll();
-      return addErr(local("扫码登录失败：") + ((e && e.message) || e));
+      return addErr("扫码登录失败：" + ((e && e.message) || e));
     }
     if (!s || !s.ok) {
       stopAddQrPoll();
-      return addErr((s && s.error) || local("二维码已失效，请刷新"));
+      return addErr((s && s.error) || "二维码已失效，请刷新");
     }
     if (s.stage === "need_password") {
       stopAddQrPoll();
@@ -2083,8 +2202,8 @@ async function addStart(btn) {
   addErr("");
   hideAddRecover();   // T58 补充1：新一轮发送即重置
   const phone = refs.add.inputPhone.value.trim();
-  if (!phone) return addErr(local("请输入手机号"));
-  const restore = busyOn(btn, local("发送中…"));
+  if (!phone) return addErr("请输入手机号");
+  const restore = busyOn(btn, "发送中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -2092,7 +2211,7 @@ async function addStart(btn) {
     r = await window.pywebview.api.account_add_start(addingId, phone);  // 同步直调
   } catch (e) {
     restore();
-    return addErr(local("发送失败：") + ((e && e.message) || e));   // app.js:3399
+    return addErr("发送失败：" + ((e && e.message) || e));   // app.js:3399
   }
   restore();
   const c = classifyAddStart(r);
@@ -2104,13 +2223,13 @@ async function addStart(btn) {
     addErr(r.error);
     showAddRecover();
   } else {
-    addErr((r && r.error) || local("发送验证码失败"));
+    addErr((r && r.error) || "发送验证码失败");
   }
 }
 
 async function verifyCode(btn) {
   addErr("");
-  const restore = busyOn(btn, local("验证中…"));
+  const restore = busyOn(btn, "验证中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -2119,18 +2238,18 @@ async function verifyCode(btn) {
       addingId, refs.add.inputCode.value.trim());            // 同步直调
   } catch (e) {
     restore();
-    return addErr(local("验证失败：") + ((e && e.message) || e));   // app.js:3422
+    return addErr("验证失败：" + ((e && e.message) || e));   // app.js:3422
   }
   restore();
   const c = classifyVerifyCode(r);
   if (c === "pwd") setAddStep("pwd");
   else if (c === "done") { closeAdd(); refreshAccounts(); }
-  else addErr((r && r.error) || local("验证码错误，请重试"));
+  else addErr((r && r.error) || "验证码错误，请重试");
 }
 
 async function verifyPassword(btn) {
   addErr("");
-  const restore = busyOn(btn, local("确认中…"));
+  const restore = busyOn(btn, "确认中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -2139,16 +2258,16 @@ async function verifyPassword(btn) {
       addingId, refs.add.inputPwd.value);                    // 同步直调
   } catch (e) {
     restore();
-    return addErr(local("确认失败：") + ((e && e.message) || e));   // app.js:3438
+    return addErr("确认失败：" + ((e && e.message) || e));   // app.js:3438
   }
   restore();
   if (r && r.ok) { closeAdd(); refreshAccounts(); }
-  else addErr((r && r.error) || local("两步验证密码错误"));
+  else addErr((r && r.error) || "两步验证密码错误");
 }
 
 async function verifyAddPasswordQrAware(btn) {
   addErr("");
-  const restore = busyOn(btn, local("确认中…"));
+  const restore = busyOn(btn, "确认中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -2160,11 +2279,11 @@ async function verifyAddPasswordQrAware(btn) {
       : await window.pywebview.api.account_verify_password(addingId, refs.add.inputPwd.value);
   } catch (e) {
     restore();
-    return addErr(local("确认失败：") + ((e && e.message) || e));
+    return addErr("确认失败：" + ((e && e.message) || e));
   }
   restore();
   if (r && r.ok) { stopAddQrPoll(); closeAdd(); refreshAccounts(); }
-  else addErr((r && r.error) || local("两步验证密码错误"));
+  else addErr((r && r.error) || "两步验证密码错误");
 }
 
 // ============================================================
@@ -2174,10 +2293,9 @@ async function askRemove(id) {
   removingId = id;
   const a = accounts.find(function (x) { return x.id === id; });
   const ok = await confirmAskP({
-    title: local("移除小号？"),                                  // index.html:383 逐字
-    // index.html:384 + app.js:3448-3449 动态串（逐字模板）
-    content: (nameOf(a) || id) + local("：仅移除本地登录授权，不影响已下载任务。"),
-    confirmLabel: local("移除"),
+    title: t("removeAltTitle", activeLanguage()),
+    content: (nameOf(a) || id) + t("labelSeparator", activeLanguage()) + t("removeAltBody", activeLanguage()),
+    confirmLabel: t("removeAltConfirm", activeLanguage()),
     danger: true,
   });
   const rid = removingId;
@@ -2189,7 +2307,7 @@ async function askRemove(id) {
     if (!ready) throw new Error("bridge not ready");
     r = await window.pywebview.api.account_remove(rid);      // 同步直调
   } catch (e) {
-    setErr(local("移除失败：") + ((e && e.message) || e));          // app.js:3465
+    setErr("移除失败：" + ((e && e.message) || e));          // app.js:3465
     return;
   }
   if (r && r.ok) {
@@ -2214,7 +2332,7 @@ async function doLogout(btn) {
       if (!ready) throw new Error("bridge not ready");
       if (await window.pywebview.api.is_active()) {
         toast("error",
-          local("有下载任务正在进行，请先到「下载中」中止下载后再退出。"));
+          "有下载任务正在进行，请先到「下载中」中止下载后再退出。");
         return;
       }
     } catch (e) { /* 探测失败不拦截（app.js:640 空 catch 原状） */ }
@@ -2231,21 +2349,20 @@ async function doLogout(btn) {
 
     if (hasAlt) {
       const ok = await confirmAskP({
-        title: local("退出当前主号？"),                        // app.js:593 逐字
-        content: local("登录中的小号将自动成为主号；本地任务与已下载文件不受影响。"),
-        confirmLabel: local("退出并提升小号"),                  // app.js:597 逐字
+        title: t("logoutMainTitle", activeLanguage()),
+        content: t("logoutMainBody", activeLanguage()),
+        confirmLabel: t("promoteConfirm", activeLanguage()),
         danger: true,
       });
       if (!ok) return;
     } else {
       const ok = await confirmAskP({
-        title: local("退出当前账号？"),                        // app.js:650 逐字首行
+        title: t("logoutTitle", activeLanguage()),
         content: el("div", { class: "st-confirm-lines" }, [
-          // app.js:650 confirm 串逐行逐字（换行改节点承载）
-          el("p", { text: local("· 本地登录信息将被删除，重新登录需输入手机号与验证码") }),
-          el("p", { text: local("· 任务清单与已下载视频不受影响") }),
+          el("p", { text: "· " + t("logoutBodyLine1", activeLanguage()) }),
+          el("p", { text: "· " + t("logoutBodyLine2", activeLanguage()) }),
         ]),
-        confirmLabel: local("确定"),
+        confirmLabel: t("logoutConfirm", activeLanguage()),
         danger: true,
       });
       if (!ok) return;
@@ -2255,11 +2372,11 @@ async function doLogout(btn) {
     try {
       r = await window.pywebview.api.logout();             // 同步直调
     } catch (e) {
-      toast("error", local("退出登录失败"), (e && e.message) || String(e));
+      toast("error", "退出登录失败", (e && e.message) || String(e));
       return;
     }
     if (!r || !r.ok) {
-      toast("error", (r && r.error) || local("退出登录失败"));   // app.js:652 逐字兜底
+      toast("error", (r && r.error) || "退出登录失败");   // app.js:652 逐字兜底
       return;
     }
     // T56 Bug5：小号提升为主号——不弹登录卡不重置（app.js:654/609-630）
@@ -2294,6 +2411,6 @@ async function afterPromote(r) {
   }
   resetWarmWindow();
   await refreshAccounts();
-  toast("ok", local("小号已提升为主号"),                       // app.js:628 逐字
-    r && r.warning ? local("重新连接中，重启后可自动恢复") : null);
+  toast("ok", "小号已提升为主号",                       // app.js:628 逐字
+    r && r.warning ? "重新连接中，重启后可自动恢复" : null);
 }

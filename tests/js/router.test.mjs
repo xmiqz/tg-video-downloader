@@ -80,6 +80,25 @@ test("TR2-C matchRoute 精确段匹配", () => {
   deep(matchRoute([{ name: "x", pattern: "/a/:id" }], "/a/1"), { name: "x", params: { id: "1" } }, "自定义表");
 });
 
+test("TR2-C2 legacy editor routes enter the task library once", async () => {
+  let h = makeHarness({ hash: "#/task/42/edit&t=legacy-token" });
+  await h.router.start();
+  eq(h.router.current, "/tasks", "启动时旧编辑链接归一为任务库");
+  eq(h.loc.hash, "#/tasks&t=legacy-token", "启动归一保留令牌");
+  eq(h.views.tasks.__enters.length, 1, "任务库只进入一次");
+  deep(h.views.tasks.__enters[0], { legacyEditorId: "42" }, "旧任务编号透传给统一入口");
+  eq(h.views.editor.__mounts, 0, "不挂载第二套应用内编辑器");
+
+  h = makeHarness({ hash: "#/tasks&t=legacy-token" });
+  await h.router.start();
+  h.log.length = 0;
+  await h.router.navigate("/task/a%20b/edit");
+  eq(h.router.current, "/tasks", "运行时旧链接归一为任务库");
+  eq(h.loc.hash, "#/tasks&t=legacy-token", "运行时归一保留令牌");
+  deep(h.views.tasks.__enters[1], { legacyEditorId: "a b" }, "运行时解码任务编号");
+  eq(h.views.editor.__mounts, 0, "运行时也不挂载重复编辑器");
+});
+
 // ---------------------------------------------------------- createRouter 桩
 function makeNode(name) {
   return {
@@ -280,13 +299,13 @@ test("TR2-G 视图生命周期序 + 参数透传 + onNav 回调", async () => {
   await h.router.start();
   h.log.length = 0;
   await h.router.navigate("/task/77/edit");
-  eq(h.router.current, "/task/77/edit", "参数路由 current 含实参");
-  deep(h.views.editor.__enters[0], { id: "77" }, "params.id 透传 onEnter");
+  eq(h.router.current, "/tasks", "旧编辑链接归一为任务库");
+  deep(h.views.tasks.__enters[1], { legacyEditorId: "77" }, "旧任务编号透传给统一入口");
   const seq = h.log.filter((e) => ["leave", "enter", "nav"].indexOf(e[0]) >= 0).map((e) => e[0] + ":" + e[1]);
-  deep(seq, ["leave:tasks", "enter:editor", "nav:editor"], "序：onLeave(旧) -> onEnter(新) -> onNav");
-  eq(h.doc.title, "editor-title", "title 跟随新视图");
-  ok(h.host.children.some((c) => c.name === "editor"), "新视图节点已挂到 host");
-  ok(!h.host.children.some((c) => c.name === "tasks"), "旧视图节点已从 host 摘除");
+  deep(seq, ["enter:tasks", "nav:tasks"], "旧链接复用任务库，不触发二次切换");
+  eq(h.doc.title, "tasks-title", "title 保持任务库");
+  ok(h.host.children.some((c) => c.name === "tasks"), "任务库节点保持挂载");
+  ok(!h.host.children.some((c) => c.name === "editor"), "不挂载重复编辑器");
 
   // onNav 抛异常不得阻塞路由（装饰性回调）
   const h2 = makeHarness({ hash: "#/tasks" });

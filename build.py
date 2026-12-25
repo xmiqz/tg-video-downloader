@@ -210,7 +210,7 @@ def build_windows_gui(dist):
     # v2.0 已彻底移除 pywebview/pythonnet(CLR) 栈；显式排除，防止环境里
     # 残留安装或传递依赖把它们重新带进包（fastapi/uvicorn 不依赖它们）
     for mod in ("webview", "clr", "pythonnet", "clr_loader",
-                "tkinter", "unittest", "test", "pydoc"):
+                "unittest", "test", "pydoc"):
         cmd += ["--exclude-module", mod]
 
     cmd.append(os.path.join(HERE, "gui.py"))

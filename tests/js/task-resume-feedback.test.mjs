@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setLanguage } from "../../web/js/i18n.js";
+// These fixtures assert the Chinese strings, not the host OS locale.
+test.beforeEach(() => setLanguage("zh-CN"));
+test.afterEach(() => setLanguage("system"));
 import { classifyResumeAck, resumeButton, resumeRequestError } from "../../web/js/views/tasks.js";
 
 test("unknown resume result keeps guidance distinct from a rejected or started task", () => {

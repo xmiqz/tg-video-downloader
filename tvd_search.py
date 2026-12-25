@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
+from tvd_search_filters import _document_duration, _duration_in_range
+
 
 @dataclass(frozen=True)
 class SearchPolicy:
@@ -338,6 +340,7 @@ async def search_videos(client, entity, p, *, policy, hooks):
     mode        phrase/all/any/fuzzy/regex
     limit       结果上限
     min_mb/max_mb 体积区间
+    min_duration/max_duration 视频时长区间（秒，含端点）
     date_from/date_to  日期区间 YYYY-MM-DD（含端点）
     scope       channel/comments/both
     sort        date/size
@@ -391,11 +394,12 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
     limit = max(1, int(p.get("limit", 30)))
     min_mb = float(p.get("min_mb") or 0)
     max_mb = float(p.get("max_mb") or 0)
+    min_duration = p.get("min_duration")
+    max_duration = p.get("max_duration")
     dfrom = hooks.parse_date(p.get("date_from"))
     dto = hooks.parse_date(p.get("date_to"))
     if dto is not None:
-        import datetime as _dt
-        dto = dto + _dt.timedelta(days=1)   # 含当天
+        dto = dto.replace(hour=23, minute=59, second=59, microsecond=999999)
     scope = p.get("scope", "channel")
     sort = p.get("sort", "date")
     min_id = max(0, int(p.get("min_id") or 0))
@@ -526,6 +530,9 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
             n_large += 1
             return "filtered"
         if not hooks.date_in_range(m.date, dfrom, dto):
+            return "filtered"
+        if (min_duration or max_duration) and not _duration_in_range(
+                _document_duration(m.document), min_duration, max_duration):
             return "filtered"
         if hooks.advanced_match(m.message or "", terms, mode, excludes, raw):
             return "hit"

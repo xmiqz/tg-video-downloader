@@ -56,7 +56,7 @@ export function createSegmented(items, opts) {
   if (!doc) throw new Error("[v22ui] createSegmented 需要可用的 document（host 环境）");
   const list = (Array.isArray(items) ? items : []).map(function (it, i) {
     const x = it || {};
-    return { value: String(x.value != null ? x.value : String(i)), label: String(x.label != null ? x.label : x.value), title: x.title != null ? String(x.title) : null };
+    return { value: String(x.value != null ? x.value : String(i)), label: String(x.label != null ? x.label : x.value), title: x.title != null ? String(x.title) : null, labelKey: x.labelKey || null };
   });
   let current = null;
   let disposed = false;
@@ -69,6 +69,7 @@ export function createSegmented(items, opts) {
   root.className = "u-seg";
   root.setAttribute("role", "tablist");
   if (o.ariaLabel) root.setAttribute("aria-label", String(o.ariaLabel));
+  if (o.ariaKey) root.setAttribute("data-i18n-aria", o.ariaKey);
 
   const scroll = doc.createElement("div");
   scroll.className = "u-seg-scroll";
@@ -91,6 +92,7 @@ export function createSegmented(items, opts) {
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", "false");
       b.textContent = item.label;
+      if (item.labelKey) b.setAttribute("data-i18n", item.labelKey);
       if (item.title) b.title = item.title;
       b.addEventListener("click", function () {
         api.set(item.value, { byUser: true });

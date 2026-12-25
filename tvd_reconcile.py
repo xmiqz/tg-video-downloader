@@ -2,6 +2,7 @@
 from tvd_models import Task, SessionSnapshot, transition_item
 
 import glob
+import hashlib
 import os
 import pathlib
 
@@ -58,7 +59,6 @@ def reconcile_artifacts(folder, ti, *, finished_ok, task=None, part_size,
     if size == 0:
         return purged, trimmed, kept, work_removed
 
-    nparts = -(-size // part_size)
     if work_link:
         if _safe_remove(work):
             work_removed += 1
@@ -79,6 +79,23 @@ def reconcile_artifacts(folder, ti, *, finished_ok, task=None, part_size,
     identity = resume_identity(
         task, ti["msg"], ti.get("src", default_source), name)
     manifest = None if meta_link else read_resume_json(meta)
+    actual_identity = manifest.get("identity") if isinstance(manifest, dict) else None
+    # Small files use a distinct range size and tag the Telegram document ID.
+    # The saved task JSON has no document ID; reconciliation only validates
+    # local provenance. The live transfer still verifies the current remote
+    # document ID matches before it can reuse these blocks.
+    small_verified = (
+        isinstance(actual_identity, dict)
+        and actual_identity.get("method") == "small-verified-v1"
+        and 512 * 1024 < size <= 4 * 1024 * 1024
+        and type(actual_identity.get("document_id")) is int
+        and actual_identity["document_id"] > 0
+    )
+    if small_verified:
+        part_size = 512 * 1024
+        identity.update(method="small-verified-v1",
+                        document_id=actual_identity["document_id"])
+    nparts = -(-size // part_size)
     if not manifest_matches(
             manifest, identity, size, part_size, nparts):
         # Missing/corrupt/foreign manifests invalidate every completion marker.
@@ -104,7 +121,18 @@ def reconcile_artifacts(folder, ti, *, finished_ok, task=None, part_size,
         off = idx * part_size
         ln = min(part_size, size - off)
         expected = marker_payload(manifest, idx, off, ln)
-        if read_resume_json(p) == expected:
+        if small_verified:
+            try:
+                if taskport.is_reparse_point(work):
+                    raise OSError("unsafe download work file")
+                with work.open("rb") as handle:
+                    handle.seek(off)
+                    block = handle.read(ln)
+                if len(block) == ln:
+                    expected["sha256"] = hashlib.sha256(block).hexdigest()
+            except OSError:
+                pass
+        if (not small_verified or "sha256" in expected) and read_resume_json(p) == expected:
             kept += 1
         elif _safe_remove(p):
             trimmed += 1

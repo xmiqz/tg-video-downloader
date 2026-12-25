@@ -26,17 +26,8 @@
   contain-intrinsic-size: auto 470px;
 }
 .ac-stage-host[data-stage-layout="mobile"] {
-  /* 手机一屏要同时装下舞台 + 状态带 + 组头 + ≥2 张任务卡：
-     420:640 的 viewBox 下，宽 ≤ min(276px, 33vh) → 高 ≤ 50vh（几何/坐标不动）。 */
-  max-width: min(276px, 33vh);
-  contain-intrinsic-size: auto 420px;
-  /* viewBox 底部为 NAS 预留 100 单位（无 NAS 时是空的），按宿主宽度等比吃掉这段
-     空白，否则舞台与状态带之间会多出约 66px 的空隙（用户实测「舞台到下面距离多」）。
-     有 NAS 时尾空只剩 30 单位，用 :has 收窄。 */
-  margin-bottom: calc(-0.2381 * min(276px, 33vh));
-}
-.ac-stage-host[data-stage-layout="mobile"]:has(.xian-stage-node-chip[data-node="nas"]) {
-  margin-bottom: calc(-0.0714 * min(276px, 33vh));
+  max-width: 348px;
+  contain-intrinsic-size: auto 352px;
 }
 .ac-gstage:empty { display: none; }
 
@@ -51,7 +42,7 @@
   pointer-events: none;
 }
 .ac-stage-host[data-stage-layout="compact"] .xian-stage-svg { aspect-ratio: 460 / 470; }
-.ac-stage-host[data-stage-layout="mobile"] .xian-stage-svg { aspect-ratio: 420 / 640; }
+.ac-stage-host[data-stage-layout="mobile"] .xian-stage-svg { aspect-ratio: 420 / 458; }
 .xian-stage-wire {
   fill: none;
   stroke: var(--color-border-strong);
@@ -393,10 +384,10 @@
   padding: 7px;
 }
 .ac-stage-host[data-stage-layout="mobile"] .xian-stage-bay {
-  left: 7.1429%;
-  top: 25.6250%;
-  width: 85.7143%;
-  height: 46.8750%;
+  left: 3.3333%;
+  top: 19.6507%;
+  width: 93.3333%;
+  height: 61.1354%;
   border-radius: 14px;
   padding: 7px;
 }
@@ -661,8 +652,7 @@
   .xian-stage-bay-head { padding-bottom: 4px; }
   .xian-stage-bay-title { font-size: 11.5px; }
   /* 手机：并发槽位与折叠计数让位给视频卡，舱内不出现半截内容 */
-  .xian-stage-slots,
-  .xian-stage-aggregate { display: none; }
+  .xian-stage-slots { display: none; }
   /* 触屏命中区 ≥44：视觉条 30px，命中区上下各扩 7px */
   .xian-stage-task-item::after {
     content: "";
@@ -718,4 +708,603 @@
 .still .xian-stage-node-chip * {
   animation: none !important;
   transition: none !important;
+}
+
+/* Denser workbench in the same glass bay. Avoid making text smaller. */
+.ac-stage-host:is([data-stage-layout="tablet"], [data-stage-layout="mobile"]) .xian-stage-cards {
+  flex: 0 0 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 38px;
+  gap: 5px;
+}
+.ac-stage-host:is([data-stage-layout="tablet"], [data-stage-layout="mobile"]) .xian-stage-card {
+  height: 38px;
+  padding: 3px 6px;
+}
+.ac-stage-host:is([data-stage-layout="tablet"], [data-stage-layout="mobile"]) .xian-stage-card-meta {
+  margin-top: 1px;
+  font-size: 9px;
+}
+.ac-stage-host:is([data-stage-layout="tablet"], [data-stage-layout="mobile"]) .xian-stage-workbench {
+  gap: 4px;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.ac-stage-host:is([data-stage-layout="tablet"], [data-stage-layout="mobile"]) .xian-stage-aggregate {
+  min-height: min-content;
+  font-size: 9px;
+  padding: 3px 4px;
+  margin-top: 0;
+}
+.ac-stage-host[data-stage-layout="tablet"] .xian-stage-slots { display: none; }
+
+.xian-stage-wake { fill: none; stroke: var(--color-primary); stroke-width: 2.5; stroke-linecap: round; }
+.xian-stage-flight:not([data-flight="forward"]) .xian-stage-wake { opacity: 0; }
+.xian-stage-agg-dot.live::before { background: var(--color-primary); }
+
+@media (max-width: 360px) {
+  .ac-stage-host[data-stage-layout="mobile"] .xian-stage-aggregate { order: -1; }
+}
+
+/* 3.0.1 route map. The task queue is the topology, not an overlay on it. */
+.ac-stage-host[data-stage-redraw="on"] {
+  display: grid;
+  grid-template-columns: minmax(104px, .65fr) minmax(0, 2fr) minmax(105px, .65fr);
+  grid-template-areas: "src routes disk" "acct routes disk" "bay bay bay";
+  grid-template-rows: min-content min-content auto;
+  gap: 8px 14px;
+  max-width: 850px;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 12px;
+  border: 1px solid var(--glass-card-border);
+  border-radius: 20px;
+  background: var(--glass-card-bg);
+  box-shadow: var(--glass-card-shadow), var(--glass-card-hi);
+}
+.ac-stage-host[data-stage-redraw="on"] > .xian-stage-svg,
+.ac-stage-host[data-stage-redraw="on"] > .xian-stage-band-status,
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-pager { display: none; }
+.ac-stage-host[data-stage-redraw="on"] > .xian-stage-node-overlay { display: contents; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip {
+  position: relative;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 42px;
+  align-self: start;
+  border-radius: 10px;
+  background: var(--color-surface-sunk);
+  box-shadow: none;
+  overflow: visible;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="src"] { grid-area: src; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="acct"] { grid-area: acct; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="disk"] { grid-area: disk; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="nas"] { display: none; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="src"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: 17px;
+  height: 1px;
+  background: var(--color-primary);
+}
+.ac-stage-host[data-stage-redraw="on"] > .xian-stage-task-list:not([hidden]) {
+  grid-area: routes;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 0 0 0 3px;
+  overflow: visible;
+}
+.ac-stage-host[data-stage-redraw="on"] > .xian-stage-task-list:not([hidden])::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: min(21px, 50%);
+  bottom: 16px;
+  width: 1px;
+  background: color-mix(in srgb, var(--color-primary) 67%, transparent);
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item {
+  flex: none;
+  max-width: none;
+  min-width: 0;
+  height: 42px;
+  grid-template-columns: 56px 20px minmax(0, 1fr) max-content;
+  grid-template-rows: minmax(0, 1fr) 3px;
+  padding: 4px 8px 5px 0;
+  background: var(--color-surface-sunk);
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item.is-active {
+  background: color-mix(in srgb, var(--color-primary) 13%, var(--color-surface-sunk));
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item::before,
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item::after { display: none; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-name {
+  grid-area: 1 / 3;
+  font-size: 11px;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-index { grid-area: 1 / 2; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-task-bar { grid-area: 2 / 3 / 3 / 5; }
+.xian-route-state {
+  grid-area: 1 / 4;
+  color: var(--color-text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+[data-stream="on"] .xian-route-state { color: color-mix(in srgb, var(--color-primary) 70%, var(--color-text)); }
+.xian-route-inlet {
+  grid-area: 1 / 1 / 3 / 2;
+  align-self: stretch;
+  position: relative;
+  color: var(--color-border-strong);
+  pointer-events: none;
+}
+.xian-route-inlet::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -2px;
+  right: 2px;
+  height: 1px;
+  background: currentColor;
+}
+.xian-route-inlet::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 2px);
+  right: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+[data-stream="on"] .xian-route-inlet { color: var(--color-primary); }
+.xian-route-xian { display: none; }
+[data-stream="on"] .xian-route-xian {
+  position: absolute;
+  display: block;
+  left: 0;
+  right: 10px;
+  top: calc(50% - 4px);
+  height: 9px;
+  animation: xian-route-enter var(--dur-pulse) linear var(--route-phase) infinite;
+}
+.xian-route-xian::before {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 100%;
+  background: linear-gradient(155deg, var(--color-primary), white 64%, var(--color-primary));
+  filter: drop-shadow(0 0 3px var(--color-primary));
+  clip-path: polygon(100% 50%, 0 0, 22% 51%, 0 100%);
+}
+[data-stream="on"] .xian-route-inlet::after {
+  animation: xian-route-receive var(--dur-pulse) linear var(--route-phase) infinite;
+}
+@keyframes xian-route-enter {
+  0% { transform: translateX(0); opacity: 0; }
+  17% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+@keyframes xian-route-receive {
+  0%, 8%, 82%, 100% { transform: scale(1); opacity: .6; }
+  92% { transform: scale(1.9); opacity: 1; }
+}
+.ac-stage-host[data-stage-redraw="on"]:has(.xian-stage-task-list[hidden]) .xian-stage-node-chip[data-node="src"]::after {
+  display: none;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-queue-more {
+  align-self: flex-end;
+  min-height: 26px;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-bay {
+  grid-area: bay;
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  padding: 8px 2px 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-cards {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: 37px;
+  flex: none;
+}
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-card { height: 37px; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-workbench { overflow: visible; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-slots { display: none; }
+.ac-stage-host[data-stage-redraw="on"] .xian-stage-bay-foot { font-size: 10px; }
+@media (max-width: 1023px) {
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .ac-stage-host[data-stage-redraw="on"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: min-content min-content min-content auto;
+    grid-template-areas: "src acct" "routes routes" "disk disk" "bay bay";
+    gap: 5px 9px;
+    padding: 8px;
+    contain-intrinsic-size: auto 344px;
+  }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="src"]::after {
+    top: 100%;
+    left: 1px;
+    width: 1px;
+    height: 32px;
+  }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="disk"] { min-height: 28px; padding: 3px 6px; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item { grid-template-columns: 45px 18px minmax(0, 1fr) max-content; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip:not([data-node="disk"]) { min-height: 36px; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-node-chip[data-node="src"]::after { height: 27px; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-task-item { height: 36px; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-task-list::before { top: 18px; }
+  .ac-stage-host[data-stage-redraw="on"] .xian-stage-aggregate { order: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xian-route-xian { display: none !important; animation: none !important; }
+  .xian-route-inlet::after { animation: none !important; }
+}
+
+/* XIAN courier proof: keep the task bay dense; reserve airspace only where a
+   carrier needs to visit a node. A restrained glass field holds the topology. */
+.ac-stage-host[data-xian-relay="on"] {
+  grid-template-columns: minmax(112px,.85fr) minmax(101px,.7fr) minmax(0,2.8fr) minmax(98px,.7fr);
+  grid-template-areas: "src relay routes disk" "acct relay routes disk" "bay bay bay bay";
+  column-gap: 30px;
+  row-gap: 7px;
+  max-width: 920px;
+  padding: 13px;
+  background: color-mix(in srgb, var(--glass-card-bg) 85%, transparent);
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="relay"] {
+  grid-area: relay;
+  align-self: start;
+  border-color: color-mix(in srgb, #8adcf5 64%, var(--glass-card-border));
+  background: color-mix(in srgb, #4fa4cb 17%, var(--color-surface-sunk));
+  color: var(--color-text);
+  margin-top: 3px;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"]::after,
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-list::before,
+.ac-stage-host[data-xian-relay="on"] .xian-route-inlet::before,
+.ac-stage-host[data-xian-relay="on"] .xian-route-inlet::after,
+.ac-stage-host[data-xian-relay="on"] .xian-route-xian { display: none; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-item {
+  grid-template-columns: 42px 20px minmax(0,1fr) max-content;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-name { font-size: 12px; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="disk"] {
+  align-self: start;
+}
+.xian-stage-relay {
+  position:absolute;
+  z-index:6;
+  inset:0;
+  width:100%;
+  height:100%;
+  overflow:visible;
+}
+.xian-relay-wire {
+  fill:none;
+  stroke: color-mix(in srgb, var(--color-text-muted) 27%, transparent);
+  stroke-width:1;
+  stroke-dasharray:2 4;
+}
+.xian-relay-wire.is-live {
+  stroke:#83daef;
+  stroke-opacity:.50;
+  stroke-width:1.5;
+  stroke-dasharray:3 5;
+}
+.xian-relay-flow .xian-relay-wire {
+  stroke-dashoffset:var(--xian-dash-offset,0px);
+}
+.xian-relay-socket { fill:var(--color-text-muted); }
+.xian-relay-socket.is-live { fill:#a7e8fa; }
+.xian-relay-deposit {
+  fill:none;
+  stroke:#a7e8fa;
+  stroke-width:1.7;
+}
+.xian-relay-cargo { fill:#ffd181; stroke:#fff3c3; stroke-width:.7; }
+.xian-relay-carrier .x-static-only { display:none; }
+.xian-relay-carrier .xian-svg { overflow:visible; }
+@media (min-width:640px) and (max-width:1023px) {
+  .ac-stage-host[data-xian-relay="on"] {
+    grid-template-columns: minmax(94px,.9fr) minmax(79px,.7fr) minmax(0,2.8fr);
+    grid-template-areas: "src relay routes" "acct disk routes" "bay bay bay";
+    column-gap:22px;
+  }
+}
+@media (max-width:639px) {
+  .ac-stage-host[data-xian-relay="on"] {
+    grid-template-columns: minmax(106px,1fr) minmax(74px,.75fr) minmax(0,1fr);
+    grid-template-areas: "src relay acct" "routes routes routes" "disk disk disk" "bay bay bay";
+    grid-template-rows: min-content min-content min-content auto;
+    gap:5px 9px;
+    padding:8px;
+  }
+  .ac-stage-host[data-xian-relay="on"] > .xian-stage-task-list:not([hidden]) {
+    padding:9px 0 0 10px;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="relay"] {
+    margin-top:0;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item {
+    grid-template-columns:39px 18px minmax(0,1fr) max-content;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="acct"] .xian-stage-node-code {
+    display:none;
+  }
+}
+
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-item.is-active {
+  background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface) 76%);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+}
+
+/* Inline file progress: a task is its own disclosure, not a selector for a
+   separate bay. Leave a slim flight gutter beside the nested file rows. */
+.ac-stage-host[data-xian-relay="on"] {
+  grid-template-columns: minmax(116px,.76fr) minmax(0,3.8fr) minmax(103px,.7fr);
+  grid-template-areas:"src routes disk" "acct routes disk";
+  column-gap:18px;
+}
+.ac-stage-host[data-xian-relay="on"] > .xian-stage-task-list:not([hidden]) { padding-left:20px; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-item {
+  grid-template-columns: 25px minmax(0,1fr) max-content 16px;
+  min-height:39px;
+  height:auto;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-name { grid-area:1 / 2; }
+.ac-stage-host[data-xian-relay="on"] .xian-route-state { grid-area:1 / 3; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-bar { grid-area:2 / 2 / 3 / 4; }
+.xian-inline-chevron { grid-area:1 / 4; text-align:center; color:var(--color-text-muted); font-size:14px; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-bay {
+  grid-area:auto;
+  margin:-3px 0 4px;
+  padding:6px 4px 3px;
+  border-top:0;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-bay-head { display:none; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-cards {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+/* Do not reserve an empty second column when this task has just one file. */
+.ac-stage-host[data-xian-relay="on"]:is([data-stage-layout="tablet"], [data-stage-layout="mobile"])
+  .xian-stage-cards > .xian-stage-card:only-child {
+  grid-column: 1 / -1;
+}
+.xian-relay-wake { fill:none; stroke:#96eaff; stroke-linecap:round; }
+@media (max-width:639px) {
+  .ac-stage-host[data-xian-relay="on"] {
+    grid-template-columns:1fr 1fr;
+    grid-template-areas:"src acct" "routes routes" "disk disk";
+    grid-template-rows:min-content auto min-content;
+    column-gap:8px;
+  }
+  .ac-stage-host[data-xian-relay="on"] > .xian-stage-task-list:not([hidden]) { padding:4px 0 0 31px; }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item {
+    grid-template-columns:21px minmax(0,1fr) max-content 15px;
+  }
+}
+
+/* 3.1 stage: one glass foundation with quiet rows and no nested card chrome. */
+.ac-stage-host[data-xian-relay="on"] {
+  grid-template-columns: minmax(128px, 1fr) minmax(0, 3fr) minmax(124px, .97fr);
+  grid-template-areas: "src routes disk";
+  grid-template-rows: minmax(0, auto);
+  max-width: 960px;
+  align-items: start;
+  padding: 12px;
+  row-gap: 8px;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-telemetry-node {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 7px;
+  min-width: 0;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-surface) 27%, transparent);
+}
+.xian-stage-node-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-heading .xian-stage-node-code {
+  flex: 0 0 auto;
+  background: transparent;
+  box-shadow: none;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-heading .xian-stage-node-label {
+  flex: 1 0 auto;
+  font-size: 12px;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-telemetry-node .xian-stage-node-sub {
+  font-size: 10px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.xian-stage-source-line {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding-block: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--color-text) 16%, transparent);
+}
+.xian-stage-source-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 650;
+}
+.xian-stage-storage-state { color: var(--color-text-muted); font-size: 10px; white-space: nowrap; }
+.xian-stage-storage-meter {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--color-primary);
+  border: 0;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.xian-stage-storage-meter::-webkit-progress-bar { background: color-mix(in srgb, var(--color-text) 16%, transparent); }
+.xian-stage-storage-meter::-webkit-progress-value { background: var(--color-primary); }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-telemetry-note { color: var(--color-text-muted); }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-item,
+.ac-stage-host[data-xian-relay="on"] .xian-stage-card { box-shadow: none; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-item { border-radius: 9px; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-card { border-top-color: transparent; border-radius: 7px; }
+@media (min-width: 640px) {
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-source-line { grid-template-columns: 1fr; }
+}
+@media (max-width: 639px) {
+  .ac-stage-host[data-xian-relay="on"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "src" "routes" "disk";
+    grid-template-rows: min-content auto min-content;
+    padding: 8px;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"] > .xian-stage-node-heading,
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"] > .xian-stage-telemetry-note { grid-column: 1 / -1; }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"] > .xian-stage-node-sub:not(.xian-stage-telemetry-note) { display: none; }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="disk"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="disk"] > :is(.xian-stage-node-heading,.xian-stage-capacity,.xian-stage-storage-meter,.xian-stage-telemetry-note) { grid-column: 1 / -1; }
+}
+
+.xian-stage-task-section,
+.xian-stage-node-title {
+  color: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 650;
+  padding: 4px 4px 2px;
+}
+@media (max-width: 639px) {
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-list:not([data-count="1"]):not([data-count="2"]) {
+    gap: 3px;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-list:not([data-count="1"]):not([data-count="2"]) .xian-stage-task-item {
+    grid-template-rows: minmax(0, 1fr) 2px;
+    padding-block: 4px;
+    min-height: 34px;
+  }
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-list:not([data-count="1"]):not([data-count="2"]) .xian-route-state {
+    font-size: 9px;
+  }
+}
+
+/* Carrier exits are rendered on each actual account row, not on the label. */
+.xian-relay-origin {
+  fill: var(--xian-origin-tint, color-mix(in srgb, var(--color-primary) 58%, #b2f1ed));
+  stroke: color-mix(in srgb, var(--color-text) 52%, transparent);
+  stroke-width: 1;
+}
+@media (max-width: 639px) {
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-node-chip[data-node="src"] > .xian-stage-telemetry-note {
+    grid-row: 2;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1180px) {
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    line-height: 1.35;
+  }
+}
+
+/* Visibly labelled demonstration only. Do not imply a write is in flight
+   when the task's actual disk and write events are not known. */
+.xian-relay-storage-link {
+  fill: none;
+  stroke: var(--color-text-muted);
+  stroke-opacity: .58;
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+.xian-relay-storage-socket {
+  fill: var(--color-surface);
+  stroke: var(--color-text-muted);
+  stroke-opacity: .80;
+}
+
+/* Align the count with task names, outside the flight gutter. The node
+   labels reuse exactly the same typography, without TG/DS badges. */
+.ac-stage-host[data-xian-relay="on"] .xian-stage-task-list > .xian-stage-task-section {
+  padding-inline-start: 34px;
+}
+.ac-stage-host[data-xian-relay="on"] .xian-stage-node-title {
+  padding: 0;
+  min-width: 0;
+}
+.ac-stage-host[data-xian-relay="on"][data-stage-fx="off"] .xian-route-inlet {
+  visibility: hidden;
+}
+@media (max-width:639px) {
+  .ac-stage-host[data-xian-relay="on"] .xian-stage-task-list > .xian-stage-task-section {
+    padding-inline-start: 29px;
+  }
+  .ac-stage-host[data-xian-relay="on"][data-stage-fx="off"] > .xian-stage-task-list:not([hidden]) {
+    padding-inline-start: 0;
+  }
+}
+
+/* Leave air between the progress pigment and the small file metrics. */
+.ac-stage-host[data-xian-relay="on"][data-stage-layout="desktop"] .xian-stage-card-meta {
+  margin-top: 3px;
+  line-height: 1.2;
+}
+
+/* Paths and their dots are independent of the panel material. Use ink,
+   not a pastel glow, when the pane has dark text on a pale wallpaper. */
+.xian-relay-wire.is-live[data-source-tone="alternate"] { stroke: #d6bcff; }
+.xian-relay-origin[data-source-tone="alternate"] { --xian-origin-tint: #d6bcff; }
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) .ac-stage-host[data-xian-relay="on"] {
+  --stage-wire-primary: #126275;
+  --stage-wire-alternate: #623798;
+}
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) .xian-relay-wire.is-live {
+  stroke:var(--stage-wire-primary);
+  stroke-opacity:.92;
+}
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) .xian-relay-wire.is-live[data-source-tone="alternate"] {
+  stroke:var(--stage-wire-alternate);
+}
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) :is(.xian-relay-origin,.xian-relay-socket.is-live) {
+  fill:var(--stage-wire-primary);
+  stroke:#f5f6f4;
+  stroke-width:.65;
+}
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) .xian-relay-origin[data-source-tone="alternate"] {
+  fill:var(--stage-wire-alternate);
 }

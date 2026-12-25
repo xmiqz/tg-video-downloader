@@ -1,3 +1,6 @@
+import { actionToastText } from "./action-toast-locale.js";
+import { activeLanguage as editorLanguage } from "../i18n.js";
+import { t } from "../i18n.js";
 // ============================================================
 // views/tasks.js — T14 任务库视图（响应式网格↔单列 + 筛选/搜索 +
 //                   快捷操作 + 详情弹层 bottom sheet/模态同构）
@@ -14,7 +17,7 @@
 //   - quickDelete            app.js:1800-1811（confirm 逐字）
 //   - openSheet/closeSheet   app.js:1825-1862/1863-1869
 //   - 2s 轮询                app.js:1873-1896（输入中不重绘）
-//   - openSheetEditor        app.js:1898-1900（改为 router 跳转 /task/:id/edit）
+//   - openSheetEditor        app.js:1898-1900（统一独立编辑器入口）
 //   - renderSheet            app.js:1902-1946（状态/计数）
 //   - setDetailFilter/条目列表 app.js:1948-2029
 //   - 条目动作 dPlay/dStatus/dRemove app.js:2035-2091（confirm 逐字）
@@ -51,6 +54,7 @@
 import {
   el, append, createSegmented, createOverlay, createToaster, createEmptyState,
 } from "../ui/index.js";
+import { t as translateUi } from "../i18n.js";
 import { taskViewText as local, taskStatusText } from "./task-view-locale.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
@@ -60,7 +64,68 @@ import {
 export const path = "tasks";
 
 export const title = "任务库 - TG 视频下载器";
-export const localizedTitle = () => local("任务库 - TG 视频下载器");
+export const localizedTitle = () => local(title);
+
+const DETAIL_PAGE_SIZE = 80;
+
+export function detailPageWindow(total, page = 0, pageSize = DETAIL_PAGE_SIZE) {
+  const size = Math.max(1, Math.floor(Number(pageSize) || DETAIL_PAGE_SIZE));
+  const count = Math.max(0, Math.floor(Number(total) || 0));
+  const lastPage = Math.max(0, Math.ceil(count / size) - 1);
+  const currentPage = Math.max(0, Math.min(lastPage, Math.floor(Number(page) || 0)));
+  const offset = currentPage * size;
+  return {
+    page: currentPage,
+    lastPage,
+    offset,
+    end: Math.min(offset + size, count),
+    caption: count ? `${offset + 1}–${Math.min(offset + size, count)} / ${count}` : "",
+  };
+}
+
+export function detailRowSignature(item, fileInfo, expanded, headless) {
+  const row = item && typeof item === "object"
+    ? Object.keys(item).sort().reduce(function (out, key) {
+        out[key] = item[key];
+        return out;
+      }, {})
+    : item;
+  return JSON.stringify([row, !!fileInfo?.exists, !!fileInfo?.partial, !!expanded, !!headless]);
+}
+
+export function rowsToReplace(previousRows, nextRows) {
+  const nextKeys = new Set(nextRows.map(row => row.key));
+  const replacements = [];
+  for (let i = 0; i < nextRows.length; i++) {
+    const was = previousRows[i];
+    if (!was || was.key !== nextRows[i].key || was.signature !== nextRows[i].signature) {
+      replacements.push(i);
+    }
+  }
+  const removals = [];
+  for (let i = 0; i < previousRows.length; i++) {
+    if (i >= nextRows.length || !nextKeys.has(previousRows[i].key)) removals.push(i);
+  }
+  return { replacements, removals };
+}
+
+export function detailPageKeys(items, filter, q, page = 0) {
+  const rows = filterDetailItems(items, filter, q);
+  const window = detailPageWindow(rows.length, page);
+  return rows.slice(window.offset, window.end)
+    .map(item => keyOf(item.src || "频道", item.msg));
+}
+
+export async function readDetailFileInfo(api, taskId, keys) {
+  const selected = Array.from(new Set((Array.isArray(keys) ? keys : []).filter(Boolean)))
+    .slice(0, DETAIL_PAGE_SIZE);
+  if (!selected.length) return { ok: true, items: {} };
+  return api.items_file_info(taskId, selected);
+}
+
+export function acceptFileInfoResponse(queryId, latestQueryId, taskCurrent, scopeCurrent) {
+  return queryId === latestQueryId && !!taskCurrent && !!scopeCurrent;
+}
 
 // ============================================================
 // 常量（照搬旧壳语义，出处就近注明）
@@ -117,10 +182,10 @@ export function taskPct(finished, total) {
 export function cardTags(t) {
   const a = t || {};
   const out = [];
-  if (a.pending) out.push({ text: local("待下 ") + a.pending, fail: false });
-  if (a.failed) out.push({ text: local("失败 ") + a.failed, fail: true });
-  if (a.skipped) out.push({ text: local("跳过 ") + a.skipped, fail: false });
-  if (!out.length) out.push({ text: local("全部完成"), fail: false });
+  if (a.pending) out.push({ text: translateUi("qaUi2_33") + a.pending, fail: false });
+  if (a.failed) out.push({ text: translateUi("qaUi2_34") + a.failed, fail: true });
+  if (a.skipped) out.push({ text: translateUi("qaUi2_35") + a.skipped, fail: false });
+  if (!out.length) out.push({ text: translateUi("qaUi2_32"), "data-i18n": "qaUi2_32", fail: false });
   return out;
 }
 
@@ -312,9 +377,9 @@ function ensureApi() {
 }
 
 let toaster = null;
-function toast(type, text, detail) {
+function toast(type, text, detail, textKey, detailKey) {
   if (!toaster) toaster = createToaster({ max: 5 });
-  toaster.show({ type: type, text: text, detail: detail });
+  toaster.show({ type: type, text: actionToastText(text), detail: actionToastText(detail), textKey, detailKey });
 }
 
 // ============================================================
@@ -333,11 +398,27 @@ let confirmOv = null;                 // 确认弹层（一次一档）
 let sheet = {                         // 详情面板状态（app.js:1816-1820）
   taskId: null, task: null, counts: null,
   filter: "all", q: "", expanded: new Set(), files: {},
+  detailPage: 0, detailLastPage: 0, detailScope: null, detailWindow: null, visibleKeys: [],
 };
 let detailSeg = null;                 // 详情状态分段组件实例
 let sheetPollId = null;               // 2s 轮询句柄（app.js:1872）
+let detailExplicitRead = 0;
+let detailReadSerial = 0;
+let detailReadTimer = null;
+let fileInfoRequestId = 0;            // 当前页文件状态查询代次
 const resumeBusy = new Set();         // resumeSkipped 防重键（resumeskip:<tid>）
 let skipNextCloseRefresh = false;     // 下次关闭跳过刷新（sheetResume 成功路径 = closeSheetNoRefresh 语义）
+
+function cancelDetailRead() {
+  detailReadSerial++;
+  detailExplicitRead = 0;
+  if (detailReadTimer != null) clearTimeout(detailReadTimer);
+  detailReadTimer = null;
+}
+
+function cancelDetailFileRefresh() {
+  fileInfoRequestId++;
+}
 
 // 详情分段 五项（创建一次；renderSheet 只更新 label 计数与 active）
 function detailSegItems() {
@@ -370,11 +451,13 @@ export function mount() {
   return cached;
 }
 
-export function onEnter() {
+export function onEnter(params) {
   if (cached && refs) {
     bindList();
     attachGestures();   // T17 手势增量（幂等）
     loadTasks();   // 旧壳 switchView("tasks") → renderTasks()（app.js:174）
+    const legacyEditorId = params && params.legacyEditorId;
+    if (legacyEditorId) void openEditorEntry(legacyEditorId);
   }
 }
 
@@ -393,6 +476,10 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  sheetRequest++;
+  activeSheetRequest = 0;
+  cancelDetailRead();
+  cancelDetailFileRefresh();
   // 全清理（任务书铁律 5）：详情轮询/弹层/事件/计时器
   if (sheetPollId != null) { clearInterval(sheetPollId); sheetPollId = null; }
   if (sheetOv && sheetOv.isOpen()) {
@@ -404,6 +491,8 @@ export function onLeave() {
   sheet.taskId = null; sheet.task = null; sheet.counts = null;
   sheet.filter = "all"; sheet.q = "";
   sheet.expanded = new Set(); sheet.files = {};
+  sheet.detailPage = 0; sheet.detailLastPage = 0; sheet.detailScope = null; sheet.detailWindow = null; sheet.visibleKeys = [];
+  renderedDetailSnapshot = undefined;
   skipNextCloseRefresh = false;
   destroyConfirm();
   resetPhaseTimers();
@@ -449,23 +538,23 @@ function buildDom() {
 
   // —— 页头（index.html:182-184）——
   root.append(el("header", { class: "tk-head" }, [
-    el("h2", { text: local("任务库") }),
-    el("p", { class: "tk-sub", text: local("查看历史任务与已下载视频，继续或编辑任务") }),
+    el("h2", { text: translateUi("skydiveUi0"), "data-i18n": "skydiveUi0" }),
+    el("p", { class: "tk-sub", text: translateUi("skydiveUi1"), "data-i18n": "skydiveUi1" }),
   ]));
 
   // —— 工具条：搜索 + 筛选分段（index.html:185-196）——
   const search = el("input", {
     id: "tk-search", type: "text", class: "tk-input",
-    placeholder: local("搜索频道名…"), autocomplete: "off",
+    placeholder: translateUi("skydiveUi2"), "data-i18n-placeholder": "skydiveUi2", autocomplete: "off",
     oninput: function () { loadTasks(); },   // app.js:188 oninput=renderTasks
   });
   const filterSeg = createSegmented([
-    { value: "all", label: local("全部") },
-    { value: "unfinished", label: local("未完成") },
-    { value: "done", label: local("已完成") },
-    { value: "failed", label: local("有失败") },
+    { value: "all", label: translateUi("qaUi2_27"), labelKey: "qaUi2_27" },
+    { value: "unfinished", label: translateUi("qaUi2_28"), labelKey: "qaUi2_28" },
+    { value: "done", label: translateUi("qaUi2_29"), labelKey: "qaUi2_29" },
+    { value: "failed", label: translateUi("qaUi2_30"), labelKey: "qaUi2_30" },
   ], {
-    value: "all", ariaLabel: local("任务筛选"),
+    value: "all", ariaLabel: "任务筛选",
     onChange: function (v) { setTaskFilter(v); },  // app.js:1737-1742
   });
   root.append(el("div", { class: "tk-toolbar" }, [
@@ -474,11 +563,11 @@ function buildDom() {
       search,
     ]),
     filterSeg.el,
-    el("label", { class: "tk-sr-only", for: "tk-search", text: local("搜索频道名") }),
+    el("label", { class: "tk-sr-only", for: "tk-search", text: translateUi("skydiveUi3"), "data-i18n": "skydiveUi3" }),
   ]));
 
   // —— 列表区（网格容器，空态/错误态就地换装）——
-  const grid = el("div", { class: "tk-grid", role: "list", "aria-label": local("任务列表") });
+  const grid = el("div", { class: "tk-grid", role: "list", "aria-label": translateUi("skydiveUi4"), "data-i18n-aria": "skydiveUi4" });
   root.append(grid);
 
   refs = { root: root, search: search, filterSeg: filterSeg, grid: grid };
@@ -490,13 +579,16 @@ function buildDom() {
 // ============================================================
 let taskSummaryRequest = null;
 
-export function readTaskSummaries() {
-  // The drawer and library can mount together; share only a pending read, never stale data.
-  if (taskSummaryRequest) return taskSummaryRequest;
+export function readTaskSummaries({ afterPending = false } = {}) {
+  // A terminal event may arrive while a pre-completion read is in flight.
+  if (taskSummaryRequest) {
+    if (afterPending) return taskSummaryRequest.catch(() => {}).then(() => readTaskSummaries());
+    return taskSummaryRequest;
+  }
   taskSummaryRequest = ensureApi().then(async function (ready) {
     if (!ready) throw new Error("bridge not ready");
     const tasks = await window.pywebview.api.list_tasks();
-    if (!Array.isArray(tasks)) throw new Error(local("返回数据异常"));
+    if (!Array.isArray(tasks)) throw Object.assign(new Error(t("taskListInvalid")), { localizedInvalidTaskList: true });
     return tasks;
   }).finally(function () { taskSummaryRequest = null; });
   return taskSummaryRequest;
@@ -528,7 +620,7 @@ function renderTasks() {
   if (!rows.length) {
     // 空态（index.html:198-200：🗂 没有符合条件的任务）
     refs.grid.append(createEmptyState({
-      icon: "🗂", title: local("没有符合条件的任务"), hint: null,
+      icon: "🗂", title: translateUi("skydiveUi5"), "data-i18n-title": "skydiveUi5", hint: null,
     }).el);
     return;
   }
@@ -557,11 +649,11 @@ let acctAlts = null;            // 小号清单（account_list 懒拉；null=未
 let acctAltsLoading = false;
 
 function acctSegItems() {
-  const items = [{ value: "main", label: local("主号") }];                 // app.js:3579
+  const items = [{ value: "main", label: translateUi("skydiveUi73"), labelKey: "skydiveUi73" }];                 // app.js:3579
   if (acctAlts && acctAlts.length) {
-    items.push({ value: String(acctAlts[0].id), label: local("小号") });   // app.js:3580
+    items.push({ value: String(acctAlts[0].id), label: translateUi("skydiveUi74"), labelKey: "skydiveUi74" });   // app.js:3580
   }
-  items.push({ value: "auto", label: local("自动") });                     // app.js:3581
+  items.push({ value: "auto", label: translateUi("qaUi2_31"), labelKey: "qaUi2_31" });                     // app.js:3581
   return items;
 }
 function renderAcctSeg(host) {
@@ -625,29 +717,29 @@ function buildCard(t) {
   const actions = [];
   if (!t.active && (t.pending || 0) + (t.failed || 0) > 0) {
     actions.push(el("button", {
-      class: "u-btn u-btn--primary tk-act", type: "button", text: local("继续"),   // 2.1 .btn.primary.sm（app.js:1719）
+      class: "u-btn u-btn--primary tk-act", type: "button", text: translateUi("skydiveUi6"), "data-i18n": "skydiveUi6",   // 2.1 .btn.primary.sm（app.js:1719）
       onclick: function (ev) { ev.stopPropagation(); quickResume(t.id, false, ev.currentTarget); },
     }));
   }
   if (!t.active && t.failed) {
     actions.push(el("button", {
-      class: "u-btn u-btn--ghost tk-act", type: "button", text: local("重试失败"),
+      class: "u-btn u-btn--ghost tk-act", type: "button", text: translateUi("skydiveUi7"), "data-i18n": "skydiveUi7",
       onclick: function (ev) { ev.stopPropagation(); quickResume(t.id, true, ev.currentTarget); },
     }));
   }
   if (t.skipped) {
     actions.push(el("button", {
       class: "u-btn u-btn--ghost tk-act", type: "button",
-      text: local("恢复跳过 ") + t.skipped + local(" 个"),   // app.js:63 resumeSkipLabel(n)
+      text: translateUi("qaUi2_36") + t.skipped + translateUi("qaUi2_37"),   // app.js:63 resumeSkipLabel(n)
       onclick: function (ev) { ev.stopPropagation(); resumeSkipped(t.id, ev.currentTarget); },
     }));
   }
   actions.push(el("button", {
-    class: "u-btn u-btn--ghost tk-act", type: "button", text: local("扫新"),
+    class: "u-btn u-btn--ghost tk-act", type: "button", text: translateUi("skydiveUi8"), "data-i18n": "skydiveUi8",
     onclick: function (ev) { ev.stopPropagation(); scanNewTask(t.id, ev.currentTarget); },
   }));
   actions.push(el("button", {
-    class: "u-btn u-btn--danger tk-act", type: "button", text: local("删除"),
+    class: "u-btn u-btn--danger tk-act", type: "button", text: translateUi("skydiveUi9"), "data-i18n": "skydiveUi9",
     onclick: function (ev) { ev.stopPropagation(); quickDelete(t.id, ev.currentTarget); },
   }));
 
@@ -656,7 +748,7 @@ function buildCard(t) {
     dataset: { tid: t.id },
     role: "listitem",
     tabindex: "0",
-    "aria-label": String(t.channel_title || "") + local(" 任务卡"),
+    "aria-label": String(t.channel_title || "") + translateUi("qaUi2_38"),
     onclick: function () { openSheet(t.id); },     // app.js:1706
     onkeydown: function (e) {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSheet(t.id); }
@@ -672,7 +764,7 @@ function buildCard(t) {
     ]),
     el("div", { class: "tk-stat" }, [
       el("span", {
-        text: (t.finished || 0) + "/" + (t.total || 0) + local(" 完成") +
+        text: (t.finished || 0) + "/" + (t.total || 0) + translateUi("qaUi2_39") +
           (formatTaskSize(t.done_bytes, t.total_bytes)
             ? " · " + formatTaskSize(t.done_bytes, t.total_bytes)
             : ""),
@@ -681,16 +773,16 @@ function buildCard(t) {
     ]),
     // T52 任务选号行（app.js:1713-1717：label + 选号段 + note，事件不透传卡片）
     el("div", { class: "tk-acct", onclick: function (ev) { ev.stopPropagation(); } }, [
-      el("span", { class: "tk-acct-label", text: local("本任务后续下载使用") }),
+      el("span", { class: "tk-acct-label", text: translateUi("skydiveUi10"), "data-i18n": "skydiveUi10" }),
       (function () {
         const host = el("div", {
           class: "tk-acct-seg u-seg", dataset: { "acct-tid": t.id },
-          role: "radiogroup", "aria-label": local("本任务后续下载账号"),
+          role: "radiogroup", "aria-label": translateUi("skydiveUi11"), "data-i18n-aria": "skydiveUi11",
         });
         renderAcctSeg(host);
         return host;
       })(),
-      el("span", { class: "tk-acct-note", text: local("进行中的条目不受影响") }),
+      el("span", { class: "tk-acct-note", text: translateUi("skydiveUi12"), "data-i18n": "skydiveUi12" }),
     ]),
     el("div", { class: "tk-actions" }, actions),
   ]);
@@ -699,13 +791,13 @@ function buildCard(t) {
 
 // 错误态（app.js:1669-1677 showTaskListError 等价：toast + 内联错误 + 重试）
 function showTaskListError(v) {
-  toast("error", local("任务列表加载失败"), (v && v.message) ? v.message : String(v || ""));
+  toast("error", "", (v && v.message) ? v.message : String(v || ""), "taskListError", v?.localizedInvalidTaskList ? "taskListInvalid" : undefined);
   clearGrid();
   refs.grid.append(el("div", { class: "tk-errblock", role: "alert" }, [
-    el("h3", { class: "tk-errtitle", text: local("任务列表加载失败") }),   // 旧壳 h3 内联文案
-    el("p", { class: "tk-errhint", text: local("请检查应用后重试；上方错误提示可展开查看详情。") }),
+    el("h3", { class: "tk-errtitle", text: t("taskListError"), "data-i18n": "taskListError" }),   // 旧壳 h3 内联文案
+    el("p", { class: "tk-errhint", text: t("taskListRetryHint"), "data-i18n": "taskListRetryHint" }),
     el("button", {
-      class: "u-btn u-btn--ghost", type: "button", text: local("重试"),
+      class: "u-btn u-btn--ghost", type: "button", text: t("taskListRetry"), "data-i18n": "taskListRetry",
       onclick: function () { loadTasks(); },   // 旧壳 onclick=renderTasks()
     }),
   ]));
@@ -757,7 +849,7 @@ function onDlPhase(detail) {
 
 // app.js:1788-1798 quickResume（failed 参数语义：resume_task(id, failed)）
 async function quickResume(id, failed, btn) {
-  const restore = busyOn(btn, failed ? local("重试中…") : local("继续中…"));   // app.js:1792
+  const restore = busyOn(btn, failed ? "重试中…" : "继续中…");   // app.js:1792
   let r = null;
   try {
     const ready = await ensureApi();
@@ -775,7 +867,7 @@ async function quickResume(id, failed, btn) {
 }
 
 async function scanNewTask(id, btn) {
-  const restore = busyOn(btn, local("准备扫新…"));
+  const restore = busyOn(btn, "准备扫新…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -783,14 +875,14 @@ async function scanNewTask(id, btn) {
     r = await window.pywebview.api.scan_prefill(id);
   } catch (e) {
     restore();
-    toast("error", local("扫新准备失败"));
+    toast("error", "扫新准备失败");
     return;
   }
   if (!r || !r.ok) {
     restore();
-    if (r && r.need_login) toast("error", local("请先登录 Telegram 账号"));
-    else if (r && r.busy) toast("error", (r && r.error) || local("该频道已有扫新流程正在进行"));
-    else toast("error", (r && r.error) || local("扫新准备失败"));
+    if (r && r.need_login) toast("error", "请先登录 Telegram 账号");
+    else if (r && r.busy) toast("error", (r && r.error) || "该频道已有扫新流程正在进行");
+    else toast("error", (r && r.error) || "扫新准备失败");
     return;
   }
   window.__tvdScanPrefill = r;
@@ -801,10 +893,10 @@ async function scanNewTask(id, btn) {
 // app.js:1800-1811 quickDelete（confirm 逐字 → T10 确认弹层承接）
 function quickDelete(id, btn) {
   confirmAsk({
-    text: local("删除任务记录？已下载视频不会被删除。"),   // app.js:1801 逐字
-    confirmLabel: local("删除"), danger: true,
+    text: translateUi("qaUi2_40"), "data-i18n": "qaUi2_40",   // app.js:1801 逐字
+    confirmLabel: "删除", danger: true,
     onConfirm: async function () {
-      const restore = busyOn(btn, local("删除中…"));      // app.js:1804 withBusy
+      const restore = busyOn(btn, "删除中…");      // app.js:1804 withBusy
       let r = null;
       try {
         const ready = await ensureApi();
@@ -812,12 +904,12 @@ function quickDelete(id, btn) {
         r = await window.pywebview.api.delete_task(id);          // 同步直调
       } catch (e) {
         restore();
-        toast("error", local("删除任务失败"), (e && e.message) || String(e)); // app.js:1807
+        toast("error", "删除任务失败", (e && e.message) || String(e)); // app.js:1807
         return;
       }
       restore();
       if (!r || !r.ok) {
-        toast("error", local("删除任务失败"), (r && r.error) || local("删除未生效")); // app.js:1809
+        toast("error", "删除任务失败", (r && r.error) || "删除未生效"); // app.js:1809
         return;
       }
       loadTasks();                                 // app.js:1810 renderTasks
@@ -832,7 +924,7 @@ async function resumeSkipped(id, btn) {
   const key = "resumeskip:" + id;
   if (resumeBusy.has(key)) return;                 // PendingOps 防重（app.js:1752）
   resumeBusy.add(key);
-  const restore = busyOn(btn, local("恢复中…"));          // app.js:1768 busyText
+  const restore = busyOn(btn, "恢复中…");          // app.js:1768 busyText
   let r = null;
   try {
     const ready = await ensureApi();
@@ -841,14 +933,14 @@ async function resumeSkipped(id, btn) {
   } catch (e) {
     resumeBusy.delete(key);
     restore();
-    toast("error", local("恢复跳过失败"), (e && e.message) || String(e)); // app.js:1775
+    toast("error", "恢复跳过失败", (e && e.message) || String(e)); // app.js:1775
     return;
   }
   resumeBusy.delete(key);
   restore();
   const c = classifyResumeAck(r);
   if (c.kind === "error") {
-    toast("error", local("恢复跳过失败"), c.error);        // app.js:1781
+    toast("error", "恢复跳过失败", c.error);        // app.js:1781
     return;
   }
   navigate("/active");                             // app.js:1785 switchView("active")
@@ -862,19 +954,19 @@ function confirmAsk(spec) {
   const s = spec || {};
   destroyConfirm();
   confirmOv = createOverlay({
-    title: s.title || local("确认操作"),
+    title: s.title || translateUi("qaUi2_41"),
     content: s.text || "",
     form: "modal",
     actions: [
-      { key: "ok", label: s.confirmLabel || local("确定"), primary: !s.danger, danger: !!s.danger },
-      { key: "cancel", label: local("取消") },
+      { key: "ok", label: s.confirmLabel || translateUi("qaUi2_42"), primary: !s.danger, danger: !!s.danger },
+      { key: "cancel", label: translateUi("qaUi2_43"), labelKey: "qaUi2_43" },
     ],
     onAction: function (k) {
       if (k === "ok" && typeof s.onConfirm === "function") s.onConfirm();
       // 返回 undefined（非 false）→ 组件自动 close("action")（T10 契约
       // §2.3：onAction 返回 false 才是"阻止自动关闭"）
     },
-    ariaLabel: s.title || local("确认操作"),
+    ariaLabel: s.title || translateUi("qaUi2_41"),
   });
   document.body.appendChild(confirmOv.el);
   confirmOv.open();
@@ -895,43 +987,56 @@ function destroyConfirm() {
 // ============================================================
 
 // app.js:1825-1862 openSheet（get_task → files → 渲染 → 轮询）
+let sheetRequest = 0;
+let activeSheetRequest = 0;
+function panelCurrent(taskId, request) {
+  return activeSheetRequest === request && sheet.taskId === taskId && !!sheetOv?.isOpen();
+}
 export async function openSheet(taskId, isCurrent = () => true) {
+  const request = ++sheetRequest;
+  cancelDetailRead();
+  cancelDetailFileRefresh();
+  const current = () => request === sheetRequest && isCurrent();
+  const closeCurrentSheet = () => {
+    if (activeSheetRequest === request && sheetOv?.isOpen()) sheetOv.close();
+  };
   let r;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
-    r = await window.pywebview.api.get_task(taskId);   // 同步直调
+    const api = window.pywebview.api;
+    const setup = Promise.resolve().then(() => api.get_settings()).catch(() => null);
+    let settings;
+    [r, settings] = await Promise.all([api.get_task(taskId, { page: 0, filter: "all", q: "" }), setup]);
+    sheet.headless = settings?.mode === "headless";
   } catch (e) {
-    if (isCurrent()) toast("error", local("打开任务详情失败"), (e && e.message) || String(e)); // app.js:1830
+    closeCurrentSheet();
+    if (current()) toast("error", local("打开任务详情失败"), (e && e.message) || String(e)); // app.js:1830
     return;
   }
-  if (!isCurrent()) return;
+  if (!current()) return;
   if (!r || !r.ok) {
+    closeCurrentSheet();
     return toast("error", local("打开任务详情失败"), (r && r.error) || local("任务读取失败")); // app.js:1833
   }
-  let headless = false;
-  try {
-    const settings = await window.pywebview.api.get_settings();
-    headless = !!(settings && settings.mode === "headless");
-  } catch (e) { /* desktop fallback */ }
-  if (!isCurrent()) return;
-  sheet.headless = headless;
+  stopSheetPoll();
+  activeSheetRequest = request;
   sheet.taskId = taskId;
   sheet.task = r.task;
   sheet.counts = r.counts;
   sheet.filter = "all"; sheet.q = "";               // app.js:1837
+  sheet.detailPage = 0; sheet.detailLastPage = 0; sheet.detailScope = null; sheet.detailWindow = null; sheet.visibleKeys = [];
+  sheet.detailWindow = r.detail || null;
   sheet.expanded = new Set();                       // app.js:1838（编辑 sel 不适用本波）
   sheet.files = {};                                 // app.js:1839 切任务清旧文件状态
   ensureSheet();
   resetSheetBody();
   renderSheet();
   sheetOv.open();
-  // 批量文件状态：get_task 已含则复用；未携带 fallback（app.js:1848-1859）
-  const files = extractFiles(r);
-  if (files) sheet.files = files;
-  else await loadItemFiles(taskId, false);
+  // Render the first page before probing only its file states.
   renderDetailItems();
   startSheetPoll();
+  await loadVisibleItemFiles(taskId, request);
 }
 
 // 惰性建详情弹层容器（标题/sub 随任务重建，body 内容每次 reset）
@@ -959,7 +1064,8 @@ function resetSheetBody() {
   const searchInput = el("input", {
     id: "tk-detail-q", type: "text", class: "tk-input",
     placeholder: local("筛选本任务视频名/消息…"), autocomplete: "off",   // index.html:444
-    oninput: function () { renderDetailItems(); },  // app.js:444 oninput
+    maxlength: "512",
+    oninput: function () { requestDetailScope(120); },  // app.js:444 oninput
   });
   body.append(
     el("div", { class: "tk-sheet" }, [
@@ -974,33 +1080,41 @@ function resetSheetBody() {
       el("span", { class: "tk-search-ico", "aria-hidden": "true", text: "⌕" }),
       searchInput,
     ]),
+    el("div", { class: "tk-dpages", role: "navigation", "aria-label": local("任务条目分页"), hidden: true }, [
+      ...[["first", "第一页", "«"], ["prev", "上一页", "‹"], ["range", "", ""], ["next", "下一页", "›"], ["last", "最后一页", "»"]]
+        .map(([key, label, icon]) => key === "range"
+          ? el("span", { class: "tk-drange", role: "status", "aria-live": "polite" })
+          : el("button", { class: "u-btn u-btn--ghost tk-page-btn", type: "button", "data-detail-page": key,
+              "aria-label": local(label), text: icon,
+              onclick: () => moveDetailPage(key) })),
+    ]),
     el("div", { class: "tk-dlist", role: "list", "aria-label": local("任务条目") }),
     el("div", { class: "tk-sfoot" }, [
       // 编辑入口（T19h）：open_editor 独立编辑窗（2.1 双窗恢复），
       // 失败回落 router 深链 task/:id/edit
       el("button", {
-        class: "u-btn u-btn--ghost", type: "button", text: local("编辑任务"),
+        class: "u-btn u-btn--ghost", type: "button", text: translateUi("skydiveUi13"), "data-i18n": "skydiveUi13",
         onclick: function () {
-          openSheetEditor(sheet.taskId);
+          void openEditorEntry(sheet.taskId, { headless: sheet.headless === true });
         },
       }),
       el("button", {
-        class: "u-btn u-btn--ghost", type: "button", text: local("扫新"),
+        class: "u-btn u-btn--ghost", type: "button", text: translateUi("skydiveUi8"), "data-i18n": "skydiveUi8",
         onclick: function (ev) {
           if (sheet.taskId) scanNewTask(sheet.taskId, ev.currentTarget);
         },
       }),
       // T19f 补齐 2.1 底栏选项（index.html:474-481 逐序：编辑/目录/继续/
       // 恢复跳过/删除；「完成编辑」钮随 v2.2 路由编辑页形态取消）
-      el("button", { class: "u-btn u-btn--ghost", type: "button", text: local("目录"),
+      el("button", { class: "u-btn u-btn--ghost", type: "button", text: translateUi("skydiveUi14"), "data-i18n": "skydiveUi14",
         hidden: !!sheet.headless, id: "tk-sheet-folder",
         onclick: function () { sheetOpenFolder(this); } }),   // app.js:2284 sheetOpenFolder
-      el("button", { class: "u-btn u-btn--primary", type: "button", id: "tk-sheet-resume", text: local("继续下载"),
+      el("button", { class: "u-btn u-btn--primary", type: "button", id: "tk-sheet-resume", text: translateUi("skydiveUi15"), "data-i18n": "skydiveUi15",
         onclick: function () { sheetResume(this); } }),   // app.js:2299 sheetResume
-      el("button", { class: "u-btn u-btn--ghost", type: "button", id: "tk-sheet-skip", text: local("恢复跳过"),
+      el("button", { class: "u-btn u-btn--ghost", type: "button", id: "tk-sheet-skip", text: translateUi("skydiveUi16"), "data-i18n": "skydiveUi16",
         hidden: true,
         onclick: function () { resumeSkipped(sheet.taskId, this); } }),
-      el("button", { class: "u-btn u-btn--danger", type: "button", text: local("删除任务"),
+      el("button", { class: "u-btn u-btn--danger", type: "button", text: translateUi("skydiveUi17"), "data-i18n": "skydiveUi17",
         onclick: function () { sheetDelete(this); } }),   // app.js:2331 sheetDelete
     ])
   );
@@ -1010,6 +1124,10 @@ function resetSheetBody() {
 // （overlay 全关闭路径经 onClose 归一到此；sheetResume 成功路径置
 //   skipNextCloseRefresh 走 closeSheetNoRefresh 不刷语义）
 function onSheetClosed() {
+  sheetRequest++;
+  activeSheetRequest = 0;
+  cancelDetailRead();
+  cancelDetailFileRefresh();
   stopSheetPoll();
   const skip = skipNextCloseRefresh;
   skipNextCloseRefresh = false;
@@ -1023,7 +1141,7 @@ async function sheetResume(btn) {
   const failedOnly = !(c.pending > 0) && (c.failed || 0) > 0;   // app.js:2301
   const taskId = sheet.taskId;
   if (!taskId || btn?.dataset.busy) return;
-  const restore = busyOn(btn, failedOnly ? local("重试中…") : local("继续中…"));
+  const restore = busyOn(btn, failedOnly ? "重试中…" : "继续中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -1052,7 +1170,7 @@ let sheetFolderBusy = false;
 async function sheetOpenFolder(btn) {
   if (sheetFolderBusy) return;
   sheetFolderBusy = true;
-  const restore = busyOn(btn, local("打开中…"));
+  const restore = busyOn(btn, "打开中…");
   let r = null;
   try {
     const ready = await ensureApi();
@@ -1060,11 +1178,11 @@ async function sheetOpenFolder(btn) {
     r = await window.pywebview.api.open_folder(sheet.task && sheet.task.folder);
   } catch (e) {
     restore(); sheetFolderBusy = false;
-    return toast("error", local("打开目录失败"), (e && e.message) || String(e));
+    return toast("error", "打开目录失败", (e && e.message) || String(e));
   }
   restore(); sheetFolderBusy = false;
   if (!r || !r.ok) {
-    toast("error", local("打开目录失败"), (r && r.error) || local("目录不存在或无法打开"));
+    toast("error", "打开目录失败", (r && r.error) || "目录不存在或无法打开");
   }
 }
 
@@ -1073,14 +1191,14 @@ async function sheetOpenFolder(btn) {
 let sheetDeleteBusy = false;
 function sheetDelete(btn) {
   confirmAsk({
-    title: local("删除任务"),
-    text: local("删除整个任务记录？已下载视频不会删除。"),   // app.js:2332 逐字
-    confirmLabel: local("删除"),
+    title: translateUi("skydiveUi17"), "data-i18n-title": "skydiveUi17",
+    text: translateUi("qaUi2_44"), "data-i18n": "qaUi2_44",   // app.js:2332 逐字
+    confirmLabel: "删除",
     danger: true,
     onConfirm: async function () {
       if (sheetDeleteBusy) return;
       sheetDeleteBusy = true;
-      const restore = busyOn(btn, local("删除中…"));
+      const restore = busyOn(btn, "删除中…");
       let r = null;
       try {
         const ready = await ensureApi();
@@ -1088,11 +1206,11 @@ function sheetDelete(btn) {
         r = await window.pywebview.api.delete_task(sheet.taskId);
       } catch (e) {
         restore(); sheetDeleteBusy = false;
-        return toast("error", local("删除任务失败"), (e && e.message) || String(e));
+        return toast("error", "删除任务失败", (e && e.message) || String(e));
       }
       restore(); sheetDeleteBusy = false;
       if (!r || !r.ok) {
-        return toast("error", local("删除任务失败"), (r && r.error) || local("删除未生效"));
+        return toast("error", "删除任务失败", (r && r.error) || "删除未生效");
       }
       if (sheetOv) sheetOv.close();    // onClose → onSheetClosed → loadTasks
     },
@@ -1102,21 +1220,16 @@ function sheetDelete(btn) {
 // app.js:1873-1896 2s 轮询：下载中的条目状态即时一致；输入中不重绘
 function startSheetPoll() {
   stopSheetPoll();
+  const taskId = sheet.taskId, request = activeSheetRequest;
+  let inFlight = false;
   sheetPollId = setInterval(async function () {
-    if (sheet.taskId == null) { stopSheetPoll(); return; }
+    if (inFlight || !panelCurrent(taskId, request)) return;
+    inFlight = true;
     try {
-      const ready = await ensureApi();
-      if (!ready) throw new Error("bridge not ready");
-      const r = await window.pywebview.api.get_task(sheet.taskId);   // 直调
-      if (!r.ok) return;                            // app.js:1879
-      sheet.task = r.task;
-      sheet.counts = r.counts;
-      // 正在输入搜索词时不重绘（app.js:1883-1884）
-      const box = document.getElementById("tk-detail-q");
-      if (document.activeElement === box) return;
-      renderSheet();
-      renderDetailItems();
-    } catch (e) { /* 轮询失败静默（app.js:1887） */ }
+      if (detailReadTimer != null || document.activeElement === document.getElementById("tk-detail-q")) return;
+      await readPanelPage(taskId, request, { quiet: true });
+    } catch (e) { /* A future tick will recover a transient error. */ }
+    finally { inFlight = false; }
   }, 2000);
 }
 
@@ -1188,26 +1301,138 @@ function renderSheet() {
 
 // app.js:1948-1952 setDetailFilter
 function setDetailFilter(st) {
+  if (sheet.filter === st) return;
   sheet.filter = st;
-  renderSheet();
-  renderDetailItems();
+  requestDetailScope(0);
 }
 
 // app.js:1959-2025 renderDetailItems（状态/搜索过滤 + 行构建 + 展开）
+let renderedDetailSnapshot;
+
+function moveDetailPage(direction) {
+  const list = sheetOv?.body.querySelector(".tk-dlist");
+  if (!list || !panelCurrent(sheet.taskId, activeSheetRequest)) return;
+  const last = sheet.detailLastPage;
+  const target = direction === "first" ? 0 : direction === "last" ? last
+    : Math.max(0, Math.min(last, sheet.detailPage + (direction === "next" ? 1 : -1)));
+  if (target === sheet.detailPage) return;
+  if (list.inert) return;
+  cancelDetailFileRefresh();
+  list.inert = true;
+  list.setAttribute("aria-busy", "true");
+  void readPanelPage(sheet.taskId, activeSheetRequest, { page: target, resetScroll: true });
+}
+
+async function loadVisibleItemFiles(taskId, request) {
+  const queryId = ++fileInfoRequestId;
+  const keys = sheet.visibleKeys.slice(0, DETAIL_PAGE_SIZE);
+  if (!keys.length) return;
+  const scope = JSON.stringify(keys);
+  let fr = null;
+  try {
+    const ready = await ensureApi();
+    if (!ready) throw new Error("bridge not ready");
+    if (!panelCurrent(taskId, request)) return;
+    fr = await readDetailFileInfo(window.pywebview.api, taskId, keys);
+  } catch (e) {
+    const scopeCurrent = JSON.stringify(sheet.visibleKeys.slice(0, DETAIL_PAGE_SIZE)) === scope;
+    if (!acceptFileInfoResponse(queryId, fileInfoRequestId, panelCurrent(taskId, request), scopeCurrent)) return;
+    toast("error", local("读取条目文件状态失败"), (e && e.message) || String(e));   // app.js:1855
+    return;
+  }
+  const scopeCurrent = JSON.stringify(sheet.visibleKeys.slice(0, DETAIL_PAGE_SIZE)) === scope;
+  if (!acceptFileInfoResponse(queryId, fileInfoRequestId, panelCurrent(taskId, request), scopeCurrent)) return;
+  if (fr && fr.ok) {
+    const incoming = fr.items || {};
+    const next = Object.assign({}, sheet.files);
+    for (const key of keys) {
+      const info = incoming[key];
+      if (info && typeof info.exists === "boolean") {
+        next[key] = { exists: info.exists, partial: !!info.partial };
+      } else {
+        delete next[key];
+      }
+    }
+    sheet.files = next;
+    renderDetailItems();
+  } else if (fr) {
+    toast("error", local("读取条目文件状态失败"), fr.error || local("读取失败"));   // app.js:1858
+  }
+}
+
 function renderDetailItems() {
   if (!sheetOv || !sheet.task) return;
-  const box = document.getElementById("tk-detail-q");
-  sheet.q = box ? box.value.trim().toLowerCase() : "";   // app.js:1960
   const list = sheetOv.body.querySelector(".tk-dlist");
   if (!list) return;
   const items = Array.isArray(sheet.task.items) ? sheet.task.items : [];
-  const rows = filterDetailItems(items, sheet.filter, sheet.q);
-  while (list.firstChild) list.removeChild(list.firstChild);
-  if (!rows.length) {
-    list.append(createEmptyState({ icon: "⌕", title: local("没有符合条件的条目"), hint: null }).el);
+  const rows = sheet.detailWindow ? items : filterDetailItems(items, sheet.filter, sheet.q);
+  const scope = JSON.stringify([sheet.filter, sheet.q]);
+  if (sheet.detailScope !== scope) {
+    sheet.detailScope = scope;
+    sheet.detailPage = 0;
+    list.scrollTop = 0;
+  }
+  renderedDetailSnapshot = JSON.stringify([sheet.task, sheet.counts, sheet.detailWindow || undefined]);
+  const total = sheet.detailWindow?.total ?? rows.length;
+  const page = detailPageWindow(total, sheet.detailWindow?.page ?? sheet.detailPage);
+  sheet.detailPage = page.page;
+  sheet.detailLastPage = page.lastPage;
+  const offset = page.offset;
+  const end = page.end;
+  const bar = sheetOv.body.querySelector(".tk-dpages");
+  if (bar) {
+    bar.hidden = total <= DETAIL_PAGE_SIZE;
+    const range = bar.querySelector(".tk-drange");
+    const caption = page.caption;
+    if (range.textContent !== caption) range.textContent = caption;
+    for (const btn of bar.querySelectorAll("button")) {
+      const left = ["first", "prev"].includes(btn.dataset.detailPage);
+      btn.setAttribute("aria-disabled", String(left ? sheet.detailPage === 0 : sheet.detailPage === sheet.detailLastPage));
+      btn.tabIndex = (left ? sheet.detailPage === 0 : sheet.detailPage === sheet.detailLastPage) ? -1 : 0;
+    }
+  }
+  const old = Array.from(list.children).filter(row => row.classList.contains("tk-ditem"));
+  const selected = sheet.detailWindow ? rows : rows.slice(offset, end);
+  sheet.visibleKeys = selected.map(item => keyOf(item.src || "频道", item.msg));
+  if (!selected.length) {
+    if (!list.firstElementChild || list.firstElementChild.classList.contains("tk-ditem"))
+      list.replaceChildren(createEmptyState({ icon: "⌕", title: local("没有符合条件的条目"), hint: null }).el);
     return;
   }
-  for (let i = 0; i < rows.length; i++) list.append(buildDetailItem(rows[i]));
+  const scrollTop = list.scrollTop;
+  const nextRows = selected.map(function (ti) {
+    const key = keyOf(ti.src || "频道", ti.msg);
+    return {
+      key,
+      signature: detailRowSignature(ti, sheet.files[key], sheet.expanded.has(key), sheet.headless),
+    };
+  });
+  const previousRows = old.map(row => ({ key: row.dataset.rowKey, signature: row.dataset.renderKey }));
+  const changes = rowsToReplace(previousRows, nextRows);
+  const changedAt = new Set(changes.replacements);
+  for (let i = 0; i < selected.length; i++) {
+    const ti = selected[i];
+    const k = keyOf(ti.src || "频道", ti.msg);
+    const signature = nextRows[i].signature;
+    const was = old[i];
+    if (!changedAt.has(i) && was?.dataset.renderKey === signature) continue;
+    const row = buildDetailItem(ti);
+    row.dataset.renderKey = signature;
+    if (was) {
+      const buttons = [...was.querySelectorAll("button, [tabindex]")];
+      const active = buttons.indexOf(document.activeElement);
+      was.replaceWith(row);
+      if (active >= 0 && was.dataset.rowKey === k) {
+        const current = [...row.querySelectorAll("button, [tabindex]")];
+        const same = current.find(btn => btn.getAttribute("title") === buttons[active].getAttribute("title")
+          && btn.getAttribute("role") === buttons[active].getAttribute("role"));
+        (same || current[0])?.focus({preventScroll:true});
+      }
+    } else list.append(row);
+    row.dataset.rowKey = k;
+  }
+  for (const index of changes.removals) old[index]?.remove();
+  list.scrollTop = scrollTop;
 }
 
 // 单条目（app.js:1975-2022 结构等价；编辑复选框本波无 → 浏览态）
@@ -1262,7 +1487,7 @@ function buildDetailItem(ti) {
           el("span", { class: "tk-badge tk-badge--" + stCls, text: statusLabel(ti.status) }),
           el("span", { text: String(ti.date || "") }),
           el("span", { text: human(ti.size) }),
-          el("span", { class: "tk-srctag", text: src }),
+          el("span", { class: "tk-srctag", text: taskStatusText(src) }),
           f.partial ? el("span", { class: "tk-half", text: local("半成") }) : null,   // app.js:2013
         ]),
       ]),
@@ -1312,7 +1537,7 @@ async function dPlay(src, mid, btn) {
     r = await window.pywebview.api.open_item_file(sheet.taskId, src, mid);   // 直调
   } catch (e) {
     restore();
-    toast("error", local("打开文件失败"), (e && e.message) || String(e));   // app.js:2043
+    toast("error", "打开文件失败", (e && e.message) || String(e));   // app.js:2043
     return;
   }
   restore();
@@ -1320,10 +1545,10 @@ async function dPlay(src, mid, btn) {
   // over HTTP. Hand the URL to the browser so it streams/plays natively.
   if (r && r.headless && r.url) {
     const w = openExternal(r.url);
-    if (!w) toast("error", local("播放页被浏览器拦截"), local("请允许本站弹出窗口后重试"));
+    if (!w) toast("error", "播放页被浏览器拦截", "请允许本站弹出窗口后重试");
     return;
   }
-  if (!r || !r.ok) toast("error", local("打开文件失败"), (r && r.error) || local("文件不存在或无法打开"));
+  if (!r || !r.ok) toast("error", "打开文件失败", (r && r.error) || "文件不存在或无法打开");
 }
 
 // app.js:2052-2070 dStatus（set_item → 成功 reloadSheet）
@@ -1336,12 +1561,12 @@ async function dStatus(src, mid, status, btn) {
     r = await window.pywebview.api.set_item(sheet.taskId, src, mid, status);   // 直调
   } catch (e) {
     restore();
-    toast("error", local("标记条目状态失败"), (e && e.message) || String(e));   // app.js:2060
+    toast("error", "标记条目状态失败", (e && e.message) || String(e));   // app.js:2060
     return;
   }
   restore();
   if (!r || !r.ok) {
-    toast("error", local("标记条目状态失败"), (r && r.error) || local("操作未生效"));   // app.js:2066
+    toast("error", "标记条目状态失败", (r && r.error) || "操作未生效");   // app.js:2066
     return;
   }
   await reloadSheet();
@@ -1350,8 +1575,8 @@ async function dStatus(src, mid, status, btn) {
 // app.js:2072-2091 dRemove（confirm 逐字 → remove_items → reloadSheet）
 function dRemove(src, mid, btn) {
   confirmAsk({
-    text: local("从任务移除该条目？本地文件不会删除。"),   // app.js:2073 逐字
-    confirmLabel: local("移除"), danger: true,
+    text: translateUi("qaUi2_45"), "data-i18n": "qaUi2_45",   // app.js:2073 逐字
+    confirmLabel: "移除", danger: true,
     onConfirm: async function () {
       const restore = busyOn(btn, null);
       let r = null;
@@ -1361,12 +1586,12 @@ function dRemove(src, mid, btn) {
         r = await window.pywebview.api.remove_items(sheet.taskId, [{ src: src, mid: mid }]);   // 直调
       } catch (e) {
         restore();
-        toast("error", local("移除条目失败"), (e && e.message) || String(e));   // app.js:2081
+        toast("error", "移除条目失败", (e && e.message) || String(e));   // app.js:2081
         return;
       }
       restore();
       if (!r || !r.ok) {
-        toast("error", local("移除条目失败"), (r && r.error) || local("操作未生效"));   // app.js:2087
+        toast("error", "移除条目失败", (r && r.error) || "操作未生效");   // app.js:2087
         return;
       }
       await reloadSheet();
@@ -1376,132 +1601,173 @@ function dRemove(src, mid, btn) {
 
 // app.js:2096-2125 reloadSheet（get_task + files fallback + 双渲染；
 // 失败可见但渲染继续，不白屏）
-async function reloadSheet() {
-  if (sheet.taskId == null) return;
-  let r;
-  try {
-    const ready = await ensureApi();
-    if (!ready) throw new Error("bridge not ready");
-    r = await window.pywebview.api.get_task(sheet.taskId);   // 直调
-  } catch (e) {
-    toast("error", local("刷新任务详情失败"), (e && e.message) || String(e));   // app.js:2101
-    renderSheet(); renderDetailItems();
-    return;
-  }
-  if (!r || !r.ok) {
-    toast("error", local("刷新任务详情失败"), (r && r.error) || local("任务读取失败"));   // app.js:2106
-    renderSheet(); renderDetailItems();
-    return;
-  }
-  sheet.task = r.task;
-  sheet.counts = r.counts;
-  const files = extractFiles(r);
-  if (files) sheet.files = files;
-  else await loadItemFiles(sheet.taskId, true);
-  renderSheet();
-  renderDetailItems();
-}
-
-// 条目文件状态 fallback（app.js:1850-1859：items_file_info，失败可见渲染继续）
-async function loadItemFiles(taskId, quietOnEmpty) {
-  let fr = null;
-  try {
-    const ready = await ensureApi();
-    if (!ready) throw new Error("bridge not ready");
-    fr = await window.pywebview.api.items_file_info(taskId);   // 直调
-  } catch (e) {
-    toast("error", local("读取条目文件状态失败"), (e && e.message) || String(e));   // app.js:1855
-    return;
-  }
-  if (fr && fr.ok) sheet.files = fr.items || {};
-  else if (!quietOnEmpty && fr) {
-    toast("error", local("读取条目文件状态失败"), fr.error || local("读取失败"));   // app.js:1858
-  }
-}
-
-// app.js:3825-3854 extractTaskFiles（三处防御性兼容：r.files /
-// r.task.files 映射 / ti.file_info 条目级；形状不符视为未携带）
-function extractFiles(r) {
-  const fromMap = function (m) {
-    if (!m || typeof m !== "object") return null;
-    const out = {};
-    let n = 0;
-    for (const k of Object.keys(m)) {
-      const v = m[k];
-      if (v && typeof v === "object" && typeof v.exists === "boolean") {
-        out[k] = { exists: v.exists, partial: !!v.partial };
-        n++;
-      }
-    }
-    return n ? out : null;
+function requestDetailScope(delay) {
+  cancelDetailRead();
+  cancelDetailFileRefresh();
+  const list = sheetOv?.body.querySelector(".tk-dlist");
+  if (!list || !panelCurrent(sheet.taskId, activeSheetRequest)) return;
+  sheet.q = (document.getElementById("tk-detail-q")?.value || "").trim().toLowerCase().slice(0, 512);
+  list.inert = true;
+  list.setAttribute("aria-busy", "true");
+  const taskId = sheet.taskId, request = activeSheetRequest;
+  const fetch = () => {
+    detailReadTimer = null;
+    void readPanelPage(taskId, request, { page: 0, resetScroll: true });
   };
-  let got = fromMap(r && r.files);
-  if (got) return got;
-  got = fromMap(r && r.task && r.task.files);
-  if (got) return got;
-  const items = (r && r.task && Array.isArray(r.task.items)) ? r.task.items : [];
-  const out = {};
-  let n = 0;
-  for (let i = 0; i < items.length; i++) {
-    const ti = items[i];
-    const fi = ti && (ti.file_info || ti.file);
-    if (fi && typeof fi === "object" && typeof fi.exists === "boolean") {
-      out[keyOf(ti.src || "频道", ti.msg)] = { exists: fi.exists, partial: !!fi.partial };
-      n++;
+  if (delay) detailReadTimer = setTimeout(fetch, delay);
+  else fetch();
+}
+
+async function readPanelPage(taskId, request, options = {}) {
+  const { page = sheet.detailPage, quiet = false, resetScroll = false } = options;
+  const list = sheetOv?.body.querySelector(".tk-dlist");
+  if (!list || !panelCurrent(taskId, request) || (quiet && (list.inert || detailExplicitRead))) return;
+  if (!quiet && detailReadTimer != null) return; // User's pending search owns the next read.
+  const serial = ++detailReadSerial;
+  if (!quiet) detailExplicitRead = serial;
+  const query = { page, filter: sheet.filter, q: sheet.q };
+  const current = () => serial === detailReadSerial && panelCurrent(taskId, request);
+  let applied = false;
+  try {
+    if (!await ensureApi()) throw new Error(local("任务读取失败"));
+    if (!current()) return;
+    const r = await window.pywebview.api.get_task(taskId, query);
+    if (!current()) return;
+    if (!r?.ok) throw new Error(r?.error || local("任务读取失败"));
+    if (r.detail && (r.detail.filter !== query.filter || r.detail.q !== query.q ||
+        !Array.isArray(r.task?.items) || r.task.items.length > DETAIL_PAGE_SIZE)) {
+      throw new Error(local("任务读取失败"));
+    }
+    const snapshot = JSON.stringify([r.task, r.counts, r.detail]);
+    if (quiet && renderedDetailSnapshot === snapshot) return;
+    const keysBefore = JSON.stringify(sheet.visibleKeys);
+    sheet.task = r.task;
+    sheet.counts = r.counts;
+    sheet.detailWindow = r.detail || null;
+    sheet.detailPage = r.detail?.page ?? query.page;
+    if (resetScroll) list.scrollTop = 0;
+    renderSheet();
+    renderDetailItems();
+    applied = true;
+    if (!quiet || JSON.stringify(sheet.visibleKeys) !== keysBefore) void loadVisibleItemFiles(taskId, request);
+  } catch (e) {
+    if (current() && !quiet) toast("error", local("刷新任务详情失败"), e?.message || String(e));
+  } finally {
+    if (detailExplicitRead === serial) detailExplicitRead = 0;
+    if (current() && !quiet) {
+      const scopeMismatch = !applied && sheet.detailWindow &&
+        (sheet.detailWindow.filter !== query.filter || sheet.detailWindow.q !== query.q);
+      if (scopeMismatch) {
+        // Failed user-initiated scope changes never expose the old rows as matching.
+        sheet.filter = sheet.detailWindow.filter;
+        sheet.q = sheet.detailWindow.q;
+        const box = document.getElementById("tk-detail-q");
+        if (box) box.value = sheet.q;
+        renderSheet();
+      }
+      list.inert = false;
+      list.removeAttribute("aria-busy");
     }
   }
-  return n ? out : null;
+}
+
+async function reloadSheet() {
+  await readPanelPage(sheet.taskId, activeSheetRequest);
 }
 
 // app.js:1898-1900 openSheetEditor —— T19h 用户裁决恢复 2.1 双窗。
-// Desktop opens the native aux window. Browser/container mode navigates the
-// current tab to the standalone editor: a same-tab navigation is never
-// popup-blocked, and the editor itself is responsive at browser widths.
-function openSheetEditor(taskId) {
-  if (!taskId) return;
-  let tokenHash = "";
+// This is the one editor-entry implementation for both the visible task
+// action and the legacy /task/:id/edit link. Desktop opens the native aux
+// window. Browser/container mode navigates the current tab to the standalone
+// editor: a same-tab navigation is never popup-blocked, and the editor itself
+// is responsive at browser widths.
+const editorEntryPending = new Set();
+
+export async function openEditorEntry(taskId, options = {}) {
+  options = options || {};
+  const id = String(taskId == null ? "" : taskId);
+  if (!id || editorEntryPending.has(id)) return false;
+  editorEntryPending.add(id);
   try {
-    const m = String(location.hash || "").match(/[#&]t=([^&]*)/);
-    if (m) tokenHash = "#t=" + m[1];
-  } catch (e) {}
-  const directUrl = "/taskedit.html?id=" + encodeURIComponent(taskId) + tokenHash;
-  const hostMode = sheet.headless ? "headless" : "desktop";
+    const api = window.pywebview && window.pywebview.api;
+    let headless = options.headless;
+    if (typeof headless !== "boolean" && api && typeof api.get_settings === "function") {
+      try {
+        const settings = await api.get_settings();
+        headless = settings && settings.mode === "headless";
+      } catch (e) {
+        headless = false;
+      }
+    }
+    const notify = typeof options.notify === "function" ? options.notify : toast;
+    return await openSheetEditor(id, {
+      headless: headless === true,
+      notify,
+      tokenHash: options.tokenHash,
+    });
+  } finally {
+    editorEntryPending.delete(id);
+  }
+}
+
+function openSheetEditor(taskId, options) {
+  options = options || {};
+  const id = String(taskId == null ? "" : taskId);
+  if (!id) return Promise.resolve(false);
+  let tokenHash = "";
+  if (typeof options.tokenHash === "string") {
+    tokenHash = options.tokenHash;
+  } else {
+    try {
+      const m = String(location.hash || "").match(/[#&]t=([^&]*)/);
+      if (m) tokenHash = "#t=" + m[1];
+    } catch (e) {}
+  }
+  const directUrl = "/taskedit.html?id=" + encodeURIComponent(id) + tokenHash;
+  const hostMode = options.headless === true ? "headless" : "desktop";
+  const notify = typeof options.notify === "function" ? options.notify : toast;
 
   if (hostMode === "headless") {
     location.assign(directUrl);
-    return;
+    return Promise.resolve(true);
   }
 
   try {
     const p = window.pywebview && window.pywebview.api
-      ? window.pywebview.api.open_editor(taskId) : null;
+      ? window.pywebview.api.open_editor(id, editorLanguage()) : null;
     if (!p || typeof p.then !== "function") {
-      toast("error", local("无法打开编辑页"), local("桥接未就绪，请刷新页面"));
-      return;
+      notify("error", "无法打开编辑页", "桥接未就绪，请刷新页面");
+      return Promise.resolve(false);
     }
-    p.then(function (r) {
-      if (r && r.ok) return;
+    return p.then(function (r) {
+      if (r && r.ok) return true;
       // Defensive fallback if the host hint was stale.
       if (r && r.headless && r.url) {
         try {
           const target = new URL(r.url, location.origin);
           if (target.origin !== location.origin) {
-            return toast("error", local("无法打开编辑页"), local("返回地址不在本站"));
+            notify("error", "无法打开编辑页", "返回地址不在本站");
+            return false;
           }
           location.assign(target.href);
+          return true;
         } catch (e) {
-          toast("error", local("无法打开编辑页"), local("返回地址无效"));
+          notify("error", "无法打开编辑页", "返回地址无效");
+          return false;
         }
-        return;
       }
       if (r && r.error) {
-        return toast("error", local("无法打开编辑页"), r.error);
+        notify("error", "无法打开编辑页", r.error);
+        return false;
       }
-      toast("error", local("无法打开编辑页"), local("操作未生效"));
+      notify("error", "无法打开编辑页", "操作未生效");
+      return false;
     }).catch(function () {
-      toast("error", local("无法打开编辑页"), local("服务连接失败"));
+      notify("error", "无法打开编辑页", "服务连接失败");
+      return false;
     });
   } catch (e) {
-    toast("error", local("无法打开编辑页"), local("服务连接失败"));
+    notify("error", "无法打开编辑页", "服务连接失败");
+    return Promise.resolve(false);
   }
 }

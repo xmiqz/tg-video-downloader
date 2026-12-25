@@ -27,6 +27,12 @@
 
 // T65 弦：完成 Toast 与壳/登录徽章同源（构造失败回退 ✓）
 import { mountXian } from "../motion/xian.js";
+import { t } from "../i18n.js";
+
+function toastLabel(node, key) {
+  node.setAttribute("data-i18n", key);
+  node.textContent = t(key);
+}
 
 export function resolveToastTiming(type, duration) {
   const t = type === "error" || type === "warn" ? type : "ok";
@@ -126,12 +132,13 @@ export function createToaster(opts) {
 
     const text = doc.createElement("span");
     text.className = "u-toast-text";
-    text.textContent = String(s.text == null ? "" : s.text);
+    if (s.textKey) toastLabel(text, s.textKey);
+    else text.textContent = String(s.text == null ? "" : s.text);
 
     const closeBtn = doc.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "u-toast-pill";
-    closeBtn.textContent = "关闭";
+    toastLabel(closeBtn, "toastClose");
     const head = doc.createElement("div");
     head.className = "u-toast-head";
     head.append(mark, text, closeBtn);
@@ -146,23 +153,27 @@ export function createToaster(opts) {
         detailToggle = doc.createElement("button");
         detailToggle.type = "button";
         detailToggle.className = "u-toast-pill";
-        detailToggle.textContent = "详情";
+        toastLabel(detailToggle, "toastDetails");
+        detailToggle.setAttribute("aria-expanded", "false");
         head.insertBefore(detailToggle, closeBtn);
         const body = doc.createElement("div");
         body.className = "u-toast-detail";
         body.hidden = true;
-        body.textContent = String(s.detail);
+        if (s.detailKey) toastLabel(body, s.detailKey);
+        else body.textContent = String(s.detail);
         card.append(body);
         detailToggle.addEventListener("click", function () {
           // 翻转展开态：当前展开→点后收起（文案回「详情」）；当前收起→点后展开（文案「收起」）
           const open = body.hidden !== true;
           body.hidden = open;
-          detailToggle.textContent = open ? "详情" : "收起";
+          toastLabel(detailToggle, open ? "toastDetails" : "toastCollapse");
+          detailToggle.setAttribute("aria-expanded", String(!open));
         });
       } else {
         const body = doc.createElement("div");
         body.className = "u-toast-detail is-open";
-        body.textContent = String(s.detail);
+        if (s.detailKey) toastLabel(body, s.detailKey);
+        else body.textContent = String(s.detail);
         card.append(body);
       }
     }

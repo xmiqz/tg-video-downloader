@@ -124,7 +124,23 @@ jobs:
           test "$sha" = "${{ needs.preflight.outputs.source_sha }}"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Python
+      - name: Setup Python (Windows secure runtime)
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.11"
+          architecture: ${{ matrix.target == 'windows-arm64' && 'arm64' || 'x64' }}
+
+      - name: Verify Windows interpreter architecture and OpenSSL
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          python -c "import os, platform, ssl, sys; assert sys.version_info[:3] == (3, 14, 11), sys.version; expected = {'windows-x64': 'amd64', 'windows-arm64': 'arm64'}[os.environ['EXPECTED_TARGET']]; assert platform.machine().lower() == expected, platform.machine(); assert ssl.OPENSSL_VERSION_INFO[:3] >= (3, 5, 10), ssl.OPENSSL_VERSION; print(platform.machine(), ssl.OPENSSL_VERSION)"
+
+      - name: Setup Python (non-Windows)
+        if: runner.os != 'Windows'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"

@@ -1,3 +1,4 @@
+import { actionToastText } from "./action-toast-locale.js";
 // views/editor.js — T16 任务编辑器（应用内全屏路由 task/:id/edit）。
 // 所有权恰两文件（+ web/css/views/editor.css）。行为基线=旧壳
 // editor.html + editor.js（首拉 61-91 / 回捞 93-130 / 筛选 132-146 /
@@ -21,6 +22,7 @@ import {
 } from "../gestures.js";
 // T65 弦：任务详情头部同源 XIAN，状态由条目真实状态聚合
 import { mountXian } from "../motion/xian.js";
+import { editorOrder, labelEditorOrder } from "./editor-order-control.js";
 
 export const path = "task/:id/edit";
 
@@ -197,7 +199,7 @@ let moveSt = null;        // {jobId, dom, handler, lastTs, ended, onDone, onClos
 
 function toast(type, text, detail) {
   if (!toaster) return;
-  toaster.show({ type: type, text: text, detail: detail });
+  toaster.show({ type: type, text: actionToastText(text), detail: actionToastText(detail) });
 }
 
 // ---- 确认弹层（T10 §4：遮罩/ESC/✕/取消=不执行） ----
@@ -336,12 +338,15 @@ function buildDom() {
   });
   const countsEl = el("span", { class: "ev-counts", text: "" });
 
+  const orderInput = el("select", { class: "ev-q-input", id: "ev-order", onchange: render });
+  labelEditorOrder(orderInput);
   const toolbar = el("div", { class: "ev-toolbar u-card" }, [
     el("div", { class: "ev-search" }, [
       el("span", { class: "ev-search-ico", "aria-hidden": "true", text: "⌕" }),
       qInput,
     ]),
     filterSeg.el,
+    orderInput,
     el("div", { class: "ev-sel-btns" }, [btnAll, btnNone]),
     countsEl,
   ]);
@@ -395,6 +400,7 @@ function buildDom() {
     moveCheck: moveCheck,
     btnSave: btnSave,
     qInput: qInput,
+    orderInput: orderInput,
     filterSeg: filterSeg,
     countsEl: countsEl,
     loadingEl: loadingEl,
@@ -497,7 +503,7 @@ function render() {
   }
   if (evXianApi) evXianApi.setState(xianStateFromItems(state.items));
   state.q = refs.qInput.value;
-  const rows = filterItems(state.items, state.filter, state.q);
+  const rows = editorOrder(filterItems(state.items, state.filter, state.q), refs.orderInput.value);
   const frag = document.createDocumentFragment();
 
   for (const ti of rows) {
@@ -1009,6 +1015,8 @@ export function onEnter(params) {
   if (!refs) return;
   attachGestures();   // T17 手势增量（幂等）
   refs.qInput.value = "";
+  refs.orderInput.value = "original";
+  labelEditorOrder(refs.orderInput);
   refs.filterSeg.set("all");
   refs.titleInput.value = "";
   refs.metaChannel.textContent = "";

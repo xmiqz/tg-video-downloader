@@ -89,26 +89,17 @@ test("shared copy keeps the task-book wording", () => {
   assert.ok(NAMING_COPY.note.includes("取消勾选=使用原文件名"));
 });
 
-test("task edit page uses the same labels in the same order", () => {
+test("standalone rename separates disclosure, naming modes, row selection and applying changes", () => {
   const html = readFileSync(path.join(ROOT, "web", "taskedit.html"), "utf8");
-  const block = html.slice(html.indexOf('class="glass ed-rename"'));
-  const idx = (s) => block.indexOf(s);
-  const order = [
-    NAMING_COPY.toggle,
-    NAMING_COPY.selectAll,
-    NAMING_COPY.selectNone,
-    NAMING_COPY.tierRename,
-    NAMING_COPY.tierWide,
-    NAMING_COPY.note,
-  ];
-  let prev = -1;
-  for (const label of order) {
-    const at = idx(label);
-    assert.ok(at >= 0, "编辑页缺少文案：" + label);
-    assert.ok(at > prev, "编辑页文案顺序漂移：" + label);
-    prev = at;
-  }
-  assert.ok(block.includes('name="ed2-rn-tier"'), "编辑页档位必须是互斥单选");
+  const block = html.slice(html.indexOf('class="glass ed-rename"'), html.indexOf('class="glass editor-main"'));
+  assert.match(block, /id="ed2-rn-toggle"[^>]*aria-expanded="false"\s+aria-controls="ed2-rn-panel"/);
+  assert.match(block, /id="ed2-rn-panel" class="ed-rn-panel hidden"/);
+  assert.match(block, /role="radiogroup" aria-label="命名方式"/);
+  assert.equal((block.match(/name="ed2-rn-tier"/g) || []).length, 2);
+  assert.match(block, /value="rename" checked[\s\S]*value="wide"/);
+  assert.match(block, /aria-label="预览勾选"[\s\S]*edRenameAll\(true\)[\s\S]*edRenameAll\(false\)/);
+  assert.match(block, /aria-label="命名操作"[\s\S]*edRenameRestore\(this\)[\s\S]*edRenameApply\(this\)/);
+  assert.match(block, /勾选后才能应用新名/);
 });
 
 test("new-task page moved the naming block above the result list", () => {

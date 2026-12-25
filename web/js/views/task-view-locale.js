@@ -1,7 +1,9 @@
-// Text shared by the download, task library, and task editor views.
-import { tr } from "../i18n.js";
+// Display text shared by the task library and task detail sheet.
+// Server status keys remain stable Chinese identifiers; only their rendered
+// labels pass through this module.
+import { activeLanguage } from "../i18n.js";
 
-const text = Object.freeze({
+const TEXT = Object.freeze({
   " · 创建 ": [" · Created ", " · 作成日 "],
   " · 剩余 ": [" · Remaining ", " · 残り "],
   " · 失败 ": [" · Failed ", " · 失敗 "],
@@ -9,7 +11,7 @@ const text = Object.freeze({
   " · 暂停 ": [" · Paused ", " · 一時停止 "],
   " · 跳过 ": [" · Skipped ", " · スキップ "],
   " · 进行 ": [" · Active ", " · 進行中 "],
-  " 个": [" skipped items", " 件を復元"],
+  " 个": [" items", " 件"],
   " 个任务下载中，按任务分组显示": [" active download tasks, grouped by task", " 件のタスクがダウンロード中（タスク別に表示）"],
   " 个条目？\n不会删除本地视频文件。": [" items from the task list?\nLocal videos will not be deleted.", " 件を取り除きますか？\nローカル動画は削除されません。"],
   " 个条目？本地文件不会删除。": [" items from the task? Local files will not be deleted.", " 件を取り除きますか？ローカルファイルは削除されません。"],
@@ -238,14 +240,28 @@ const text = Object.freeze({
   "（无消息文本，点击仍可展开）": ["(No message text; select to expand)", "(メッセージ本文なし。選択すると展開します)"],
   "（该条目没有保存消息文本）": ["(No message text was saved for this item)", "(この項目のメッセージ本文は保存されていません)"],
   "（该消息无文字内容）": ["(This message has no text)", "(このメッセージにテキストはありません)"],
+  "频道": ["Channel", "チャンネル"],
+  "评论": ["Comments", "コメント"],
+  "评论区": ["Comments", "コメント"],
+  "任务条目分页": ["Task item pages", "タスク項目のページ"],
+  "第一页": ["First page", "最初のページ"],
+  "上一页": ["Previous page", "前のページ"],
+  "下一页": ["Next page", "次のページ"],
+  "最后一页": ["Last page", "最後のページ"],
 });
 
-export function taskViewText(zh) {
-  if (!Object.hasOwn(text, zh)) return zh;
-  const [en, ja] = text[zh];
-  return tr(zh, en, ja);
+function translate(zh, language) {
+  if (!Object.hasOwn(TEXT, zh)) return zh;
+  const [en, ja] = TEXT[zh];
+  if (language === "en") return en;
+  if (language === "ja") return ja;
+  return zh;
 }
 
-export function taskStatusText(zh) {
-  return zh === "跳过" ? tr(zh, "Skipped", "スキップ") : taskViewText(zh);
+export function taskViewText(zh, language = activeLanguage()) {
+  return translate(String(zh == null ? "" : zh), language);
+}
+
+export function taskStatusText(zh, language = activeLanguage()) {
+  return zh === "跳过" ? (language === "en" ? "Skipped" : language === "ja" ? "スキップ" : zh) : taskViewText(zh, language);
 }

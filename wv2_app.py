@@ -49,6 +49,7 @@ from ctypes import wintypes
 import http.server
 import json
 import math
+import re
 import os
 import sys
 import tempfile
@@ -58,6 +59,9 @@ import time
 import host
 import wv2_native as wn
 import wv2_com as wc
+from tvd_smb_native_handoff import offer_smb_prompt
+from tvd_smb_prompt_permits import EphemeralPromptPermits
+from tvd_smb_wv2_actions import OneDesktopPrompt
 
 # ============================================================================
 # HRESULT / 常量
@@ -71,6 +75,7 @@ MOVE_FOCUS_PROGRAMMATIC = 0
 
 # 自定义窗口消息（winuser.h：WM_APP = 0x8000）
 WM_APP = 0x8000
+WM_UI_SMB_PROMPT = WM_APP + 17
 WM_UI_INVOKE = WM_APP + 1          # ui_invoke 阻塞 marshal
 
 WM_SIZE = 0x0005
@@ -311,6 +316,56 @@ _COMPLETED_VTBL = _CompletedVtbl(QueryInterface=_qi_fn, AddRef=_ar_fn,
 # ============================================================================
 
 
+# ICoreWebView2NavigationStartingEventHandler.Invoke takes two pointers,
+# unlike Completed.Invoke whose first argument is a 32-bit HRESULT.
+_NAV_INVOKE = ctypes.WINFUNCTYPE(H, P, P, P)
+_NAV_IID = wc.make_guid("9adbe429-f36d-432b-9ddc-f8881fbd76e3")
+_SMB_NAV = "about:blank#tvd-add-smb"
+_SMB_DIRECT_NAV = _SMB_NAV + "/direct/"
+
+
+def _direct_smb_target(uri):
+    """Decode one foreground-only local navigation; never dial the payload."""
+    from urllib.parse import unquote
+    from tvd_smb import parse_smb_target
+
+    if not isinstance(uri, str) or not uri.startswith(_SMB_DIRECT_NAV):
+        return None
+    payload = uri[len(_SMB_DIRECT_NAV):]
+    if not payload or len(payload) > 4096 or not re.fullmatch(
+            r"(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-Fa-f]{2})+", payload):
+        return None
+    try:
+        return parse_smb_target(unquote(payload, errors="strict"))
+    except ValueError:
+        return None
+
+
+@_NAV_INVOKE
+def _navigation_starting(this, sender, args):
+    try:
+        return _HANDLER_LIVE[this].callback(sender, args)
+    except Exception:
+        return E_UNEXPECTED
+
+
+class _NavigationVtbl(ctypes.Structure):
+    _fields_ = _CompletedVtbl._fields_[:3] + [("Invoke", _NAV_INVOKE)]
+
+
+_NAV_VTBL = _NavigationVtbl(_qi_fn, _ar_fn, _rel_fn, _navigation_starting)
+
+
+def _wv_string(ptr, slot):
+    raw = P()
+    if com_call(ptr, slot, [P], [ctypes.byref(raw)]) != S_OK or not raw.value:
+        return ""
+    try:
+        return ctypes.wstring_at(raw.value)
+    finally:
+        wc.ole32.CoTaskMemFree(raw)
+
+
 class _WindowView:
     """ShellWindow 的浏览器内核部分；与窗口同生命周期。"""
 
@@ -322,6 +377,56 @@ class _WindowView:
         self.browser_pid = None
         self.ctrl_handler = None
         self.closed = False
+
+    def _smb_page_active(self):
+        win = self.win
+        app = win.host_app
+        if (self.closed or win.is_aux or win is not app._main_window
+                or threading_get_ident() != app._ui_tid or not win.hwnd
+                or wn.user32.GetForegroundWindow() != win.hwnd):
+            return False
+        page = win.url.partition("#")[0]
+        return (bool(re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}/", page))
+                and _wv_string(self.webview, 4).partition("#")[0] == page)
+
+    def _on_navigation(self, sender, args):
+        # NavigationStartingEventArgs: Uri, IsUserInitiated, IsRedirected,
+        # RequestHeaders, get_Cancel, put_Cancel (slots 3..8).
+        uri = _wv_string(args, 3)
+        if not uri.startswith(_SMB_NAV):
+            return S_OK
+        if (com_call(args, 8, [B], [B(1)]) != S_OK
+                or sender != self.webview or not self._smb_page_active()):
+            return S_OK
+        # Language is an allowlisted presentation suffix, never an address or authorization.
+        theme = "dark"
+        theme_match = re.search(r"/theme/(dark|light)$", uri)
+        if theme_match:
+            theme = theme_match.group(1)
+            uri = uri[:theme_match.start()]
+        language = "zh-CN"
+        locale_match = re.search(r"/locale/(zh-CN|en|ja)$", uri)
+        if locale_match:
+            language = locale_match.group(1)
+            uri = uri[:locale_match.start()]
+        target = _direct_smb_target(uri)
+        if uri != _SMB_NAV and target is None:
+            return S_OK
+        gesture, redirect = B(), B()
+        if (com_call(args, 4, [P], [ctypes.byref(gesture)]) == S_OK and gesture.value
+                and com_call(args, 5, [P], [ctypes.byref(redirect)]) == S_OK
+                and not redirect.value):
+            if target is None:
+                self.win.host_app.post_desktop_action(lambda language=language, theme=theme: self._open_smb_panel(language=language, theme=theme))
+            else:
+                self.win.host_app.post_desktop_action(
+                    lambda target=target, language=language, theme=theme: self._open_smb_panel(target, language=language, theme=theme)
+                )
+        return S_OK
+
+    def _open_smb_panel(self, direct_target=None, language="zh-CN", theme="dark"):
+        if self._smb_page_active():
+            self.win.host_app.open_smb_panel(direct_target=direct_target, language=language, theme=theme)
 
     # -- 控制器完成回调（UI 线程） ------------------------------------------
 
@@ -408,6 +513,13 @@ class _WindowView:
                 except Exception as ex:
                     win.host_app.record_failure(
                         "on_shown 异常：%r" % ex)
+
+            if not win.is_aux:
+                handler = _CompletedHandler(_NAV_IID, self._on_navigation)
+                handler.lpVtbl = ctypes.cast(ctypes.byref(_NAV_VTBL), P)
+                token = ctypes.c_int64()
+                if com_call(wv, 7, [P, P], [handler.as_ptr(), ctypes.byref(token)]) != S_OK:
+                    win.host_app.record_failure("SMB 导航事件注册失败")
 
             # Navigate（传入 URL；token 在 URL hash 内）
             nhr = com_call(wv, SLOT_WV_NAVIGATE, [W], [win.url])
@@ -573,6 +685,17 @@ class ShellWindow(wn.NativeWindow):
                 return 0
             return super().handle_message(hwnd, msg, wparam, lparam)
 
+        if msg == WM_UI_SMB_PROMPT:
+            if not self.is_aux:
+                try:
+                    self.host_app.run_smb_desktop_action(hwnd, int(lparam))
+                except Exception:
+                    self.host_app.record_failure("SMB native prompt failed")
+            return 0
+
+        if msg == 0x0006 and not self.is_aux and (int(wparam) & 0xffff) == 0:  # WM_ACTIVATE/WA_INACTIVE
+            self.host_app.clear_smb_desktop_action()
+
         if msg == WM_UI_INVOKE:
             self.host_app.run_invoke(int(lparam))
             return 0
@@ -658,7 +781,9 @@ class _Interval(host.TimerHandle):
 class NativeHost(host.HostApp):
     """ctypes 直宿主系统 WebView2 的窗口宿主。"""
 
-    def __init__(self, data_dir, loader_path=None, debug=False):
+    def __init__(self, data_dir, loader_path=None, debug=False, *, smb_panel_provider=None, smb_panel_closed=None):
+        self._smb_panel_provider = smb_panel_provider
+        self._smb_panel_closed = smb_panel_closed
         self.data_dir = os.path.abspath(data_dir)
         self.debug = bool(debug)
         self.failures = []
@@ -709,6 +834,8 @@ class NativeHost(host.HostApp):
         # ui_invoke
         self._invoke_seq = 0
         self._invoke_pending = {}
+        self._smb_prompt_permits = EphemeralPromptPermits()
+        self._smb_prompt_action = OneDesktopPrompt()
 
         # timers
         self._timer_seq = 7000
@@ -743,6 +870,8 @@ class NativeHost(host.HostApp):
             self.shutdown()
 
     def shutdown(self):
+        self._smb_prompt_permits.close()
+        self._smb_prompt_action.clear()
         if self._env:
             wc.com_release(self._env)
             self._env = 0
@@ -751,6 +880,71 @@ class NativeHost(host.HostApp):
             self._co_inited = False
 
     # -- UI 线程 marshal -----------------------------------------------------
+
+    def post_desktop_action(self, callback):
+        # Internal callback path only. Never an HTTP or WebView bridge action.
+        return self._smb_prompt_action.offer(self.main_hwnd,
+            wn.user32.GetForegroundWindow(), callback,
+            lambda hwnd, token: wn.user32.PostMessageW(hwnd, WM_UI_SMB_PROMPT, 0, token))
+
+    def run_smb_desktop_action(self, hwnd, token):
+        if threading_get_ident() != self._ui_tid:
+            return False
+        return self._smb_prompt_action.dispatch(hwnd, self.main_hwnd,
+            wn.user32.GetForegroundWindow(), token)
+
+    def clear_smb_desktop_action(self):
+        self._smb_prompt_permits.clear()
+        self._smb_prompt_action.clear()
+
+    def request_smb_add_from_native_input(self, address, *, approved_for, show_form):
+        from tvd_smb_native_add import NativeAddStatus, offer_native_smb_add
+
+        if threading_get_ident() != self._ui_tid:
+            return NativeAddStatus.FOREGROUND_REQUIRED
+        hwnd = self.main_hwnd
+        if not hwnd or wn.user32.GetForegroundWindow() != hwnd:
+            return NativeAddStatus.FOREGROUND_REQUIRED
+        return offer_native_smb_add(self,address,approved_for=approved_for,show_form=show_form)
+
+    def open_smb_panel(self, *, direct_target=None, language="zh-CN", theme="dark"):
+        if threading_get_ident() != self._ui_tid:
+            return False
+        hwnd = self.main_hwnd
+        if not hwnd or wn.user32.GetForegroundWindow() != hwnd:
+            return False
+        if getattr(self, "_smb_dialog_open", False):
+            return False
+        from tvd_smb_add_panel import show_native_panel
+        self._smb_dialog_open = True
+        try:
+            show_native_panel(
+                hwnd,
+                getattr(self, "_smb_panel_provider", None),
+                direct_target=direct_target, language=language, theme=theme,
+            )
+            return True
+        finally:
+            self._smb_dialog_open = False
+            changed = getattr(self, "_smb_panel_closed", None)
+            if callable(changed):
+                try: changed()
+                except Exception: pass
+
+    def request_smb_from_native_click(self, scope, show_prompt):
+        if threading_get_ident() != self._ui_tid:
+            return False
+        hwnd = self.main_hwnd
+        if not hwnd or wn.user32.GetForegroundWindow() != hwnd:
+            return False
+        ref = self._smb_prompt_permits.issue_from_foreground(scope, foreground=True)
+        if ref is None:
+            return False
+        posted = offer_smb_prompt(host=self, permits=self._smb_prompt_permits, scope=scope,
+            permit_ref=ref, show_prompt=show_prompt)
+        if not posted:
+            self._smb_prompt_permits.revoke(scope, ref)
+        return posted
 
     def ui_invoke(self, fn):
         if threading_get_ident() == self._ui_tid:

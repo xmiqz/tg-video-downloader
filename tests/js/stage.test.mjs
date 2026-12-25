@@ -4,6 +4,10 @@
 // ============================================================
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setLanguage } from "../../web/js/i18n.js";
+// These fixtures assert the Chinese strings, not the host OS locale.
+test.beforeEach(() => setLanguage("zh-CN"));
+test.afterEach(() => setLanguage("system"));
 
 import {
   STAGE_PHASES, STAGE_EDGES, stageLayout, sampleCubicPath,
@@ -357,7 +361,7 @@ test("三档布局的 viewBox 与宿主宽高比一致（覆盖层百分比对�
   const tablet = stageLayout({ tablet: true, concurrency: 4 });
   assert.deepEqual(desktop.viewBox, [0, 0, 940, 380]);
   assert.deepEqual(compact.viewBox, [0, 0, 460, 470]);
-  assert.deepEqual(mobile.viewBox, [0, 0, 420, 640]);
+  assert.deepEqual(mobile.viewBox, [0, 0, 420, 458]);
   assert.deepEqual(tablet.viewBox, [0, 0, 940, 380]);
   assert.equal(tablet.tablet, true);
   assert.equal(tablet.compact, false);
@@ -547,5 +551,42 @@ test("单条视频完成补飞磁盘，历史完成不回放", () => {
   const flier = host.querySelectorAll(".xian-stage-flier")[0];
   const x = Number(/translate\(([0-9.]+)/.exec(flier.getAttribute("transform") || "")[1]);
   assert.ok(x > 600, "落点应在右侧本地磁盘节点，实际 x=" + x);
+  api.destroy();
+});
+
+test("焦点没有实际速度时不借其他任务的速度起飞，恢复时手机也能沿原线前进", () => {
+  const { host, win, api } = stageFixture({ layout: { concurrency: 4, mobile: true } });
+  const make = (focusSpeed) => scene({ speed: 8000000, focusSpeed, busy: true });
+  assert.equal(api.update(make(0)).flights, 0);
+  assert.equal(win.pending(), 0);
+  assert.equal(api.update(make(2000000)).flights, 1);
+  const flier = host.querySelector(".xian-stage-flier");
+  win.step(0);
+  const start = flier.getAttribute("transform");
+  win.step(200);
+  assert.notEqual(flier.getAttribute("transform"), start);
+  assert.equal(api.update(make(0)).flights, 0);
+  assert.equal(win.pending(), 0);
+  api.destroy();
+});
+
+test("重绘舞台把数据流绑定到每项任务，与焦点无关", () => {
+  const { host, api } = stageFixture({ routeMap: true });
+  const receiving = [
+    { task_id: "left", title: "北海", phase: "downloading", transferSpeed: 3000000 },
+    { task_id: "right", title: "涌流", phase: "downloading", transferSpeed: 900000 },
+    { task_id: "hold", title: "限流", phase: "flood_wait", transferSpeed: 999999 },
+  ];
+  function rows() {
+    return Object.fromEntries(host.querySelectorAll(".xian-stage-task-item").map((row) => [
+      row.getAttribute("data-task-id"), row.getAttribute("data-stream"),
+    ]));
+  }
+  api.update(scene({ tasks: receiving, focusId: "left" }));
+  assert.deepEqual(rows(), { left: "on", right: "on", hold: "off" });
+  api.update(scene({ tasks: receiving, focusId: "hold" }));
+  assert.deepEqual(rows(), { left: "on", right: "on", hold: "off" });
+  api.update(scene({ tasks: [receiving[0]], focusId: "left" }));
+  assert.deepEqual(rows(), { left: "on" });
   api.destroy();
 });

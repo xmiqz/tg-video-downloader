@@ -808,10 +808,19 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
 /* 浏览器目录选择器：服务端受限目录浏览，不弹原生窗口 */
 .ed-folder-modal {
   width: min(680px, 94vw);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   display: flex;
   flex-direction: column;
   gap: 12px;
   overflow: hidden;
+}
+.ed-folder-modal > .modal-head,
+.ed-folder-modal > .modal-sub,
+.ed-folder-modal > .ed-folder-roots,
+.ed-folder-modal > .ed-folder-location,
+.ed-folder-modal > .ed-folder-actions {
+  flex: none;
 }
 .ed-folder-roots,
 .ed-folder-location,
@@ -829,9 +838,11 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
   font-size: 12px;
 }
 .ed-folder-list {
-  min-height: 220px;
-  max-height: min(48vh, 420px);
+  flex: 1 1 220px;
+  min-height: clamp(64px, 18vh, 180px);
+  max-height: none;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 6px;
   border: 1px solid rgba(255,255,255,.12);
   border-radius: var(--r-md);
@@ -849,16 +860,35 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
   color: var(--ink);
   text-align: left;
 }
-.ed-folder-row:hover,
-.ed-folder-row:focus-visible {
+.ed-folder-row:hover {
   background: rgba(255,255,255,.10);
   border-color: rgba(255,255,255,.18);
-  outline: none;
+}
+.ed-folder-row:focus-visible {
+  background: rgba(255,255,255,.14);
+  border-color: rgba(150,170,255,.72);
+  outline: 2px solid var(--color-primary, #7593ff);
+  outline-offset: -2px;
+}
+.ed-folder-modal .btn:focus-visible,
+.ed-folder-modal .icon-btn:focus-visible,
+.ed-folder-modal input:focus-visible {
+  outline: 2px solid var(--color-primary, #7593ff);
+  outline-offset: 2px;
+}
+.ed-folder-modal .icon-btn:focus-visible {
+  transform: none;
 }
 .ed-folder-row .folder-ico {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  display: block;
+  overflow: visible;
   color: #ffcf70;
-  font-size: 18px;
-  line-height: 1;
+}
+.ed-folder-row .folder-ico path {
+  fill: currentColor;
 }
 .ed-folder-row .folder-name {
   min-width: 0;
@@ -871,8 +901,23 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
   color: var(--ink-mute);
   text-align: center;
 }
+.ed-folder-empty.is-error { color: #ff9aa5; }
 .ed-folder-status { min-height: 18px; margin: 0; }
+.ed-folder-status[data-state="error"] { color: #ff9aa5; }
+.ed-folder-status[data-state="ok"] { color: #6fe2b8; }
 .ed-folder-actions { justify-content: flex-end; }
+.ed-folder-actions .btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+  transform: none;
+}
+:root[data-theme="light"] .ed-folder-empty.is-error,
+:root[data-theme="light"] .ed-folder-status[data-state="error"] {
+  color: #b4233a;
+}
+:root[data-theme="light"] .ed-folder-status[data-state="ok"] {
+  color: #166b4a;
+}
 :root[data-theme="wallpaper"] .ed-folder-list {
   background: rgba(8,11,22,.28);
   border-color: var(--wp-field-edge);
@@ -1753,12 +1798,17 @@ body.liquid .sheet { position: fixed; }
   }
   .ed-folder-modal {
     width: 96vw;
-    max-height: 92vh;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     padding: 16px;
   }
   .ed-folder-location { align-items: stretch; }
   .ed-folder-location .btn { min-height: 40px; }
-  .ed-folder-list { min-height: 180px; max-height: 46vh; }
+  .ed-folder-list {
+    flex-basis: 160px;
+    min-height: clamp(64px, 18vh, 160px);
+    max-height: none;
+  }
   .ed-folder-row { min-height: 44px; }
   .ed-folder-actions .btn { flex: 1; min-height: 44px; }
   .ed-settings .check-line {
@@ -1816,9 +1866,9 @@ body.liquid .sheet { position: fixed; }
     font-size: 12px;
     color: var(--ink-dim);
   }
-  .ed-row td.c-dur::before  { content: "时长 "; }
-  .ed-row td.c-date::before { content: "日期 "; }
-  .ed-row td.c-size::before { content: "大小 "; }
+  .ed-row td.c-dur::before { content: attr(data-label) " "; }
+  .ed-row td.c-date::before { content: attr(data-label) " "; }
+  .ed-row td.c-size::before { content: attr(data-label) " "; }
   .ed-row td.c-st { margin: 6px 0; }
   .ed-row td.c-act { display: flex; gap: 8px; margin-top: 8px; }
   .ed-row td.c-act .mini-action {
@@ -1832,6 +1882,29 @@ body.liquid .sheet { position: fixed; }
   .ed-detail-row td:first-child { display: none; }
   .bulk-bar { flex-wrap: wrap; }
   .bulk-bar .btn { flex: 1 1 40%; min-height: 44px; }
+}
+
+@media (max-height: 520px) {
+  .ed-folder-modal {
+    gap: 8px;
+    padding: 12px 16px;
+    max-height: calc(100vh - 12px);
+    max-height: calc(100dvh - 12px);
+  }
+  .ed-folder-roots {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .ed-folder-roots .btn { flex: 0 0 auto; }
+  .ed-folder-list {
+    flex-basis: 56px;
+    min-height: 56px;
+  }
+  .ed-folder-location,
+  .ed-folder-actions {
+    flex: none;
+  }
 }
 
 /* ---------- 2.3 智能重命名（高级）：命名前后预览 / 勾选控制 / 还原多选 ---------- */
@@ -2103,3 +2176,94 @@ body.liquid .sheet { position: fixed; }
 :root[data-theme="wallpaper"] .ed-detail-label {
   color: var(--ink-mute);
 }
+
+/* Standalone editor: separate disclosure, selection and write actions. */
+.editor-app .ed-rename { padding: 0 14px; max-height: 52vh; }
+.ed-rn-disclosure { display: flex; align-items: center; gap: 10px; width: 100%;
+  min-height: 42px; padding: 6px 0; border: 0; background: transparent;
+  color: var(--color-text-strong, var(--ink)); text-align: start; cursor: pointer; font: inherit; }
+.ed-rn-title { font-weight: 650; flex: none; }
+.ed-rn-intro { color: var(--color-text-muted, var(--ink-mute)); font-size: 12px; }
+.ed-rn-chevron { margin-inline-start: auto; flex: none; transition: transform .2s ease; }
+.ed-rn-disclosure[aria-expanded="true"] .ed-rn-chevron { transform: rotate(180deg); }
+.ed-rn-disclosure:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; border-radius: 8px; }
+.ed-rn-panel { border-top: 1px solid var(--color-border); }
+.ed-rn-acts { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px;
+  margin: 8px 0 0; align-items: center; }
+.ed-rn-mode, .ed-rn-selection, .ed-rn-actions { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.ed-rn-actions { justify-content: flex-end; }
+.ed-rn-mode { padding: 2px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--tvg-glass-control-bg); }
+.editor-app .ed-rn-mode label { position: relative; cursor: pointer; min-height: 0; margin: 0; }
+.ed-rn-mode span { display: block; padding: 5px 8px; border-radius: 999px; white-space: nowrap; font-size: 12px; }
+.ed-rn-mode input[type="radio"] { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); opacity: 0; }
+.ed-rn-mode input:checked + span { background: var(--color-surface-raise); color: var(--color-text-strong); }
+.ed-rn-mode input:focus-visible + span { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.ed-rn-panel .ed-rn-note { display: block; margin: 7px 0 0; line-height: 1.4; }
+#ed2-rn-rows { margin: 6px 0 9px; }
+.rn-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.45fr) 66px;
+  padding: 4px 0; border-top: 1px solid var(--color-border); }
+.rn-before { font-size: 12px; }
+.rn-state { text-align: end; }
+@media (max-width: 767.98px) {
+  .editor-app .ed-rename { padding-inline: 10px; max-height: 62vh; }
+  .ed-rn-disclosure { gap: 7px; min-height: 40px; }
+  .ed-rn-acts { grid-template-columns: minmax(0, 1fr) auto; }
+  .ed-rn-mode { justify-self: start; }
+  .ed-rn-actions { grid-column: 1 / -1; }
+  .ed-rn-acts .btn { min-height: 36px; padding-inline: 8px; }
+  .rn-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; }
+  .rn-state { grid-column: 3; grid-row: 1; }
+  .rn-input { grid-column: 2 / -1; grid-row: 2; min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) { .ed-rn-chevron { transition: none; } }
+
+#ed2-order{background:var(--raw-solid);color:var(--color-text);min-height:40px;border-radius:14px;padding:8px 12px;} #ed2-order option{background:var(--raw-solid);color:var(--color-text);}
+
+/* Localized editor: preserve full action/label and status at desktop widths.
+   Narrow/mobile layout maintains its existing wrapping behavior. */
+@media (min-width: 900px) {
+  :root[lang="en"] .ed-field.narrow { width: 112px; }
+  :root[lang="ja"] .ed-table .c-st { width: 118px; }
+  :root[lang="ja"] .ed-table .st-badge { white-space: nowrap; }
+}
+
+.ed2-paging{display:flex;align-items:center;gap:8px;white-space:nowrap;} .ed2-paging[hidden]{display:none;} .ed2-paging button:disabled{opacity:.45;pointer-events:none;}
+
+/* QA6: standalone editor reflow; do not inherit sidebar nav direction. */
+.editor-toolbar { flex-wrap: wrap; }
+.editor-toolbar .search-box.grow { flex: 1 1 220px; min-width: min(220px,100%); }
+.ed2-paging { flex: 0 0 auto; flex-direction: row; align-items: center; }
+.ed2-paging button { flex: 0 0 auto; }
+@media (min-width: 768px) {
+  .editor-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .ed-task-info { flex: none; min-width: 0; }
+  .ed-meta { flex-wrap: wrap; }
+  .ed-settings { flex: none; flex-wrap: wrap; min-width: 0; gap: 8px 12px; }
+  .ed-settings .ed-field:first-child { flex: 1 1 360px; min-width: 0; }
+  .ed-settings .path-row { min-width: 0; }
+  .ed-settings .path-row input { width: 0; flex: 1 1 120px; min-width: 120px; }
+  .ed-settings .path-row button { flex: 0 0 auto; }
+}
+@media (max-width: 767.98px) {
+  .editor-toolbar .search-box.grow { flex: 1 1 100%; min-width: 0; max-width: none; }
+  .editor-toolbar .ed2-paging { flex: 1 1 100%; justify-content: space-between; }
+}
+
+/* QA7: localized card metadata; reserve a real message column at tablet widths. */
+@media (max-width: 767.98px) {
+  .ed-row td.c-dur,.ed-row td.c-date,.ed-row td.c-size { width: auto; max-width: 100%; overflow-wrap: anywhere; }
+}
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .ed-table .c-check { width: 32px; }
+  .ed-table .c-name { width: 16%; }
+  .ed-table .c-dur { width: 62px; }
+  .ed-table .c-date { width: 84px; }
+  .ed-table .c-size { width: 64px; }
+  .ed-table .c-st, :root[lang="ja"] .ed-table .c-st { width: 104px; }
+  .ed-table .c-act { width: 118px; }
+  .ed-table thead th, .ed-row td { padding-inline: 6px; }
+  .ed-table thead th { overflow-wrap: anywhere; }
+  .ed-table .st-badge { white-space: nowrap; padding-inline: 5px; }
+  .ed-row .mini-action { padding-inline: 5px; }
+}
+.ed-detail-text { overflow-wrap: anywhere; }

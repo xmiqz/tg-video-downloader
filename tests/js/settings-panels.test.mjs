@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { t } from "../../web/js/i18n.js";
 
 function mkNode(tag) {
   const node = {
@@ -124,10 +125,13 @@ test("task import reports partial persistence outcomes in the UI", async () => {
   const block = src.slice(start, src.indexOf("\n}", start) + 2);
   assert.match(block, /r\s*&&\s*r\.partial/,
     "部分成功必须有独立 UI 分支");
-  assert.match(block, /部分导入/,
+  assert.match(block, /t\("stTpPartialTitle"\)/,
     "部分成功必须显示明确提示");
-  assert.match(block, /仍有 .* 个任务保留/,
+  assert.match(block, /panelLocale\(panel.statusLine, "stTpPartial", r.count\)/,
     "必须告知用户仍保留的任务数量");
+  assert.match(t("stTpPartial", "zh-CN").replace("{0}", "7"), /仍有 7 个任务保留/);
+  assert.match(t("stTpPartial", "en").replace("{0}", "7"), /7 tasks retained/);
+  assert.match(t("stTpPartial", "ja").replace("{0}", "7"), /7/);
   assert.match(block, /panel\.listWrap\.hidden = true/,
     "必须要求重新打开列表以刷新实际任务");
 });

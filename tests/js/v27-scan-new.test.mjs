@@ -2,12 +2,13 @@
 // 编辑页独立「追加扫描」。纯源码/纯函数断言，不引入 DOM 测试依赖。
 import test from "node:test";
 import assert from "node:assert/strict";
+import { t } from "../../web/js/i18n.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  countInTask, defaultSelection, mergeScanParams,
+  buildStartDownloadArguments, countInTask, defaultSelection, mergeScanParams,
 } from "../../web/js/views/new.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -23,7 +24,10 @@ test("tasks scan-new prefills the new-download view without append or polling", 
   assert.match(fn, /r\.busy/);
   assert.doesNotMatch(fn, /scan_append/);
   assert.doesNotMatch(fn, /job_status/);
-  assert.equal((js.match(/text:\s*local\("扫新"\)[\s\S]{0,160}scanNewTask\(/g) || []).length, 2);
+  assert.equal((js.match(/text: translateUi\("skydiveUi8"\)/g) || []).length, 2);
+  assert.equal(t("skydiveUi8", "zh-CN"), "扫新");
+  assert.equal(t("skydiveUi8", "en"), "Scan for new items");
+  assert.match(t("skydiveUi8", "ja"), /新着/);
 });
 
 test("new view consumes prefill once and clears the window handoff", () => {
@@ -70,10 +74,15 @@ test("in_task rows are not selected by default but stay clickable", () => {
 
   const js = read("web/js/views/new.js");
   assert.match(js, /class: "nw-row" \+ \(it\.in_task \? " is-in-task" : ""\)/);
-  assert.match(js, /text: tr\("已在任务",/);
+  assert.match(js, /text: t\("qaUi2_47"\)/);
+  assert.equal(t("qaUi2_47", "zh-CN"), "已在任务");
+  assert.equal(t("qaUi2_47", "en"), "Already in task");
   assert.match(js, /onclick: function \(\) \{ toggleVideo\(k\); \}/);
   assert.match(js, /selected = new Set\(defaultSelection\(previewData\.items\)\)/);
-  assert.match(js, /tr\("已跳过 ".*\+ skipped \+ tr\(" 条已在任务"/);
+  assert.match(js, /t\("scanAlreadySkipped"\)\.replace\("\{0\}", skipped\)/);
+  assert.match(t("scanAlreadySkipped", "zh-CN").replace("{0}", "7"), /已跳过 7 条已在任务/);
+  assert.equal(t("scanAlreadySkipped", "en").replace("{0}", "7"), "Skipped 7 items already in tasks");
+  assert.match(t("scanAlreadySkipped", "ja").replace("{0}", "7"), /7 件/);
 
   const onSearchItems = js.slice(
     js.indexOf("function onSearchItems("),
@@ -82,33 +91,42 @@ test("in_task rows are not selected by default but stay clickable", () => {
     "新到达行必须保持手动勾选语义，不得自动加入 selected");
 });
 
-test("start_download carries scan as the ninth argument only in scan flow", () => {
+test("start_download keeps scan in the ninth slot and reserves SMB for tenth", () => {
   const js = read("web/js/views/new.js");
-  const call = js.slice(js.indexOf("api.start_download("), js.indexOf("} catch (e) {", js.indexOf("api.start_download(")));
-  assert.match(call, /scanFlow \? \{/);
-  assert.match(call, /token: scanFlow\.token/);
-  assert.match(call, /task_id: scanFlow\.taskId/);
-  assert.match(call, /base_title: scanFlow\.baseTitle/);
-  assert.match(call, /scan_date: scanFlow\.scanDate/);
-  assert.match(call, /folder: scanFlow\.folder/);
-  assert.match(call, /params: Object\.assign\(\{\}, previewData\.params \|\| \{\}\)/,
+  assert.match(js, /token: scanFlow\.token/);
+  assert.match(js, /task_id: scanFlow\.taskId/);
+  assert.match(js, /base_title: scanFlow\.baseTitle/);
+  assert.match(js, /scan_date: scanFlow\.scanDate/);
+  assert.match(js, /folder: scanFlow\.folder/);
+  assert.match(js, /params: Object\.assign\(\{\}, previewData\.params \|\| \{\}\)/,
     "scan 必须携带完整搜索参数副本供后端建任务");
-  assert.match(call, /: undefined\)/);
+  const args = buildStartDownloadArguments({
+    channel: "channel", title: "title", keys: [], parallel: 2,
+    scan: { token: "token" },
+  });
+  assert.equal(args.length, 9);
+  assert.deepEqual(args[8], { token: "token" });
+  assert.deepEqual(buildStartDownloadArguments({
+    channel: "channel", title: "title", keys: [], parallel: 2,
+  })[8], null);
+  assert.match(js, /api\.start_download\(\.\.\.args\)/);
   assert.match(js, /skipped_in_task/);
-  assert.match(js, /已创建新任务/);
+  assert.match(js, /toast\("success", t\("scanNewTaskCreated"\)/);
+  assert.equal(t("scanNewTaskCreated", "zh-CN"), "已创建新任务");
+  assert.equal(t("scanNewTaskCreated", "en"), "New task created");
 
-  const doStart = js.slice(js.indexOf("async function doStart()"));
+  const doStart = js.slice(js.indexOf("async function doStart("));
   const catchBranch = doStart.slice(
     doStart.indexOf("} catch (e) {"),
     doStart.indexOf("if (!r || !r.ok)"));
-  assert.match(catchBranch, /releaseScanFlow\(\)/,
-    "start_download 异常时后端可能已释放锁，前端必须同步清理失效 token");
+  assert.match(catchBranch, /releaseLockedScan\(batch\)/,
+    "start_download 异常时只能释放点击时锁定批次的 token");
   const failedBranch = doStart.slice(
     doStart.indexOf("if (!r || !r.ok) {"),
     doStart.indexOf("restoreBtn(); // 成功路径"));
-  assert.match(failedBranch, /toast\("error", r\.error \|\| tr\("开始下载失败",/);
-  assert.match(failedBranch, /releaseScanFlow\(\)/,
-    "start_download 失败时后端可能已释放锁，前端必须同步清理失效 token");
+  assert.match(failedBranch, /toast\("error", \(r && r\.error\) \|\| "开始下载失败"\)/);
+  assert.match(failedBranch, /releaseLockedScan\(batch\)/,
+    "start_download 失败时只能释放点击时锁定批次的 token");
 });
 
 test("both editors expose the separate append scan action", () => {

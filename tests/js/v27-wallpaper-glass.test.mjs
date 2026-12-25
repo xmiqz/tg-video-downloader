@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 
 const ROOT = new URL("../../", import.meta.url);
 const read = (name) => readFileSync(new URL(name, ROOT), "utf8");
-const CSS = read("web/css/glass-system.css");
+const CSS = read("web/css/glass-system.css").replace(/\r\n/g, "\n");
 const ROUTER = read("web/js/router.js");
 const TASKEDIT = read("web/js/taskedit.js");
 

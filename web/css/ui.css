@@ -221,6 +221,11 @@ html.liquid .u-toast {
   border-radius: var(--sheet-radius);
   transform: translate3d(0, 16px, 0) scale(.97); /* modal pop 进入（对齐旧壳 .modal pop 语义 style.css:715；16px=4px 栅格 4 倍，.97 缩放比视觉常量） */
 }
+.u-overlay[data-origin="trigger"][data-form="modal"] .u-overlay-panel {
+  /* JS 以未变换的面板布局框计算触发控件中心，关闭时沿同一点收回。 */
+  transform-origin: var(--u-overlay-origin-x, 50%) var(--u-overlay-origin-y, 50%);
+  transform: translate3d(0, 12px, 0) scale(.84);
+}
 .u-overlay.is-open .u-overlay-mask { opacity: 1; }
 .u-overlay.is-open .u-overlay-panel { transform: translate3d(0, 0, 0); }
 .u-overlay[data-form="modal"].is-open .u-overlay-panel {
@@ -330,7 +335,8 @@ html.liquid .u-toast {
   min-width: 0;
   font-weight: 600;
   line-height: 1.45;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .u-toast-pill {
   flex: none;
@@ -580,4 +586,5 @@ html.liquid .u-toast {
   .u-progress[data-determinate="false"] .u-progress-fill { animation: none; }
   .u-progress-fill { transition: none; }
   .u-toast.is-out { transition: none; }
+  .u-overlay-panel { transition: none; }
 }

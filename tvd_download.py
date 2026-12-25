@@ -9,6 +9,7 @@ from telethon.errors import FileReferenceExpiredError, FloodPremiumWaitError, Fl
 import taskport
 from tvd_download_errors import DeterministicDownloadError
 from tvd_io import run_blocking
+from tvd_smb_delivery import SmbPublishReviewRequired
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class DownloadHooks:
     skip_error: type[Exception]
     flood_error: type[Exception] = FloodWaitError
     reference_error: type[Exception] = FileReferenceExpiredError
+    deliver_verified: Callable | None = None
 
 
 def _remove_download_artifacts(target):
@@ -61,6 +63,20 @@ def _finalize_download(target, item, state, hooks):
     if not hooks.write_metadata(target, identity, digest):
         raise OSError("已有身份记录与本次下载不匹配")
     return True
+
+
+async def _deliver_verified_download(target, item, state, hooks):
+    # Bound delivery comes only from a trusted startup route. The source here
+    # must already have the verified local task identity and content receipt.
+    try:
+        if await run_blocking(hooks.deliver_verified, target, item, state,
+                             return_on_cancel_if=lambda verified: verified is True) is True:
+            return "ok"
+    except SmbPublishReviewRequired:
+        return "fail", "SMB publish needs read-back before retry; verified local spool was kept."
+    except (OSError, ValueError, TypeError, DeterministicDownloadError):
+        pass
+    return "fail", "SMB delivery did not complete; verified local spool was kept."
 
 
 async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
@@ -92,6 +108,8 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
     meta_dir, meta_path = hooks.metadata_paths(target)
     if await run_blocking(os.path.lexists, target):
         if await hooks.existing_matches(target, item, state):
+            if hooks.deliver_verified is not None:
+                return await _deliver_verified_download(target, item, state, hooks)
             return "skip-exists"
         return (
             "fail",
@@ -188,6 +206,8 @@ async def download_one(client, item, target, ctl, state=None, *, policy, hooks):
                     "文件已下载并保留，但身份校验记录写入失败；"
                     f"请检查下载目录权限和磁盘空间（{type(exc).__name__}）。",
                 )
+            if hooks.deliver_verified is not None:
+                return await _deliver_verified_download(target, item, state, hooks)
             return "ok"
         except hooks.pause_error:
             # Downloads publish only completed staging files with no-replace.

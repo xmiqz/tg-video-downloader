@@ -123,3 +123,7 @@ See the [data, backup, and migration guide](docs/json-persistence.en.md).
 ## License and responsible use
 
 [MIT](LICENSE). Download only content you are authorized to access, and follow the [Telegram Terms of Service](https://telegram.org/tos) and applicable law.
+
+### 3.1 release candidate previews
+
+The RC introduces a redesigned task and download experience plus an optional Windows desktop SMB3 destination. In Settings, enter the server and share, confirm the address in the native dialog and connect. Select a saved share for a new download only when you intend to write to it. Removing a saved connection does not remove shared files. The stable Docker instructions below remain on the last stable release; use a separate test installation and an explicit RC tag for previews.
