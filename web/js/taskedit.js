@@ -1180,13 +1180,18 @@ function edApplyAppearance() {
       const root = document.documentElement;
       const body = document.body;
       const back = document.getElementById("sh-backdrop");
-      root.removeAttribute("data-theme");
-      root.removeAttribute("data-lum");
-      body.classList.remove("liquid");
-      if (back) {
-        back.style.backgroundImage = "";
-        back.removeAttribute("title");
+      const sameWallpaper = (mode === "bing" || mode === "wallpaper") && root.getAttribute("data-theme") === "wallpaper";
+      if (!sameWallpaper) {
+        root.removeAttribute("data-theme");
+        root.removeAttribute("data-lum");
+        _edLumUrl = "";
+        _edLumResolved = false;
+        if (back) {
+          back.style.backgroundImage = "";
+          back.removeAttribute("title");
+        }
       }
+      body.classList.remove("liquid");
       if (mode === "light") {
         root.setAttribute("data-theme", "light");
         return;
@@ -1248,16 +1253,14 @@ function edApplyBackdrop() {
 }
 
 let _edLumUrl = "";
+let _edLumResolved = false;
 const _edLumCanvas = document.createElement("canvas");
 _edLumCanvas.width = 12;
 _edLumCanvas.height = 8;
 
 function edSetLum(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) {
-    document.documentElement.removeAttribute("data-lum");
-    return false;
-  }
+  const n = value;
+  if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > 255) return false;
   if (n >= 140) document.documentElement.setAttribute("data-lum", "bright");
   else document.documentElement.setAttribute("data-lum", "dark");
   return true;
@@ -1270,6 +1273,7 @@ function edSampleLum(url) {
   if (!ctx) return;
   const img = new Image();
   img.onload = function () {
+    if (_edLumResolved || _edLumUrl !== url || document.documentElement.getAttribute("data-theme") !== "wallpaper") return;
     try {
       ctx.drawImage(img, 0, 0, _edLumCanvas.width, _edLumCanvas.height);
       const d = ctx.getImageData(0, 0, _edLumCanvas.width,
@@ -1278,7 +1282,7 @@ function edSampleLum(url) {
       for (let i = 0; i < d.length; i += 4) {
         sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
       }
-      edSetLum(sum / (d.length / 4));
+      _edLumResolved = edSetLum(sum / (d.length / 4));
     } catch (e) { /* canvas failure: keep the dark fallback */ }
   };
   img.src = url;
@@ -1287,13 +1291,23 @@ function edSampleLum(url) {
 window._setBackdrop = function (url, lum) {
   const back = document.getElementById("sh-backdrop");
   if (!back) return;
+  if (url && document.documentElement.getAttribute("data-theme") !== "wallpaper") return;
   back.style.backgroundImage = url ? 'url("' + url + '")' : "";
   if (!url) {
     document.documentElement.removeAttribute("data-lum");
     _edLumUrl = "";
+    _edLumResolved = false;
     return;
   }
-  if (!edSetLum(lum)) edSampleLum(url);
+  if (url === _edLumUrl && _edLumResolved) return;
+  if (url !== _edLumUrl) {
+    _edLumResolved = false;
+    document.documentElement.removeAttribute("data-lum");
+  }
+  if (edSetLum(lum)) {
+    _edLumUrl = url;
+    _edLumResolved = true;
+  } else edSampleLum(url);
 };
 
 window.addEventListener("storage", function (ev) {

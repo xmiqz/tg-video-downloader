@@ -146,14 +146,15 @@ test("v2.7 wallpaper-only overrides do not change other themes", () => {
   assert.ok(!/:root\.liquid body \.xian-stage-bay \{/.test(CSS));
 });
 
-test("v2.7 luminance threshold is one shared constant at 140 of 255", () => {
-  for (const [name, src] of [["router.js", ROUTER], ["taskedit.js", TASKEDIT]]) {
-    assert.match(src, /n?\s*>=\s*140\s*\)/, `${name} 缺少统一亮度阈值 140`);
-    assert.ok(!/>=\s*160/.test(src), `${name} 不应保留旧 160 阈值`);
-    assert.ok(!/<=\s*120/.test(src), `${name} 不应保留旧 120 滞后阈值`);
-  }
-  assert.match(ROUTER, /else de\.setAttribute\("data-lum", "dark"\)/,
-    "中间亮度也必须落在 bright/dark 分支，不能退回无 data-lum");
+test("v2.7 luminance threshold is one shared constant at 140 of 255", async () => {
+  const {wallpaperTone}=await import("../../web/js/wallpaper-material.js");
+  assert.equal(wallpaperTone(139.9),"dark");
+  assert.equal(wallpaperTone(140),"bright");
+  assert.equal(wallpaperTone(0),"dark");
+  assert.equal(wallpaperTone(255),"bright");
+  assert.equal(wallpaperTone(null),null);
+  assert.match(ROUTER,/const tone = wallpaperTone\(value\)/);
+  assert.match(TASKEDIT,/n\s*>=\s*140\s*\)/);
   assert.match(TASKEDIT, /else document\.documentElement\.setAttribute\("data-lum", "dark"\)/);
 });
 

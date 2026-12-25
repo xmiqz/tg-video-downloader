@@ -1,4 +1,4 @@
-import { installWallpaperMaterial } from "./wallpaper-material.js";
+import { installWallpaperMaterial, createWallpaperTone, wallpaperTone } from "./wallpaper-material.js";
 import { createOverlay } from "./ui/overlay.js";
 // ============================================================
 // router.js — T8 v2.2 新壳路由与响应式应用外壳（全版地基）
@@ -672,7 +672,7 @@ export async function boot() {
   lumCv.height = 8;
   const lumCtx = lumCv.getContext("2d", { willReadFrequently: true });
   let lumLast = 0;
-  function lumSample(url) {
+  function lumSample(url, complete) {
     try {
       const img = new Image();
       img.onload = function () {
@@ -683,14 +683,12 @@ export async function boot() {
           for (let i = 0; i < d.length; i += 4) {
             sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
           }
-          const lum = sum / (d.length / 4);
-          const de = doc.documentElement;
-          if (lum >= 140) de.setAttribute("data-lum", "bright");
-          else de.setAttribute("data-lum", "dark");
-        } catch (e) { /* canvas 读取失败维持现状 */ }
+          complete(sum / (d.length / 4));
+        } catch (e) { complete(null); }
       };
+      img.onerror = function () { complete(null); };
       img.src = url;
-    } catch (e) { /* 解码失败维持现状 */ }
+    } catch (e) { complete(null); }
   }
   // Both liquid and the daily-wallpaper theme put an arbitrary image behind
   // the text, so both need the same brightness switch. Liquid re-samples on a
@@ -702,14 +700,20 @@ export async function boot() {
     return de.classList.contains("liquid")
       || de.getAttribute("data-theme") === "wallpaper";
   }
-  function setLum(value) {
-    const lum = Number(value);
-    if (!Number.isFinite(lum)) return false;
+  function paintLum(tone) {
     const de = doc.documentElement;
-    if (lum >= 140) de.setAttribute("data-lum", "bright");
-    else de.setAttribute("data-lum", "dark");
+    if (!tone) { de.removeAttribute("data-lum"); return; }
+    if (de.getAttribute("data-lum") !== tone) de.setAttribute("data-lum", tone);
+  }
+  function setLum(value) {
+    const tone = wallpaperTone(value);
+    if (!tone) return false;
+    paintLum(tone);
     return true;
   }
+  const staticTone = createWallpaperTone({paint: paintLum, decode: lumSample});
+  let liquidGeneration = 0;
+  let lastWallpaperUrl = "";
   // 壁纸换图后卡片材质会留下「第一帧」的合成接缝：backdrop-filter 的模糊面
   // 仍按旧背景栅格化，卡片左缘会多出一条 10px 亮带，直到下一次重绘才消失
   // （用户实测：刷新一下就没、重启又有）。这里在壁纸图解码完成后，用两帧
@@ -749,40 +753,49 @@ export async function boot() {
         && !isWallpaperAsset) {
       return;
     }
-    backdropEl.style.backgroundImage = url ? 'url("' + url + '")' : "";
+    if (isWallpaperAsset && doc.documentElement.getAttribute("data-theme") !== "wallpaper") return;
+    const nextImage = url ? 'url("' + url + '")' : "";
+    if (backdropEl.style.backgroundImage !== nextImage) backdropEl.style.backgroundImage = nextImage;
     // The optical rim samples only the backdrop, never a snapshot of page text.
     // Use the same CSS-parsed image so it cannot drift after a wallpaper swap.
     const opticsImage = backdropEl.style.backgroundImage;
     if (opticsImage) root.style.setProperty("--sh-optical-source", opticsImage);
     else root.style.removeProperty("--sh-optical-source");
     if (isWallpaperAsset) {
-      repaintAfterImage(url);
+      ++liquidGeneration;
+      if (url !== lastWallpaperUrl) {
+        lastWallpaperUrl = url;
+        repaintAfterImage(url);
+      }
+      staticTone.select(url, backendLum);
       if (wallpaperMaterial) wallpaperMaterial(url);
-    } else if (wallpaperMaterial) {
-      wallpaperMaterial("");
-    }
-    if (!url || !themeNeedsLum()) {
-      doc.documentElement.removeAttribute("data-lum");
-      lumLastUrl = "";
       return;
     }
-    // The server can measure the final encoded image (including gamma and
-    // glass tint). Prefer that value; only older plain-string events fall
-    // back to canvas decoding in the page.
+    lastWallpaperUrl = "";
+    staticTone.reset();
+    if (wallpaperMaterial) wallpaperMaterial("");
+    if (!url || !themeNeedsLum()) {
+      ++liquidGeneration;
+      paintLum(null);
+      lumLastUrl = "";
+      lumLast = 0;
+      return;
+    }
+    // Liquid capture retains the previous valid color during throttling.
     if (setLum(backendLum)) {
+      ++liquidGeneration;
       lumLastUrl = url;
       lumLast = Date.now();
       return;
     }
-    // Never let a previous wallpaper's brightness classify a new image while
-    // its replacement is still being decoded.
-    doc.documentElement.removeAttribute("data-lum");
-    if (url === lumLastUrl) return;   // 壁纸是静态图，同一张不必重采
-    lumLastUrl = url;
     const now = Date.now();
-    if (now - lumLast < 1500) return;
+    if (url === lumLastUrl || now - lumLast < 1500) return;
+    lumLastUrl = url;
     lumLast = now;
-    lumSample(url);
+    const ticket = ++liquidGeneration;
+    lumSample(url, value => {
+      if (ticket === liquidGeneration && doc.documentElement.classList.contains("liquid")) setLum(value);
+    });
   };
 
   // 主题镜像（对齐 2.1 app.js:2551-2562 applyAppearance）：localStorage.appearance
@@ -800,7 +813,7 @@ export async function boot() {
     // Drop the previous image and luminance class before selecting the next
     // material. Bing -> liquid otherwise leaves the old wallpaper visible
     // until capture succeeds (and forever if capture never arrives).
-    doc.documentElement.removeAttribute("data-lum");
+    if (!sameMaterial) doc.documentElement.removeAttribute("data-lum");
     if (!sameMaterial) win._setBackdrop("");
     // wallpaper 主题沿用暗色令牌，data-theme 只用来选中壁纸图层
     doc.documentElement.setAttribute(

@@ -6,6 +6,48 @@ const smooth = (v, a, b) => Math.min(b, Math.max(a, v));
 const level = rgb => weights.reduce((sum, w, i) => sum + rgb[i] * w, 0);
 const quantile = (samples, p) => samples[Math.round((samples.length - 1) * p)];
 
+// A static picture has one foreground palette for its lifetime. Missing
+// metadata is not black; late image decodes cannot replace a newer picture.
+export function wallpaperTone(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 255
+    ? (value >= 140 ? "bright" : "dark") : null;
+}
+
+export function createWallpaperTone({paint, decode}) {
+  let current = "", resolved = null, pending = false, generation = 0;
+  function reset() {
+    ++generation;
+    current = "";
+    resolved = null;
+    pending = false;
+  }
+  function select(url, hint) {
+    const changed = current !== url;
+    if (changed) { reset(); current = url; }
+    if (!url) { paint(null); return; }
+    if (resolved) { paint(resolved); return; }
+    const candidate = wallpaperTone(hint);
+    if (candidate) {
+      ++generation;
+      resolved = candidate;
+      pending = false;
+      paint(candidate);
+      return;
+    }
+    if (pending) return;
+    if (changed) paint(null);
+    pending = true;
+    const ticket = ++generation;
+    decode(url, value => {
+      if (ticket !== generation || current !== url) return;
+      pending = false;
+      const sampled = wallpaperTone(value);
+      if (sampled) { resolved = sampled; paint(sampled); }
+    });
+  }
+  return {select, reset};
+}
+
 export function wallpaperGlass(samples, light, kind = "panel") {
   if (!samples.length) return null;
   const points = samples.map(level).sort((a, b) => a - b);

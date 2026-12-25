@@ -1109,7 +1109,7 @@ function applyAppearance(mode) {
     || (isBing && document.documentElement.getAttribute("data-theme") === "wallpaper");
   // Clear the previous backdrop before selecting the next material. Bing ->
   // liquid otherwise keeps the old photo and data-lum until capture succeeds.
-  document.documentElement.removeAttribute("data-lum");
+  if (!sameMaterial) document.documentElement.removeAttribute("data-lum");
   if (typeof window !== "undefined" &&
       typeof window._setBackdrop === "function") {
     if (!sameMaterial) window._setBackdrop("");
@@ -1475,7 +1475,7 @@ async function refreshWallpaper(force) {
     panelLocale(panel.statusLine, "stWpNone");
   } else {
     panelLocale(panel.statusLine, "stWpCurrent", cur.date || "—", cur.copyright ? " · " + cur.copyright : "", st.outdated && st.latest_date ? panelPhrase("stWpStale", st.latest_date) : "");
-    if (cur.file) setWallpaperImage(cur.file);
+    if (cur.file) setWallpaperImage(cur.file, cur.lum);
   }
   renderWallpaperHistory();
 }

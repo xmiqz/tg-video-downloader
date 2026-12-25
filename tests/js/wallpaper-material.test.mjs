@@ -52,3 +52,39 @@ test("static settings frost preserves both source axes with bounded pixel memory
   assert.equal(wallpaperFrostSize(0, 100), null);
   assert.deepEqual(wallpaperFrostSize(16384, 1), [240, 1]);
 });
+
+test("wallpaper tone never flips on duplicate status or missing luminance", async () => {
+  const { createWallpaperTone, wallpaperTone } = await import("../../web/js/wallpaper-material.js");
+  const paints=[], pending=[];
+  const tone=createWallpaperTone({paint:t=>paints.push(t),decode:(url,done)=>pending.push({url,done})});
+  for (const invalid of [null,undefined,"",false,"180",-1,256,NaN]) assert.equal(wallpaperTone(invalid),null);
+  tone.select("/wallpaper/snow.jpg",180);
+  tone.select("/wallpaper/snow.jpg",null);
+  tone.select("/wallpaper/snow.jpg",undefined);
+  tone.select("/wallpaper/snow.jpg",120);
+  assert.deepEqual(paints,["bright","bright","bright","bright"]);
+  assert.equal(pending.length,0);
+  tone.select("/wallpaper/night.jpg",null);
+  tone.select("/wallpaper/night.jpg",null);
+  assert.equal(pending.length,1);
+  tone.select("/wallpaper/snow2.jpg",200);
+  pending[0].done(25);
+  assert.equal(paints.at(-1),"bright");
+  tone.select("/wallpaper/dark2.jpg",null);
+  pending[1].done(25);
+  assert.equal(paints.at(-1),"dark");
+  tone.select("/wallpaper/dark2.jpg",null);
+  assert.equal(paints.at(-1),"dark");
+  assert.equal(pending.length,2);
+  tone.select("/wallpaper/stale.jpg",null);
+  tone.reset();
+  pending[2].done(210);
+  assert.equal(paints.at(-1),null);
+});
+
+test("settings refresh does not discard luminance metadata or clear same-material tone", () => {
+  const src=readFileSync(new URL("../../web/js/views/settings.js",import.meta.url),"utf8");
+  const router=readFileSync(new URL("../../web/js/router.js",import.meta.url),"utf8");
+  assert.match(src,/if \(cur\.file\) setWallpaperImage\(cur\.file, cur\.lum\)/);
+  for(const code of [src,router]) assert.match(code,/if \(!sameMaterial\) (?:doc|document)\.documentElement\.removeAttribute\("data-lum"\)/);
+});
