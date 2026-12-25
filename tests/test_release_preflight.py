@@ -183,3 +183,12 @@ def test_annotated_tag_resolves_to_tagged_commit(tmp_path):
     assert rp.resolve_commit("refs/tags/v2.5.2", cwd=repo) == tagged
     with pytest.raises(rp.PreflightError):
         rp.verify_same_commit("v2.5.2", tagged, head)
+
+
+def test_rc_branch_policy_preserves_stable_main():
+    assert rp.release_target_branch("v3.1.0-rc.1") == "release/3.1"
+    assert rp.release_target_branch("v3.2.1-rc.12") == "release/3.2"
+    assert rp.release_target_branch("v3.1.0") == "main"
+    assert rp.release_target_branch("v3.1.0-beta.1") == "main"
+    with pytest.raises(rp.PreflightError):
+        rp.release_target_branch("release/3.1")

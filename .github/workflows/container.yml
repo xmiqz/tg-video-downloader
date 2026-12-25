@@ -58,6 +58,7 @@ jobs:
       sha: ${{ steps.resolve.outputs.source_sha }}
       short_sha: ${{ steps.resolve.outputs.short_sha }}
       version: ${{ steps.version.outputs.version }}
+      branch: ${{ steps.version.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,16 +87,19 @@ jobs:
         run: |
           set -euo pipefail
           version=v0.0.0
+          branch=main
           if [[ "$PUBLISH" == true ]]; then
             version="${TAG:?missing release tag}"
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
-              echo "::error::manual publishing is only allowed from main"
+            branch="$(python3 -c 'import sys; from tools.release_preflight import release_target_branch; print(release_target_branch(sys.argv[1]))' "$version")"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != "refs/heads/$branch" ]]; then
+              echo "::error::manual publishing is only allowed from the matching release branch"
               exit 1
             fi
-            git merge-base --is-ancestor "$SOURCE" origin/main
+            git merge-base --is-ancestor "$SOURCE" "origin/$branch"
           fi
           python3 -m tools.container_release tags "$version" >/dev/null
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
       - name: Audit exact release source dependencies before publishing
         if: steps.resolve.outputs.publish == 'true'
@@ -227,7 +231,7 @@ jobs:
     if: >-
       needs.preflight.outputs.publish == 'true' &&
       ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true))
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', needs.preflight.outputs.branch) && inputs.publish == true))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:

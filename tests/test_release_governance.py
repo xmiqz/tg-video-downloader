@@ -142,7 +142,7 @@ def test_container_registry_write_is_isolated_and_explicit():
     assert jobs["rehearse"]["if"] == "needs.preflight.outputs.publish == 'false'"
     live = jobs["publish"]
     for requirement in ("needs.preflight.outputs.publish == 'true'", "refs/tags/v",
-                        "github.ref == 'refs/heads/main'", "inputs.publish == true"):
+                        "github.ref == format('refs/heads/{0}', needs.preflight.outputs.branch)", "inputs.publish == true"):
         assert requirement in live["if"]
     assert live["permissions"] == {"contents": "read", "packages": "write"}
     for job, data in jobs.items():

@@ -17,9 +17,9 @@ IDENTITIES = {name: "sha256:" + ch * 64
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_stable_tag_promotes_both_aliases_but_prerelease_does_not():
+def test_release_channels_promote_only_their_own_aliases():
     assert release_tags("v3.0.0") == ("v3.0.0", "stable", "latest")
-    assert release_tags("v3.0.0-rc.1") == ("v3.0.0-rc.1",)
+    assert release_tags("v3.0.0-rc.1") == ("v3.0.0-rc.1", "rc")
 
 
 @pytest.mark.parametrize("bad", ["main", "latest", "v3.0.0+build", "v3.0.0-", "v3.0.0-rc..1",

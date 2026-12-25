@@ -58,6 +58,14 @@ def is_release_tag(tag: str) -> bool:
     return bool(RELEASE_TAG_RE.match((tag or "").strip()))
 
 
+def release_target_branch(tag: str) -> str:
+    """Only release-candidate tags may use their dedicated release branch."""
+    if not is_release_tag(tag):
+        raise PreflightError("invalid release tag")
+    rc = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.[0-9]+-rc\.[0-9]+", tag)
+    return f"release/{rc.group(1)}.{rc.group(2)}" if rc else "main"
+
+
 def _truthy(value) -> bool:
     return str(value or "").strip().lower() == "true"
 
