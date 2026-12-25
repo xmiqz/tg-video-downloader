@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -47,7 +48,7 @@ class MemoryManagedTransport:
         assert policy.port == 445 and policy.minimum_dialect >= 0x0300
         assert policy.require_signing and policy.require_encryption
         assert not (policy.allow_implicit_auth or policy.allow_guest or policy.allow_redirects)
-        assert policy.max_attempts == 1 and cleanup_deadline - deadline == 2
+        assert policy.max_attempts == 1 and cleanup_deadline == deadline + 2.0
         self.actions.append(("dial", host, share))
         self.host, self.share = host, share
         self.dialect = 0x0311
@@ -104,6 +105,22 @@ def test_registry_uses_fresh_scope_and_owner_credential_lease(scratch):
     ]
     assert ("credentials", B) in fake.actions and ("dial", TWO.host, TWO.share) in fake.actions
     assert fake.actions.count("directory_closed") == fake.actions.count("disconnect") == 2
+    assert list(scratch.iterdir()) == []
+
+
+def test_cleanup_deadline_is_stable_at_floating_point_boundary(scratch, monkeypatch):
+    # Crossing a binary exponent boundary can round deadline + 2.0. The
+    # transport's deadline semantics are additive, not exact subtraction.
+    deadline = math.nextafter(64.0, -math.inf)
+    assert (deadline + 2.0) - deadline != 2.0
+    monkeypatch.setattr(transport.time, "monotonic",
+                        lambda: deadline - 8.0)
+    fake = MemoryManagedTransport(scratch)
+    registry = SmbDestinationRegistry([
+        {"id": A, "label": "First", "unc": ONE.unc},
+    ])
+    assert registry.probe(A, connector(fake)) is SmbProbeStatus.WRITABLE
+    assert fake.actions[-2:] == ["directory_closed", "disconnect"]
     assert list(scratch.iterdir()) == []
 
 
