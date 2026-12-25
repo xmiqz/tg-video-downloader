@@ -64,6 +64,26 @@ def test_bundle_is_json_roundtrippable(tmp_path):
     assert taskport.parse_bundle(json.loads(raw))
 
 
+def test_bundle_keeps_registered_rename_without_replacing_original(tmp_path):
+    source = task(status="pending")
+    source["items"][0]["rename"] = "registered.mp4"
+    bundle = taskport.build_bundle([source], "/data/downloads", keep_status=False)
+    parsed = taskport.parse_bundle(json.loads(json.dumps(bundle)))
+    imported = taskport.materialize(parsed, tmp_path, new_task_id=lambda: "NEW")
+    first, second = imported[0]["items"]
+    assert first["name"] == "a.mp4"
+    assert first["rename"] == "registered.mp4"
+    assert first["status"] == "pending"
+    assert "rename" not in second
+
+
+def test_bundle_rejects_non_filename_registered_rename():
+    bundle = taskport.build_bundle([task()], "/data/downloads")
+    bundle["tasks"][0]["items"][0]["rename"] = 123
+    with pytest.raises(ValueError):
+        taskport.parse_bundle(bundle)
+
+
 # ---------------------------------------------------------------- import
 def test_import_reanchors_folder_under_target_root(tmp_path):
     b = taskport.build_bundle([task()], "/data/downloads")

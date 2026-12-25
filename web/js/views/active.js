@@ -35,8 +35,12 @@
 
 import {
   el, createProgress, createSegmented, createToaster, createOverlay,
-  createSelectionController, createBottomActionBar,
+  createSelectionController,
 } from "../ui/index.js";
+import { t, activeLanguage } from "../i18n.js";
+import { activeText as tr, activeCount, activePhaseDetail } from "../active-locale.js";
+import { activeGroupOrder } from "./active-group-order.js";
+import { stageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
   attachEdgeBack, attachSwipeActions, attachFocusKeep, trayFromButtons,
@@ -128,8 +132,8 @@ export function overviewDetailText(states) {
 }
 
 // S3 标题副文案（app.js:1156-1157 逐字）
-export function overviewSubText(n) {
-  return n + " 个任务下载中，按任务分组显示";
+export function overviewSubText(n, language = "zh-CN") {
+  return activeCount("tasks", n, language);
 }
 
 // 账号显示名（与 settings.nameOf 同口径）：@username → first_name/name → 主号/小号。
@@ -160,6 +164,7 @@ function stageAccountsOf(list, usedIds, busyById) {
       name: accountNameOf(a),
       state: String(a.state || ""),
       busy: Number(busy[id] || 0),
+      ...(Number.isSafeInteger(a.session_dc) && a.session_dc > 0 ? { sessionDc: a.session_dc } : {}),
     });
   }
   // account_list can lag behind the task snapshot (or omit an alt session
@@ -219,6 +224,32 @@ function collectUsedAccounts(states) {
   return used;
 }
 
+// Derive source ownership only from assigned snapshot items, not the
+// configured preferred account or an assumed Telegram network location.
+export function stageSourceRows(states, accounts) {
+  const byId = new Map((accounts || []).map(a => [a.id, {
+    ...a, scopes: [], taskCount: 0, liveCount: 0,
+  }]));
+  const scopeNames = {channel: "频道", comment: "评论", comments: "评论", main: "频道", discuss: "评论", "频道": "频道", "评论": "评论"};
+  const observations = new Map();
+  for (const task of states || []) {
+    for (const item of (task && task.items) || []) {
+      if (!item) continue;
+      const id = item.acct && item.acct !== "auto" ? String(item.acct) : "";
+      if (!byId.has(id)) byId.set(id, {id, name: id ? "小号" : "未分派", scopes: [], taskCount: 0, liveCount: 0});
+      if (!observations.has(id)) observations.set(id, {scopes: new Set(), tasks: new Set(), liveCount: 0});
+      const o = observations.get(id);
+      if (scopeNames[item.src]) o.scopes.add(scopeNames[item.src]);
+      if (task.task_id) o.tasks.add(task.task_id);
+      if (item.status === "下载中") o.liveCount++;
+    }
+  }
+  return [...byId].map(([id,a]) => {
+    const o = observations.get(id);
+    return o ? {...a, scopes: [...o.scopes], taskCount: o.tasks.size, liveCount: o.liveCount} : a;
+  });
+}
+
 // S12 舞台场景（T66）：active_states 快照 + acct_hint → stage.update 单帧输入。
 // 纯函数零 DOM；只读快照字段，不查询、不推算后端进度。
 export function buildStageScene(states, focusId, hint, acctList) {
@@ -237,6 +268,7 @@ export function buildStageScene(states, focusId, hint, acctList) {
       title: s.title || "",
       phase: String(s.phase || ""),
       parallel: Number(s.parallel) || 0,
+      transferSpeed: Math.max(0, Number(s.agg_speed) || 0),
       task_total: Number(s.task_total) || 0,
       task_finished: Number(s.task_finished) || 0,
       counts: {
@@ -270,7 +302,8 @@ export function buildStageScene(states, focusId, hint, acctList) {
   let countdown = 0;
   if (focus && phase === "flood_wait") countdown = parseFloodWaitSeconds(focus);
   // acct_hint 先于快照到达时，按限流等待呈现，倒计时取快照 phase_detail 实数。
-  if (hint === "flood_wait" && (phase === "downloading" || phase === "fetching")) {
+  if (hint === "flood_wait" && !(focus && focus.transferSpeed > 0) &&
+      (phase === "downloading" || phase === "fetching")) {
     phase = "flood_wait";
     countdown = parseFloodWaitSeconds(focus || {});
   }
@@ -282,7 +315,9 @@ export function buildStageScene(states, focusId, hint, acctList) {
   }
   const LIVE = ["preparing", "disk_check", "reconciling", "fetching",
     "downloading", "refreshing"];
+  const stageAccounts = stageAccountsOf(acctList, collectUsedAccounts(arr), collectAccountBusy(arr));
   return {
+    sourceRows: stageSourceRows(arr, stageAccounts),
     phase: phase,
     itemStatus: itemStatus,
     pct: oc.pct,
@@ -293,6 +328,7 @@ export function buildStageScene(states, focusId, hint, acctList) {
     taskTotal: focus ? focus.task_total : 0,
     taskFinished: focus ? focus.task_finished : 0,
     speed: oc.speed,
+    focusSpeed: focus ? focus.transferSpeed : 0,
     parallel: focus ? focus.parallel : 0,
     busy: LIVE.indexOf(phase) >= 0,
     items: items,
@@ -302,14 +338,14 @@ export function buildStageScene(states, focusId, hint, acctList) {
     countdown: countdown,
     totalBytes: oc.totBytes,
     totalSize: oc.totSize,
-    accounts: stageAccountsOf(acctList, collectUsedAccounts(arr), collectAccountBusy(arr)),
+    accounts: stageAccounts,
   };
 }
 
 // S3 组头计数（app.js:1328-1329 逐字）
-export function groupStatText(s) {
+export function groupStatText(s, language = "zh-CN") {
   const x = s || {};
-  let text = (x.task_finished || 0) + "/" + (x.task_total || 0) + " 完成";
+  let text = (x.task_finished || 0) + "/" + (x.task_total || 0) + " " + tr("完成", language);
   if (Number(x.total_tot) > 0) {
     text += " · " + human(x.total_bytes) + " / " + human(x.total_tot);
   }
@@ -317,8 +353,8 @@ export function groupStatText(s) {
 }
 
 // S3 批量计数（app.js:1162-1163 逐字）
-export function selCountText(n) {
-  return "已选 " + n;
+export function selCountText(n, language = "zh-CN") {
+  return activeCount("selected", n, language);
 }
 
 // S3 批量移除确认文案（app.js:1556-1557 逐字；弹层正文原样含句号）
@@ -535,7 +571,7 @@ function humanSec(s) {
 // 属性选择器值转义（app.js:1090 qAttr）
 function qAttr(v) { return String(v).replace(/["\\]/g, "\\$&"); }
 // 恢复跳过按钮文案（app.js:63 resumeSkipLabel）
-const resumeSkipLabel = (n) => "恢复跳过 " + n + " 个";
+const resumeSkipLabel = (n) => activeCount("skipped", n);
 // 导航（T12 同款路由探针优先/降级 hash）
 function navigate(p, opts) {
   if (typeof window !== "undefined" && window.__t8router && typeof window.__t8router.navigate === "function") {
@@ -571,7 +607,9 @@ function createPendingOps() {
     if (!node || node.dataset.busy !== "1") return;
     node.classList.remove("is-busy");
     node.disabled = false;
-    if (node.dataset.oldText !== undefined) node.textContent = node.dataset.oldText;
+    if (node.classList.contains("ac-action") && node.dataset.action) {
+      node.replaceChildren(activeActionGlyph(node.dataset.action));
+    } else if (node.dataset.oldText !== undefined) node.textContent = node.dataset.oldText;
     delete node.dataset.busy;
     delete node.dataset.oldText;
   }
@@ -628,7 +666,6 @@ let refs = null;
 let pendingOps = createPendingOps();
 let sel = null;              // createSelectionController 实例（mount 时建）
 let desktopBulkBtns = null;  // 桌面批量条按钮 map（key->button）
-let bottomBar = null;        // createBottomActionBar（手机悬浮）
 let toaster = null;
 let overlayAbort = null;     // 中止确认弹层（createOverlay）
 let overlayRemove = null;    // 批量移除确认弹层
@@ -647,9 +684,12 @@ let refreshBusy = false;          // refreshActive 防重入
 let rollPct = null;               // T64 总览百分比滚动器（mount 建）
 let rollSpeed = null;             // T64 总速度滚动器
 let rollEta = null;               // T64 剩余时间滚动器
+let stageFxResizeTimer = 0;
 let stageApi = null;              // T66 舞台实例（onLeave 暂停共享 rAF）
 let stageFocusId = "";            // 舞台主任务（点队列条切换，不跳页）
 let stageDisk = null;             // 保存位置剩余空间 {free,total}（30s 缓存）
+let stageDiskKey = "";
+let stageDiskRequest = 0;
 let stageDiskAt = 0;              // 上次 disk_space 成功时刻
 const STAGE_DISK_TTL_MS = 30000;  // 磁盘读数节流：每次轮询都打 RPC 会白耗一帧
 let stageCollapsed = false;       // UI 偏好：localStorage 记忆，不写任务数据
@@ -723,8 +763,8 @@ export function mount() {
     cached = el("div", { class: "vw-active" }, [
       el("div", { class: "u-empty", role: "status" }, [
         el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "⚠" }),
-        el("h3", { class: "u-empty-title", text: "下载中视图暂不可用" }),
-        el("p", { class: "u-empty-hint", text: "视图初始化失败，可刷新页面重试。" }),
+        el("h3", { class: "u-empty-title", text: tr("下载中视图暂不可用") }),
+        el("p", { class: "u-empty-hint", text: tr("视图初始化失败，可刷新页面重试。") }),
       ]),
     ]);
   }
@@ -751,6 +791,10 @@ export function mount() {
 
 export function onEnter() {
   if (!cached || !refs) return;
+  if (stageApi) {
+    stageApi.setLayout(stageLayoutFor());
+    applyStageFx(false);
+  }
   bindEvents();
   startPoll();
   // 首进补拉 + 账号数据源初拉（T52 账号限速提示/组头选号数据）
@@ -761,6 +805,7 @@ export function onEnter() {
 export function onLeave() {
   // ①停轮询（clearTimeout + 停拍标志；在途 pollOnce 由 stopped 门自行收敛）
   pollStopped = true;
+  if (stageFxResizeTimer) { clearTimeout(stageFxResizeTimer); stageFxResizeTimer = 0; }
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = 0; }
   // ②清一次性补拉 timer 全集
   for (const t of Array.from(deferTimers)) { clearTimeout(t); deferTimers.delete(t); }
@@ -781,7 +826,6 @@ export function onLeave() {
   // ⑦未决确认弹层收起 + 底部条隐藏（常驻实例不销毁，重进即用）
   if (overlayAbort && overlayAbort.isOpen()) overlayAbort.close("leave");
   if (overlayRemove && overlayRemove.isOpen()) overlayRemove.close("leave");
-  if (bottomBar) bottomBar.hide();
   // ⑧PTR 态复位
   ptr = { touching: false, startY: 0, top: 0, dy: 0, firing: false };
   setPtrUI(null);
@@ -820,7 +864,15 @@ function bindEvents() {
     }),
     // T66：视口跨档时切舞台结构（不重建实例、不重放跃迁）
     resize: addWin("resize", function () {
-      if (stageApi && typeof stageApi.setLayout === "function") stageApi.setLayout(stageLayoutFor());
+      if (!stageApi) return;
+      stageApi.setLayout(stageLayoutFor());
+      // Avoid tearing down/recreating the route overlay repeatedly as the
+      // window hovers just around a layout breakpoint.
+      clearTimeout(stageFxResizeTimer);
+      stageFxResizeTimer = setTimeout(() => {
+        stageFxResizeTimer = 0;
+        applyStageFx(true);
+      }, 180);
     }),
   };
   // PTR（手机）：监听挂视图根节点（不污染 window；随 keep-alive 存续）
@@ -875,21 +927,21 @@ function buildDom() {
   const root = el("div", { class: "vw-active" });
 
   // —— 页头（index.html:132-140 承接；标题+副标题+选择/全选入口）——
-  const sub = el("p", { class: "ac-sub", text: "实时监控所有下载进度，点击任意任务查看消息详情" }); // index.html:135
+  const sub = el("p", { class: "ac-sub", text: tr("实时监控所有下载进度，点击任意任务查看消息详情") }); // index.html:135
   // 2.1 空态页头口径（index.html head-actions 静态提示）：无任务只显提示，
   // 选择/全选隐藏（hidden 初始即藏，refreshActive 按数据翻显）。
-  const bulkHint = el("span", { class: "ac-sub", text: "勾选卡片可批量操作" });
+  const bulkHint = el("span", { class: "ac-sub", text: tr("勾选卡片可批量操作") });
   const selectBtn = el("button", {
     class: "u-btn u-btn--ghost ac-select-btn", type: "button",
-    text: "选择", "aria-pressed": "false", hidden: true, onclick: toggleSelectMode,
+    text: tr("选择"), "aria-pressed": "false", hidden: true, onclick: toggleSelectMode,
   });
   const selAllBtn = el("button", {
     class: "u-btn u-btn--ghost", type: "button",
-    text: "全选", disabled: true, hidden: true, onclick: function () { selectAllToggle(); },
+    text: tr("全选"), disabled: true, hidden: true, onclick: function () { selectAllToggle(); },
   });
   root.append(el("header", { class: "ac-head" }, [
     el("div", { class: "ac-head-main" }, [
-      el("h2", { text: "下载中" }),
+      el("h2", { text: tr("下载中") }),
       sub,
     ]),
     el("div", { class: "ac-head-actions" }, [bulkHint, selAllBtn, selectBtn]),
@@ -898,7 +950,7 @@ function buildDom() {
   // —— 断网 banner（行为需求 §6：navigator.onLine + RPC 异常可见）——
   const offlineBar = el("div", { class: "ac-offline", role: "status", hidden: true },
     [el("span", { class: "ac-offline-dot", "aria-hidden": "true" }),
-     el("span", { text: "网络连接不可用，正在等待恢复…恢复后将自动刷新" })]);
+     el("span", { text: tr("网络连接不可用，正在等待恢复…恢复后将自动刷新") })]);
 
   // —— acct_hint 限速提示行（app.js:3544-3561 同源文案；可关闭）——
   const hintTextEl = el("span", { class: "ac-hint-text", text: "" });
@@ -916,7 +968,7 @@ function buildDom() {
   const stagePanel = el("div", { class: "ac-stage-panel" }, [stageHost]);
   const prog = createProgress({ determinate: true, value: 0 });
   const bandPct = el("span", { class: "ac-stage-pct", text: "0%" });
-  const bandPhase = el("span", { class: "ac-stage-phase", text: "暂无进行中任务" });
+  const bandPhase = el("span", { class: "ac-stage-phase", text: tr("暂无进行中任务") });
   const bandCountdown = el("span", { class: "ac-stage-countdown", text: "" });
   const bandCounts = el("span", { class: "ac-stage-counts", text: "" });
   const bandSize = el("span", { class: "ac-stage-size", text: "", hidden: true });
@@ -928,14 +980,14 @@ function buildDom() {
   const bandTasks = el("div", { class: "ac-band-tasks", hidden: true });
   stageFoldBtn = el("button", {
     class: "ac-stage-fold", type: "button", "aria-expanded": "true",
-    text: "收起舞台", onclick: toggleStageFold,
+    text: tr("收起舞台"), onclick: toggleStageFold,
   });
   const overview = el("div", { class: "ac-overview", hidden: true }, [
     stagePanel,
     el("div", { class: "ac-stage-band" }, [
       el("span", { class: "ac-stage-prog" }, [prog.el]),
       el("span", { class: "ac-stage-pct-wrap" }, [
-        el("span", { class: "ac-stage-pct-label", text: "总体进度" }), bandPct,
+        el("span", { class: "ac-stage-pct-label", text: tr("总体进度") }), bandPct,
       ]),
       bandPhase,
       bandCountdown,
@@ -973,14 +1025,14 @@ function buildDom() {
   ]);
 
   // —— PTR 下拉刷新指示（行为需求 §5 本波基本实现）——
-  const ptrText = el("span", { text: "下拉刷新" });
+  const ptrText = el("span", { text: tr("下拉刷新") });
   const ptrBar = el("div", { class: "ac-ptr", "aria-live": "polite", hidden: true }, [ptrText]);
 
   // —— 桌面批量条（index.html:142-149 承接；手机由 bottom bar 接管）——
-  const bulkCount = el("span", { class: "ac-bulk-count", text: selCountText(0) });
+  const bulkCount = el("span", { class: "ac-bulk-count", text: selCountText(0, activeLanguage()) });
   const mkBulkBtn = (key, cls, labelText) => el("button", {
     class: "u-btn u-btn--" + cls + " u-btn--md", type: "button",
-    dataset: { bulk: key }, text: labelText,
+    dataset: { bulk: key }, text: tr(labelText),
     onclick: function () { onBulkAction(key); },
   });
   const bulkBtnEls = {
@@ -990,27 +1042,27 @@ function buildDom() {
     remove: mkBulkBtn("remove", "danger", "移除"),
   };
   const bulkClearBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--md", type: "button", text: "取消选择",
+    class: "u-btn u-btn--ghost u-btn--md ac-bulk-clear", type: "button", text: tr("取消选择"),
     onclick: function () { if (sel) { sel.exit(); } },
   });
   desktopBulkBtns = bulkBtnEls;
-  const bulkBar = el("div", { class: "ac-bulk", role: "toolbar", "aria-label": "批量操作", hidden: true }, [
+  const bulkBar = el("div", { class: "ac-bulk", role: "toolbar", "aria-label": tr("批量操作"), hidden: true }, [
     bulkCount, bulkBtnEls.resume, bulkBtnEls.pause, bulkBtnEls.skip, bulkBtnEls.remove, bulkClearBtn,
   ]);
 
   // —— 组列表 / 空态（index.html:171-177）——
-  const list = el("div", { class: "ac-list", "aria-label": "下载任务分组" });
+  const list = el("div", { class: "ac-list ac-stream", "aria-label": tr("下载任务分组") });
   const empty = el("div", { class: "u-empty", role: "status", hidden: true }, [
     el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "🫧" }),       // index.html:173
-    el("h3", { class: "u-empty-title", text: "当前没有进行中的下载" }),          // index.html:174
-    el("p", { class: "u-empty-hint", text: "到「新建下载」选择频道与视频开始" }), // index.html:175
+    el("h3", { class: "u-empty-title", text: tr("当前没有进行中的下载") }),          // index.html:174
+    el("p", { class: "u-empty-hint", text: tr("到「新建下载」选择频道与视频开始") }), // index.html:175
     el("button", {
-      class: "u-btn u-btn--primary", type: "button", text: "去新建",
+      class: "u-btn u-btn--primary", type: "button", text: tr("去新建"),
       onclick: function () { navigate("/new"); },                                  // index.html:176 switchView("new")
     }),
   ]);
 
-  root.append(offlineBar, hintBar, overview, fetchBar, ptrBar, bulkBar, list, empty);
+  root.append(offlineBar, hintBar, overview, bulkBar, fetchBar, ptrBar, list, empty);
 
   // —— 选择控制器 + 底部动作条（手机悬浮；与桌面条解耦联动）——
   sel = createSelectionController({
@@ -1022,34 +1074,15 @@ function buildDom() {
     ],
     onChange: syncSelUI,
   });
-  bottomBar = createBottomActionBar({
-    countLabel: selCountText,
-    hidden: true,
-    ariaLabel: "批量操作",
-    actions: [
-      { key: "resume", label: "开始", primary: true },
-      { key: "pause", label: "暂停" },
-      { key: "skip", label: "跳过" },
-      { key: "remove", label: "移除", danger: true },
-    ],
-    onAction: onBulkAction,
-  });
-  document.body.append(bottomBar.el);
-  // 底部条取消选择补充槽（对齐旧壳批量条「取消选择」index.html:148）
-  const barCancel = el("button", {
-    class: "u-btn u-btn--ghost u-btn--md", type: "button", text: "取消选择",
-    onclick: function () { if (sel) sel.exit(); },
-  });
-  bottomBar.el.append(barCancel);
 
   // —— 确认弹层（createOverlay 承接旧 confirm；文案逐字）——
   overlayAbort = createOverlay({
-    title: "中止任务",
+    title: tr("中止任务"),
     ariaLabel: "确认中止任务",
     content: abortConfirmText(),
     actions: [
-      { key: "cancel", label: "取消" },
-      { key: "ok", label: "中止任务", danger: true },
+      { key: "cancel", label: tr("取消") },
+      { key: "ok", label: tr("中止任务"), danger: true },
     ],
     onAction: function (key) {
       if (key !== "ok") return;
@@ -1059,12 +1092,12 @@ function buildDom() {
   });
   document.body.append(overlayAbort.el);
   overlayRemove = createOverlay({
-    title: "移除条目",
-    ariaLabel: "确认移除条目",
+    title: tr("移除条目"),
+    ariaLabel: tr("确认移除条目"),
     content: removeConfirmText(0),
     actions: [
-      { key: "cancel", label: "取消" },
-      { key: "ok", label: "移除", danger: true },
+      { key: "cancel", label: tr("取消") },
+      { key: "ok", label: tr("移除"), danger: true },
     ],
     onAction: function (key) {
       if (key !== "ok") return;
@@ -1091,7 +1124,8 @@ function buildDom() {
   // T66 舞台实例：只由 refreshStage 喂帧；onTaskSelect 切主任务（不跳页）
   try {
     stageApi = createStage(stageHost, Object.assign(stageLayoutFor(), {
-      doc: document, win: window, onTaskSelect: selectStageTask,
+      doc: document, win: window, onTaskSelect: selectStageTask, routeMap: true, relay: true,
+      relayEffects: !stageEffectsReduced(stageViewportProfile(window.innerWidth)),
     }));
   } catch (e) {
     stageApi = null;                          // 构造失败只是不显示舞台
@@ -1105,13 +1139,17 @@ function buildDom() {
 // ============================================================
 const STAGE_FOLD_KEY = "tgdl.active.stage.folded";
 
+function applyStageFx(refresh) {
+  const profile = stageViewportProfile(window.innerWidth);
+  if (stageApi && stageApi.setRelayEffects(!stageEffectsReduced(profile)) && refresh) refreshStage();
+}
+
 // 分档只按视口宽度（结构档位），并发数交给场景里的 parallel 驱动槽位。
 // 640–1023 用 tablet：桌面三列几何 + 队列换行到舱内下方（舞台高落 260–320）。
 function stageLayoutFor() {
   const w = (typeof window !== "undefined" && Number(window.innerWidth)) || 1024;
-  if (w < 640) return { mobile: true, compact: false, tablet: false, concurrency: 4 };
-  if (w < 1024) return { mobile: false, compact: false, tablet: true, concurrency: 4 };
-  return { mobile: false, compact: false, tablet: false, concurrency: 4 };
+  const profile = stageViewportProfile(w);
+  return { mobile: profile === "mobile", compact: false, tablet: profile === "tablet", concurrency: 4 };
 }
 
 function readStageFold() {
@@ -1135,7 +1173,7 @@ function applyStageFold(on, persist) {
   }
   if (refs && refs.stagePanel) refs.stagePanel.hidden = stageCollapsed;
   if (stageFoldBtn) {
-    stageFoldBtn.textContent = stageCollapsed ? "展开舞台" : "收起舞台";
+    stageFoldBtn.textContent = tr(stageCollapsed ? "展开舞台" : "收起舞台");
     stageFoldBtn.setAttribute("aria-expanded", stageCollapsed ? "false" : "true");
   }
   if (stageCollapsed) {
@@ -1143,7 +1181,7 @@ function applyStageFold(on, persist) {
     // 收起后仍要立刻刷新状态带（含「每任务胶囊」），但不重新驱舞台（避免 rAF 复启）
     const scene = buildStageScene(lastStates, stageFocusId, hintReason, accounts);
     if (scene.focusId) stageFocusId = scene.focusId;
-    if (stageDisk) scene.disk = stageDisk;
+    if (scene.focusId && stageDiskKey === scene.focusId && stageDisk) scene.disk = stageDisk;
     syncStageBand(scene);
   } else {
     refreshStage();
@@ -1165,25 +1203,41 @@ function refreshStage() {
   if (!refs || !stageApi) return;
   const scene = buildStageScene(lastStates, stageFocusId, hintReason, accounts);
   if (scene.focusId) stageFocusId = scene.focusId;
-  if (stageDisk) scene.disk = stageDisk;
+  if (scene.focusId && stageDiskKey === scene.focusId && stageDisk) scene.disk = stageDisk;
   stageApi.update(scene);
   syncStageBand(scene);
+  refreshDiskSpace(scene.focusId);
 }
 
 // 保存位置剩余空间：30s 节流；读不到就不显示（不阻塞刷新主链、不弹错）。
-async function refreshDiskSpace() {
-  const now = Date.now();
-  if (stageDisk && now - stageDiskAt < STAGE_DISK_TTL_MS) return;
-  try {
-    const info = await window.pywebview.api.disk_space();
-    const free = info && Number(info.free);
-    if (info && info.ok !== false && Number.isFinite(free) && free > 0) {
-      stageDisk = { free: free, total: Number(info.total) || 0 };
-      stageDiskAt = now;
-    }
-  } catch (e) {
-    // 磁盘读数失败只是少一行字，主链继续走。
+async function refreshDiskSpace(taskId) {
+  const key = String(taskId || "");
+  if (key !== stageDiskKey) {
+    stageDiskKey = key;
+    stageDiskAt = 0;
+    stageDisk = null;
+    ++stageDiskRequest;
   }
+  const now = Date.now();
+  if (!key || now - stageDiskAt < STAGE_DISK_TTL_MS) return;
+  stageDiskAt = now;
+  const request = ++stageDiskRequest;
+  let value;
+  try {
+    const info = await window.pywebview.api.disk_space(key);
+    const a = info && info.ok === true && info.scope === "task";
+    const metric = k => a && typeof info[k] === "number" && Number.isFinite(info[k]) && info[k] >= 0 ? info[k] : null;
+    value = {
+      scope: "task", available: a === true, free: metric("free"), total: metric("total"), used: metric("used"),
+      writable: a && typeof info.writable === "boolean" ? info.writable : null,
+      writeBps: metric("write_bps"), simulated: a && info.simulated === true,
+    };
+  } catch (e) {
+    value = { scope: "task", available: null };
+  }
+  if (request !== stageDiskRequest || key !== stageFocusId) return;
+  stageDisk = value;
+  refreshStage();
 }
 
 function syncStageBand(scene) {
@@ -1193,11 +1247,11 @@ function syncStageBand(scene) {
   const copy = stagePhaseCopy(s.phase, s);
   const countdown = Math.max(0, Number(s.countdown) || 0);
   if (refs.bandCounts) {
-    refs.bandCounts.textContent = "完成 " + Math.max(0, Number(c.done) || 0) +
-      " · 跳过 " + Math.max(0, Number(c.skip) || 0) +
-      " · 失败 " + Math.max(0, Number(c.fail) || 0) +
-      " · 进行 " + Math.max(0, Number(c.active) || 0) +
-      " · 暂停 " + Math.max(0, Number(c.paused) || 0);
+    refs.bandCounts.textContent = tr("完成") + " " + Math.max(0, Number(c.done) || 0) +
+      " · " + tr("跳过") + " " + Math.max(0, Number(c.skip) || 0) +
+      " · " + tr("失败") + " " + Math.max(0, Number(c.fail) || 0) +
+      " · " + tr("进行") + " " + Math.max(0, Number(c.active) || 0) +
+      " · " + tr("暂停") + " " + Math.max(0, Number(c.paused) || 0);
   }
   if (refs.bandSize) {
     const totalSize = Math.max(0, Number(s.totalSize) || 0);
@@ -1256,7 +1310,7 @@ function syncStageBand(scene) {
         if (tasks.length > shown.length) {
           refs.bandTasks.appendChild(el("span", {
             class: "ac-band-task-more",
-            text: "另有 " + (tasks.length - shown.length) + " 个",
+            text: activeCount("hiddenTasks", tasks.length - shown.length),
           }));
         }
       }
@@ -1287,7 +1341,6 @@ async function refreshActive(snapshotStates) {
     refreshBusy = false;
   }
   setOffline(false);
-  refreshDiskSpace();                       // 不 await：读盘慢也不拖主链，下一帧带上读数
   if (!Array.isArray(states)) states = [];
   lastStates = states;
 
@@ -1300,7 +1353,7 @@ async function refreshActive(snapshotStates) {
     refreshStage();                         // 清舞台/状态带（无任务不产帧）
     // 空态收口（app.js:1112-1119）：清选择/隐藏概览与批量/清列表/显示空态
     selectionSetKeys([]);
-    wrapSelClear(false);                    // app.js:1113 activeSel.clear()
+    wrapSelClear(true);
     refs.empty.hidden = false;
     refs.overview.hidden = true;
     refs.fetchBar.hidden = true;
@@ -1308,16 +1361,15 @@ async function refreshActive(snapshotStates) {
     refs.selectBtn.hidden = true;
     refs.selAllBtn.hidden = true;
     refs.bulkHint.hidden = false;
-    refs.sub.textContent = "实时监控所有下载进度，点击任意任务查看消息详情";
+    refs.sub.textContent = tr("实时监控所有下载进度，点击任意任务查看消息详情");
     clearGroups();
     syncSelUI(sel.state);
     return;
   }
   refs.empty.hidden = true;
   refs.overview.hidden = false;
-  // 有任务：翻显选择/全选，收起静态提示（2.1 有任务页头含批量入口）
+  // 全选入口仅由 syncSelUI 按当前选择状态显示。
   refs.selectBtn.hidden = false;
-  refs.selAllBtn.hidden = false;
   refs.bulkHint.hidden = true;
 
   // 总览（app.js:1123-1157）；T64 读数走 620ms 四段缓出滚动
@@ -1331,7 +1383,7 @@ async function refreshActive(snapshotStates) {
     rollEta.stop();                       // speed 0 → "--"（app.js:1152-1153）
     refs.bandEta.textContent = "--";
   }
-  refs.sub.textContent = overviewSubText(states.length);
+  refs.sub.textContent = overviewSubText(states.length, activeLanguage());
   // T66：三张统计卡的读数并入状态带，舞台只由同一快照喂帧
   refreshStage();
 
@@ -1376,8 +1428,11 @@ function syncGroups(states) {
       refs.list.append(g);
     }
     // 组头（app.js:1327-1331；title/计数字段每拍同文不重写）
-    setTextSafely(g.querySelector(".ac-gname"), s.title || "任务");
-    setTextSafely(g.querySelector(".ac-gstat"), groupStatText(s));
+    const groupName = g.querySelector(".ac-gname");
+    const groupTitle = s.title || "任务";
+    setTextSafely(groupName, groupTitle);
+    if (groupName.title !== groupTitle) groupName.title = groupTitle;
+    setTextSafely(g.querySelector(".ac-gstat"), groupStatText(s, activeLanguage()));
     // 「任务 N」只随条目数刷新；展开态由 aria-expanded 保留（不重建组头）
     setTextSafely(g.querySelector(".ac-gfold"),
       "任务 " + (Array.isArray(s.items) ? s.items.length : 0));
@@ -1431,43 +1486,99 @@ function groupByGid(gid) {
   return refs.list.querySelector('.ac-group[data-gid="' + qAttr(gid) + '"]');
 }
 
+export function groupSelectionState(keys, selected) {
+  let count = 0;
+  for (const key of keys) if (selected.has(key)) count++;
+  return count === 0 ? "false" : count === keys.length ? "true" : "mixed";
+}
+
+function groupKeys(group) {
+  return Array.from(group.querySelectorAll(".ac-card"), card => card.dataset.ck);
+}
+
+const groupSortMode = new Map();
+const activeSortModes = ["original", "name-asc", "name-desc", "date-asc", "date-desc", "size-asc", "size-desc"];
+function activeSortCopy() {
+  const locale = String(activeLanguage()).split("-")[0];
+  return ({
+    zh: ["组内排序", "原顺序", "文件名 ↑", "文件名 ↓", "消息日期 ↑", "消息日期 ↓", "文件大小 ↑", "文件大小 ↓"],
+    ja: ["グループ内の並べ替え", "元の順序", "ファイル名 ↑", "ファイル名 ↓", "メッセージ日付 ↑", "メッセージ日付 ↓", "ファイルサイズ ↑", "ファイルサイズ ↓"],
+    en: ["Sort videos in group", "Original order", "File name ↑", "File name ↓", "Message date ↑", "Message date ↓", "File size ↑", "File size ↓"],
+  })[locale] || ["Sort videos in group", "Original order", "File name ↑", "File name ↓", "Message date ↑", "Message date ↓", "File size ↑", "File size ↓"];
+}
 function buildGroup(gid) {
+  const groupCheck = el("button", {
+    class: "ac-group-check", type: "button", role: "checkbox",
+    "aria-checked": "false", "aria-label": t("activeGroup"), hidden: true,
+    onclick(ev) {
+      ev.stopPropagation();
+      if (!sel?.state.active) return;
+      const keys = groupKeys(g);
+      const clear = groupSelectionState(keys, selSelected) === "true";
+      for (const key of keys) {
+        if (clear) selSelected.delete(key);
+        else selSelected.add(key);
+      }
+      sel.replaceSelected(selSelected);
+    },
+  });
   const gAbort = el("button", {
     class: "u-btn u-btn--danger u-btn--md ac-gabort", type: "button",
-    text: "中止任务",                                                        // app.js:1322
+    text: tr("中止任务"), "aria-label": tr("中止任务"), "data-short-label": tr("中止"),     // app.js:1322
     onclick: function (ev) { ev.stopPropagation(); askAbort(gid, [gAbort]); },
   });
   // 组折叠（桌面 + 手机通用）：头部 chevron，收起的组隐藏卡片列表。
   const gToggle = el("button", {
-    class: "ac-gtoggle", type: "button", "aria-expanded": "true", text: "▾",
-    "aria-label": "收起或展开该任务", title: "收起/展开该任务",
+    class: "ac-gtoggle", type: "button", "aria-expanded": "true",
+    "aria-label": tr("收起或展开该任务"), title: tr("收起/展开该任务"),
     onclick: function (ev) { ev.stopPropagation(); toggleGroupFold(gid); },
   });
   // 任务级暂停/继续：整组按条目批量 item_action，不打断其它任务。
   const gPause = el("button", {
     class: "u-btn u-btn--ghost u-btn--md ac-gpause", type: "button",
-    text: "暂停", disabled: true,
+    text: tr("暂停"), disabled: true,
     onclick: function (ev) { ev.stopPropagation(); groupPauseToggle(gid, gPause); },
   });
   const gBody = el("div", { class: "ac-gbody" });
+  const [sortLabel, ...sortOptions] = activeSortCopy();
+  const gSort = el("select", { class: "u-btn u-btn--ghost u-btn--md ac-group-sort", "aria-label": sortLabel, title: sortLabel },
+    activeSortModes.map((mode, index) => el("option", { value: mode, text: sortOptions[index] })));
+  gSort.value = groupSortMode.get(gid) || "original";
+  gSort.addEventListener("click", ev => ev.stopPropagation());
+  gSort.addEventListener("change", ev => {
+    ev.stopPropagation();
+    const mode = activeSortModes.includes(gSort.value) ? gSort.value : "original";
+    groupSortMode.delete(gid);
+    if (mode !== "original") {
+      groupSortMode.set(gid, mode);
+      if (groupSortMode.size > 128) groupSortMode.delete(groupSortMode.keys().next().value);
+    }
+    const live = findGroupState(gid);
+    if (live) syncCards(gBody, live);
+  });
   // 「任务 N」只作计数标签（组折叠入口在 gToggle；旧按钮的开关目标并不在 DOM 里）。
   const gFold = el("span", { class: "ac-gfold", text: "任务 0" });
   const g = el("div", { class: "ac-group", dataset: { gid: gid } }, [
     el("div", { class: "ac-group-head" }, [
       el("div", { class: "ac-gtitle" }, [
-        gToggle,
         el("span", { class: "ac-gname", text: "" }),
-        el("span", { class: "ac-gstat", text: "" }),
-        gFold,
+        el("div", { class: "ac-group-summary" }, [
+          groupCheck,
+          el("span", { class: "ac-gstat", text: "" }),
+          el("span", { class: "ac-phase", dataset: { phase: "" } }, [
+            el("span", { class: "ac-phase-dot", "aria-hidden": "true" }),
+            el("span", { class: "ac-phase-text", text: "" }),
+            el("span", { class: "ac-phase-idx", text: "", hidden: true }),
+          ]),
+          gFold,
+        ]),
       ]),
-      el("span", { class: "ac-phase", dataset: { phase: "" } }, [
-        el("span", { class: "ac-phase-dot", "aria-hidden": "true" }),
-        el("span", { class: "ac-phase-text", text: "" }),
-        el("span", { class: "ac-phase-idx", text: "", hidden: true }),
+      gToggle,
+      el("div", { class: "ac-stream-toolbar" }, [
+        el("div", { class: "ac-stream-controls", role: "group", "aria-label": tr("任务操作") }, [
+          gSort, el("div", { class: "ac-acct", dataset: { acctTid: gid } }), gPause, gAbort,
+        ]),
       ]),
-      el("div", { class: "ac-acct", dataset: { acctTid: gid } }),
-      gPause,
-      gAbort,
     ]),
     el("div", {
       class: "ac-health", role: "status", hidden: true, "data-tone": "warn",
@@ -1485,7 +1596,6 @@ function applyGroupFold(g) {
   g.classList.toggle("is-collapsed", on);
   const t = g.querySelector(".ac-gtoggle");
   if (t) {
-    t.textContent = on ? "▸" : "▾";
     t.setAttribute("aria-expanded", on ? "false" : "true");
   }
 }
@@ -1513,7 +1623,7 @@ function syncGroupPause(g, s) {
   const btn = g && g.querySelector(".ac-gpause");
   if (!btn || btn.dataset.busy === "1") return;      // 忙态由 PendingOps 接管
   const st = groupPauseState(s);
-  const label = st.mode === "resume" ? "继续" : "暂停";
+  const label = tr(st.mode === "resume" ? "继续" : "暂停");
   btn.dataset.mode = st.mode;
   if (btn.textContent !== label) btn.textContent = label;
   btn.disabled = !st.enabled;
@@ -1569,6 +1679,7 @@ function updateGroupPhaseEl(g, phase, text, index, total) {
   const pe = g.querySelector(".ac-phase");
   if (!pe) return;
   if (pe.getAttribute("data-phase") !== phase) pe.setAttribute("data-phase", phase);
+  text = activePhaseDetail(phase, text);
   const txt = pe.querySelector(".ac-phase-text");
   if (txt && txt.textContent !== text) txt.textContent = text;
   const idx = pe.querySelector(".ac-phase-idx");
@@ -1584,36 +1695,53 @@ function updateGroupPhaseEl(g, phase, text, index, total) {
 }
 
 function syncCards(body, s) {
-  const items = Array.isArray(s.items) ? s.items : [];
+  const backend = Array.isArray(s.items) ? s.items : [];
+  const gid = String(s.task_id);
+  const items = activeGroupOrder(backend, groupSortMode.get(gid), activeLanguage());
+  const prior = new Map(Array.from(body.querySelectorAll(".ac-card"), card => [card.dataset.ck, card]));
   const live = new Set();
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i] || {};
+  const ordered = [];
+  const previousFocus = document.activeElement;
+  for (const it of items) {
+    if (!it) continue;
     const ck = cardKeyOf(s.task_id, it.src, it.mid);
+    if (live.has(ck)) continue;
     live.add(ck);
-    let card = body.querySelector('.ac-card[data-ck="' + qAttr(ck) + '"]');
-    if (!card) {
-      card = buildCard(s.task_id, it, ck);
-      body.append(card);   // 首拍建齐，顺序与 items 一致（app.js:1440）
-    }
+    const card = prior.get(ck) || buildCard(s.task_id, it, ck);
     updateCard(card, s.task_id, it, ck);
+    ordered.push(card);
   }
-  for (const node of Array.from(body.querySelectorAll(".ac-card"))) {
-    if (!live.has(node.getAttribute("data-ck"))) node.remove();
+  for (const [key, node] of prior) {
+    if (!live.has(key)) node.remove();
+  }
+  let cursor = body.firstElementChild;
+  for (const card of ordered) {
+    if (card === cursor) cursor = cursor.nextElementSibling;
+    else body.insertBefore(card, cursor);
+  }
+  if (previousFocus && document.activeElement !== previousFocus && body.contains(previousFocus)) {
+    previousFocus.focus({ preventScroll: true });
   }
 }
 
 function buildCard(tid, it, ck) {
   const cbox = el("button", {
     class: "ac-cbox", type: "button", role: "checkbox", "aria-checked": "false",
-    "aria-label": "选择 " + String(it.name || ""), tabindex: "-1",
+    "aria-label": tr("选择") + " " + String(it.name || ""), tabindex: "-1",
     onclick: function (ev) { ev.stopPropagation(); toggleSelOne(ck); },
   }, [el("span", { class: "ac-cbox-mark", "aria-hidden": "true", text: "" })]);
-  const cname = el("div", { class: "ac-cname", text: String(it.name || "") });
+  const cname = el("button", {
+    class: "ac-cname", type: "button", "aria-expanded": "false",
+    text: String(it.name || ""),
+    onclick: function (ev) { ev.stopPropagation(); toggleExpand(ck); },
+  });
   const cmeta = el("div", { class: "ac-cmeta" }, [
     el("span", { class: "ac-sp", text: "" }),
     el("span", { class: "ac-prog", text: "" }),
-    el("span", { class: "ac-src", text: String(it.src || "") }),
-    el("span", { class: "ac-acct-badge", text: "小号", hidden: true }),  // app.js:1211/1456-1462
+    el("span", { class: "ac-cpercent", text: "" }),
+    el("span", { class: "ac-phone-eta", text: "" }),
+    el("span", { class: "ac-src", text: tr(String(it.src || "")) }),
+    el("span", { class: "ac-acct-badge", text: tr("小号"), hidden: true }),  // app.js:1211/1456-1462
   ]);
   const badge = el("span", { class: "ac-badge", text: "" });
   const actionsBox = el("div", { class: "ac-cactions" });
@@ -1630,22 +1758,38 @@ function buildCard(tid, it, ck) {
     el("div", { class: "ac-cbar" }, [el("div", { class: "ac-cfill", dataset: { state: "" } })]),
     el("div", { class: "ac-cfoot" }, [
       el("span", { class: "ac-foot-main", text: "" }),
-      el("span", { class: "ac-cerr", role: "alert", hidden: true, text: "" }),
     ]),
-    el("details", { class: "ac-cerr-tech", hidden: true }, [
-      el("summary", { text: "技术信息" }),
-      el("pre", { class: "ac-cerr-tech-text", text: "" }),
+    el("span", { class: "ac-cerr", role: "alert", hidden: true, text: "" }),
+    el("div", { class: "ac-cdetail", inert: "" }, [
+      el("div", { class: "ac-cdetail-body" }, [
+        el("div", { class: "ac-phone-detail" }, [
+          el("strong", { class: "ac-full-name", text: "" }),
+          el("span", { class: "ac-full-meta", text: "" }),
+        ]),
+        el("p", { class: "ac-full-error", text: "" }),
+        el("p", { class: "ac-cdetail-text", text: "" }),
+        el("details", { class: "ac-cerr-tech", hidden: true }, [
+          el("summary", { text: tr("技术详情") }),
+          el("pre", { class: "ac-cerr-tech-text", text: "" }),
+        ]),
+      ]),
     ]),
-    el("div", { class: "ac-cdetail" }, [el("p", { class: "ac-cdetail-text", text: "" })]),
   ]);
   card._acTid = tid;
   card._acCbox = cbox;
   return card;
 }
 
+function setFileExpanded(card, expanded) {
+  card.classList.toggle("is-expanded", expanded);
+  card.querySelector(".ac-cname")?.setAttribute("aria-expanded", String(expanded));
+  card.querySelector(".ac-cdetail")?.toggleAttribute("inert", !expanded);
+}
+
 function updateCard(card, tid, it, ck) {
   // 类切换（app.js:1450-1451；expanded/checked）
-  card.classList.toggle("is-expanded", expandedActive.has(ck));
+  const isExpanded = expandedActive.has(ck);
+  setFileExpanded(card, isExpanded);
   card.classList.toggle("is-sel", sel && sel.state.active && selSelected.has(ck));
   const cbox = card._acCbox;
   if (cbox) {
@@ -1657,15 +1801,21 @@ function updateCard(card, tid, it, ck) {
   }
   // 同文不重写（app.js:1452-1455）；N-04：已存在/已跳过不展示速度
   setTextSafely(card.querySelector(".ac-cname"), String(it.name || ""));
+  setTextSafely(card.querySelector(".ac-full-name"), String(it.name || ""));
   const noTransfer = it.status === "已存在" || it.status === "已跳过";
   setTextSafely(card.querySelector(".ac-sp"), noTransfer ? "—" : humanSpeed(it.speed));
   setTextSafely(card.querySelector(".ac-prog"), human(it.done) + " / " + human(it.size));
-  setTextSafely(card.querySelector(".ac-src"), String(it.src || ""));
+  const percent = Math.min(100, Math.max(0, Number(it.pct) || 0));
+  const percentLabel = Math.round(percent) + "%";
+  setTextSafely(card.querySelector(".ac-cpercent"), percentLabel);
+  card.style.setProperty("--ac-row-progress", percent.toFixed(1) + "%");
+  setTextSafely(card.querySelector(".ac-src"), tr(String(it.src || "")));
   // 徽位（app.js:1463-1466）
   const bc = activeBadgeClass(it.status);
+  if (card.dataset.rowTone !== bc) card.dataset.rowTone = bc;
   const badge = card.querySelector(".ac-badge");
   if (badge) {
-    if (badge.textContent !== it.status) badge.textContent = it.status;
+    setTextSafely(badge, tr(it.status));
     const cls = "ac-badge " + bc;
     if (badge.className !== cls) badge.className = cls;
   }
@@ -1678,8 +1828,16 @@ function updateCard(card, tid, it, ck) {
   }
   // 剩余时间（app.js:1472-1473）
   const etaSingle = it.speed ? (it.size - it.done) / it.speed : null;
-  setTextSafely(card.querySelector(".ac-foot-main"),
-    String(it.date || "") + " · 剩余 " + humanSec(etaSingle));
+  const etaText = humanSec(etaSingle);
+  const remaining = tr("剩余") + " " + etaText;
+  setTextSafely(card.querySelector(".ac-foot-main"), String(it.date || "") + " · " + remaining);
+  const phoneEta = card.querySelector(".ac-phone-eta");
+  setTextSafely(phoneEta, etaSingle > 0 ? etaText : "");
+  phoneEta.title = remaining;
+  setTextSafely(card.querySelector(".ac-full-meta"),
+    [it.date, tr(it.src), it.acct === "alt1" ? tr("小号") : "", human(it.done) + " / " + human(it.size),
+      (noTransfer ? "—" : humanSpeed(it.speed)), remaining].filter(Boolean).join(" · "));
+  setTextSafely(card.querySelector(".ac-full-error"), String(it.error || ""));
   // 错误位（app.js:1474-1486：有值更新/无值隐藏）
   const errEl = card.querySelector(".ac-cerr");
   if (errEl) {
@@ -1726,12 +1884,31 @@ function updateCard(card, tid, it, ck) {
   // 已缓存消息原文回填（app.js:1493-1497；未拉取留空）
   if (activeTexts.has(ck)) {
     setTextSafely(card.querySelector(".ac-cdetail-text"),
-      activeTexts.get(ck) || "（该消息无文字内容）");
+      activeTexts.get(ck) || tr("（该消息无文字内容）"));
   }
 }
 
 // 单项动作按钮（app.js:1169-1192 activeItemButtons；glyph/title 对齐旧壳）
-const ACTION_GLYPH = { resume: "▶", remove: "✕", pause: "⏸", skip: "⤼" };
+const ACTION_GLYPH = {
+  resume: "m8 5 11 7-11 7z", remove: "m6 6 12 12M18 6 6 18",
+  pause: "M9 5v14M15 5v14", skip: "M4 18h5a4 4 0 0 0 4-4V9m-4 0 4-4 4 4m2-4v14",
+};
+function activeActionGlyph(action) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "ac-glyph");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ACTION_GLYPH[action] || "");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
 const ACTION_TITLE = { resume: "继续", remove: "移除", pause: "暂停", skip: "跳过" };
 function rebuildItemActions(card, tid, it, ck) {
   const box = card.querySelector(".ac-cactions");
@@ -1742,10 +1919,10 @@ function rebuildItemActions(card, tid, it, ck) {
     (function (action) {
       const b = el("button", {
         class: "ac-action" + (action === "remove" ? " ac-action--danger" : ""),
-        type: "button", title: ACTION_TITLE[action] || action,
-        "aria-label": ACTION_TITLE[action] || action,
+        type: "button", title: tr(ACTION_TITLE[action] || action),
+        "aria-label": tr(ACTION_TITLE[action] || action),
         onclick: function (ev) { ev.stopPropagation(); activeItem(tid, it, action, b, ck); },
-      }, [el("span", { class: "ac-glyph", "aria-hidden": "true", text: ACTION_GLYPH[action] || "·" })]);
+      }, [activeActionGlyph(action)]);
       b.dataset.action = action;
       box.append(b);
     })(acts[i]);
@@ -1763,7 +1940,7 @@ function syncActionBusy(card, ck, it) {
     const busy = !!pv;
     if (b.disabled !== busy) b.disabled = busy;
     b.classList.toggle("is-busy", busy);
-    const title = pv ? (pv.label || ACTION_TITLE[b.dataset.action]) : (ACTION_TITLE[b.dataset.action] || "");
+    const title = tr(pv ? (pv.label || ACTION_TITLE[b.dataset.action]) : (ACTION_TITLE[b.dataset.action] || ""));
     if (b.getAttribute("title") !== title) b.setAttribute("title", title);
     b.setAttribute("aria-busy", busy ? "true" : "false");
   }
@@ -1785,7 +1962,12 @@ function updateGroupResumeSkip(g, s) {
       text: resumeSkipLabel(n),
       onclick: function (ev) { ev.stopPropagation(); resumeSkipped(s.task_id, btn, g); },
     });
-    g.querySelector(".ac-group-head").append(btn);
+    g.querySelector(".ac-stream-controls").append(btn);
+  }
+  const shortLabel = activeCount("restore", n);
+  if (btn.dataset.shortLabel !== shortLabel) {
+    btn.dataset.shortLabel = shortLabel;
+    btn.setAttribute("aria-label", resumeSkipLabel(n));
   }
   // busy 回填只在态切换时写文本（spinner 动画不重启，app.js:1415-1427 同口径）
   if (pv) {
@@ -1855,6 +2037,7 @@ function refreshStageFrom(patch) {
     if (base[i] && String(base[i].task_id) === String(patch.task_id)) base[i] = patch;
   }
   const scene = buildStageScene(base, stageFocusId, hintReason, accounts);
+  if (scene.focusId && stageDiskKey === scene.focusId && stageDisk) scene.disk = stageDisk;
   if (scene.focusId) stageFocusId = scene.focusId;
   stageApi.update(scene);
   syncStageBand(scene);
@@ -1905,6 +2088,12 @@ function selectionSetKeys(keys) {
   if (!sel) return;
   sel.setKeys(keys);
   selAllKeys = keys.slice();
+  if (sel.state.active && selSelected.size) {
+    const live = new Set(keys);
+    const previous = selSelected.size;
+    for (const key of selSelected) if (!live.has(key)) selSelected.delete(key);
+    if (selSelected.size !== previous) sel.replaceSelected(selSelected);
+  }
 }
 
 function wrapSelToggle(ck) {
@@ -1931,11 +2120,7 @@ function toggleSelectMode() {
   const active = !sel.state.active;
   if (active) sel.enter(); else sel.exit();
   if (!active) selSelected.clear();
-  if (refs) {
-    refs.selectBtn.textContent = active ? "退出选择" : "选择";
-    refs.selectBtn.setAttribute("aria-pressed", active ? "true" : "false");
-  }
-  syncSelUI(sel.state);
+
 }
 function selectAllToggle() {
   if (!sel) return;
@@ -1957,27 +2142,38 @@ function syncSelUI(s) {
   const anySel = active && count > 0;
   // 桌面条（app.js:1160-1163 hidden=size===0）
   refs.bulkBar.hidden = !anySel;
-  setTextSafely(refs.bulkCount, selCountText(count));
+  setTextSafely(refs.bulkCount, selCountText(count, activeLanguage()));
   // 底部条（u-actionbar <768 fixed 悬浮；桌面形态仅桌面条，双形态互斥）
-  const mobileUI = typeof window !== "undefined" && window.innerWidth < 768;
-  bottomBar.setCount(count);
-  bottomBar[mobileUI && anySel ? "show" : "hide"]();
+
   // 动作可用门（消费 selection.can()；exit 恒禁）
   for (const key of ["resume", "pause", "skip", "remove"]) {
     const ok = sel.can(key);
-    bottomBar.setEnabled(key, ok);
     const b = refs.bulkBtns[key];
     if (b) b.disabled = !ok;
   }
   // 全选按钮（半选/全选两态文案；非选择模式禁用）
+  setTextSafely(refs.selectBtn, t(active ? "activeExit" : "activeSelect"));
+  refs.selectBtn.setAttribute("aria-pressed", String(active));
   const bAll = refs.selAllBtn;
   if (bAll) {
-    bAll.disabled = !active || st.total === 0;
-    const lbl = st.all ? "取消全选" : "全选";
+    bAll.hidden = !active || st.total === 0;
+    bAll.disabled = bAll.hidden;
+    const lbl = t(st.all ? "activeNone" : "activeAll");
     if (bAll.textContent !== lbl) bAll.textContent = lbl;
   }
   // 根节点的选择模式态类（cbox 可见性/命中区 CSS 消费）
   refs.root.classList.toggle("is-selecting", active);
+  for (const group of refs.list.querySelectorAll(".ac-group")) {
+    const box = group.querySelector(".ac-group-check");
+    if (!box) continue;
+    const keys = active ? groupKeys(group) : [];
+    box.hidden = !keys.length;
+    if (box.hidden) continue;
+    const state = groupSelectionState(keys, selSelected);
+    box.setAttribute("aria-checked", state);
+    box.setAttribute("aria-label", t("activeGroup") + " " + group.querySelector(".ac-gname").textContent);
+    setTextSafely(box, state === "mixed" ? "−" : state === "true" ? "✓" : "□");
+  }
   // 卡片勾选态镜像刷新（is-sel/aria-checked；O(活卡数)）
   const cards = refs.list.querySelectorAll(".ac-card");
   for (let i = 0; i < cards.length; i++) {
@@ -2001,7 +2197,7 @@ function toggleExpand(ck) {
   const opening = !expandedActive.has(ck);
   if (opening) expandedActive.add(ck); else expandedActive.delete(ck);
   const card = refs.list.querySelector('.ac-card[data-ck="' + qAttr(ck) + '"]');
-  if (card) card.classList.toggle("is-expanded", opening);
+  if (card) setFileExpanded(card, opening);
   if (opening && !activeTexts.has(ck)) {
     const r = parseCardKey(ck);
     (async function () {
@@ -2012,7 +2208,7 @@ function toggleExpand(ck) {
         if (res && res.ok) {
           activeTexts.set(ck, res.text || "");
           const dt = refs.list.querySelector('.ac-card[data-ck="' + qAttr(ck) + '"] .ac-cdetail-text');
-          if (dt) dt.textContent = res.text || "（该消息无文字内容）";
+          if (dt) dt.textContent = res.text || tr("（该消息无文字内容）");
         }
       } catch (e) { /* 取原文尽力（app.js:1515 静默） */ }
     })();
@@ -2076,7 +2272,7 @@ function doBulk(action) {
   const key = "bulk:" + action;
   if (pendingOps.has(key)) return;                      // app.js:1560
   const selKeys = Array.from(selSelected);
-  const nodes = [refs.bulkBtns[action], bottomBar.el.querySelector('[data-action="' + action + '"]')].filter(Boolean);
+  const nodes = refs.bulkBtns[action] ? [refs.bulkBtns[action]] : [];
   pendingOps.pend(key, {
     label: busyLabelFor(action), node: nodes,
     ctx: { keys: selKeys.map(function (k) { return k + ":" + action; }) }, // app.js:1563
@@ -2171,7 +2367,7 @@ function resumeSkipped(tid, btn, groupNode) {
   const cards = groupNode.querySelectorAll(".ac-card");
   for (let i = 0; i < cards.length; i++) {
     const bd = cards[i].querySelector(".ac-badge");
-    if (bd && bd.textContent === "已跳过") resumeCks.push(cards[i].getAttribute("data-ck"));
+    if (bd && cards[i].dataset.st === "已跳过") resumeCks.push(cards[i].getAttribute("data-ck"));
   }
   pendingOps.pend(key, {
     label: busyLabelFor("resumeskip"), busyText: "恢复中…",
@@ -2230,9 +2426,9 @@ function renderSegFor(gid, g) {
   if (!host) return;
   destroySeg(gid);
   const alts = altAccounts();
-  const items = [{ value: "main", label: "主号" }];        // app.js:3579
-  if (alts.length) items.push({ value: alts[0].id, label: "小号" }); // app.js:3580
-  items.push({ value: "auto", label: "自动" });            // app.js:3581
+  const items = [{ value: "main", label: tr("主号") }];        // app.js:3579
+  if (alts.length) items.push({ value: alts[0].id, label: tr("小号") }); // app.js:3580
+  items.push({ value: "auto", label: tr("自动") });            // app.js:3581
   const cur = taskAcct.get(gid) || "auto";
   const seg = createSegmented(items, {
     value: cur,

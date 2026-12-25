@@ -4,10 +4,11 @@
 
 # TG 视频下载器
 
+[English](README.en.md) · [日本語](README.ja.md)
+
 ### 把 Telegram 频道视频，整理成你自己的本地媒体库。
 
 批量搜索、筛选、下载、续传和命名，一套界面完成。<br>
-v2.7：扫新逻辑库跨分片去重 · 每日壁纸透明玻璃舞台 · TUI 登录修复。<br>
 Windows 原生桌面、浏览器 / NAS 与命令行，使用同一套任务数据。
 
 [![Release](https://img.shields.io/github/v/release/xmiqz/tg-video-downloader?label=release&color=111111)](https://github.com/xmiqz/tg-video-downloader/releases/latest)
@@ -194,6 +195,17 @@ TG视频下载器数据/
 把整个目录随程序一起迁移，就能保留任务、设置和登录状态。`.session` 等同于登录凭证，不要分享给他人。
 
 ## 容器镜像
+
+在含有 `compose.yaml` 的目录运行以下命令。首次试用请用独立目录和空卷。先在 `.env` 将 `TGVD_IMAGE` 设为已发布的完整镜像标签或摘要，设置 `TGDL_PORT=127.0.0.1:8787` 以限制在本机访问。
+
+```sh
+docker compose config -q
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+打开 [本机界面](http://127.0.0.1:8787/)，在容器内私下读取 `/data/.setup-token` 并按页面提示设置管理员密码，再登录 Telegram。镜像支持 amd64 和 arm64。默认卷 `tgvd-data` 保存整个 `/data`。如使用 `TGVD_DATA_DIR` 绑定宿主目录，先确认目录属主为 `10001:10001`。升级前停服并完整备份该卷，回滚时将原镜像与对应的整卷备份一起恢复。请勿使用 `down -v`。
 
 公开镜像与平台信息见 [GitHub Packages](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader)。请用管理员提供的地址访问已配置的服务，不要在公开问题中粘贴部署参数或访问凭据。
 

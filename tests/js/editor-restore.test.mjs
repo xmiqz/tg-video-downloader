@@ -13,7 +13,9 @@ test("standalone editor restores only the skipped row and switches its action ba
   const elements = new Map();
   const calls = [];
   const document = {
+    documentElement: {lang: "zh-CN"},
     getElementById(key) {
+      if (key === "ed2-paging") return null; // no pagination control in this two-row fixture
       if (!elements.has(key)) elements.set(key, {value: "", classList: {toggle() {}}});
       return elements.get(key);
     },

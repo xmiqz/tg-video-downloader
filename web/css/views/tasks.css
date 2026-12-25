@@ -242,6 +242,27 @@
 }
 .u-overlay.tk-sheet-ov .u-overlay-body > .tk-sheet,
 .u-overlay.tk-sheet-ov .u-overlay-body > .tk-ssearch { flex: none; }
+.tk-sheet-ov .tk-dpages:not([hidden]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(2px, 1vw, 8px);
+  flex-wrap: wrap;
+}
+.tk-sheet-ov .tk-page-btn {
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  padding-inline: 6px;
+}
+.tk-sheet-ov .tk-page-btn[aria-disabled="true"] {
+  opacity: .45;
+  cursor: default;
+}
+.tk-sheet-ov .tk-drange {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .tk-sheet-ov .tk-dlist {
   flex: 1 1 auto;
   min-height: 0;
@@ -272,6 +293,27 @@
   .u-overlay.tk-sheet-ov.is-open .u-overlay-panel {
     transform: none;               /* 2.1 .sheet.show（style.css:623） */
   }
+}
+@media (max-width: 767.98px) {
+  .u-overlay.tk-sheet-ov {
+    align-items: stretch;
+    justify-content: flex-end;
+    padding: 8px;
+  }
+  .u-overlay.tk-sheet-ov .u-overlay-panel {
+    width: min(470px, calc(100vw - 16px));
+    max-height: none;
+    height: calc(100vh - 16px);
+    height: calc(100dvh - 16px);
+    align-self: stretch;
+    padding: 16px;
+    border-radius: 24px;
+    transform: translateX(calc(100% + 16px));
+  }
+  .u-overlay.tk-sheet-ov.is-open .u-overlay-panel { transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .u-overlay.tk-sheet-ov .u-overlay-panel { transition: none; }
 }
 
 /* T52 任务选号行（2.1 .task-acct 族，style.css:1397-1407 逐值） */

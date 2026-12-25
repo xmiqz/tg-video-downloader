@@ -42,7 +42,7 @@ def _task():
 
 
 def _make_api(client=None):
-    api = gui.Api.__new__(gui.Api)
+    api = gui.Api(None)
     api.client = client or object()
     api.cfg = {}
     api.jobs = None

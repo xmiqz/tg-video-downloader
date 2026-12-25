@@ -8,6 +8,7 @@ const read = (name) => readFileSync(new URL(name, ROOT), "utf8");
 const SETUP_HTML = read("web/setup.html");
 const SETUP_CSS = read("web/css/setup.css");
 const LOGIN_JS = read("web/js/views/login.js");
+const SETTINGS_JS = read("web/js/views/settings.js");
 const LOGIN_CSS = read("web/css/views/login.css");
 
 function rule(css, selector) {
@@ -51,5 +52,10 @@ test("signed-in and signed-out panels share an auth-specific glass surface", () 
   assert.match(surface, /background:\s*linear-gradient/);
   const confirmation = rule(LOGIN_CSS, ".lg-confirm .u-overlay-body");
   assert.match(confirmation, /color: #e2e6f1/);
-  assert.match(LOGIN_JS, /confirmLabel: "退出 Telegram"/);
+  assert.match(SETTINGS_JS, /confirmLabel: t\("logoutConfirm", activeLanguage\(\)\)/,
+    "Telegram 断开确认必须留在设置页各自账号行");
+  assert.match(SETTINGS_JS, /title: t\("logoutTitle", activeLanguage\(\)\)/,
+    "设置页断开确认仍使用 Telegram 专属文案");
+  assert.doesNotMatch(LOGIN_JS, /confirmLabel|doLogoutAcct|api\(\)\.logout/,
+    "登录账号卡不再提供重复的 Telegram 断开动作");
 });

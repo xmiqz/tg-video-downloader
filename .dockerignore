@@ -3,6 +3,9 @@
 __pycache__
 *.pyc
 build_tmp
+.venv*
+.pytest_cache
+evidence
 dist
 TG视频下载器数据
 *.exe

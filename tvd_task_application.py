@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from tvd_models import TaskBundle, TaskExportResult, TaskImportResult
+from tvd_smb import normalize_smb_subdir
 import taskport
 
 
@@ -30,6 +31,74 @@ class TaskDependencies:
     sync_live_items: Callable
     task_counts: Callable
     task_id_exists: Callable
+
+
+_COMPLETION_STATUSES = frozenset({"done", "exists"})
+_SMB_EDIT_FIELDS = frozenset({
+    "folder", "folder_rel", "move_files", "smb_destination",
+    "destination", "target", "target_id", "smb_target", "subdir",
+})
+_SMB_INVALID_DESTINATION = "SMB 目标元数据无效，已拒绝修改。"
+_SMB_EDIT_DENIED = "SMB 任务的本地暂存目录和目标不能通过任务编辑修改。"
+_SMB_MANUAL_COMPLETION_DENIED = (
+    "SMB 条目只有在交付代码确认送达后才能标记为完成。"
+)
+_SMB_STATUS_CHANGE_DENIED = "SMB 条目状态只能由已验证的交付结果更新。"
+
+
+def _valid_smb_subdir(value):
+    try:
+        return normalize_smb_subdir(value) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _smb_task_state(task):
+    """Return local/smb/invalid using only the persisted destination field."""
+    if "smb_destination" not in task:
+        return "local"
+    destination = task["smb_destination"]
+    if (not isinstance(destination, dict)
+            or set(destination) != {"kind", "id", "subdir"}
+            or destination.get("kind") != "smb"):
+        return "invalid"
+    destination_id = destination.get("id")
+    if (type(destination_id) is not str or not destination_id
+            or destination_id != destination_id.strip()
+            or any(ord(char) < 32 or ord(char) == 127
+                   for char in destination_id)
+            or not _valid_smb_subdir(destination.get("subdir"))):
+        return "invalid"
+    return "smb"
+
+
+def _smb_guard_error(task):
+    state = _smb_task_state(task)
+    if state == "invalid":
+        return {"ok": False, "error": _SMB_INVALID_DESTINATION}
+    return None
+
+
+def _status_snapshot(items):
+    return [(item, item.get("status")) for item in items]
+
+
+def _restore_status_snapshot(snapshot):
+    changed = False
+    for item, status in snapshot:
+        if item.get("status") != status:
+            if status is None:
+                item.pop("status", None)
+            else:
+                item["status"] = status
+            changed = True
+    return changed
+
+
+def _smb_manual_completion_allowed(items, status):
+    if status not in _COMPLETION_STATUSES:
+        return True
+    return all(item.get("status") in _COMPLETION_STATUSES for item in items)
 
 
 def get_item_text(task_id, src, mid, *, deps):
@@ -74,6 +143,9 @@ def item_action(task_id, action, keys, *, deps):
     t = deps.load_one(task_id)
     if t is None:
         return {"ok": False, "error": "任务不存在"}
+    guard = _smb_guard_error(t)
+    if guard is not None and action != "remove":
+        return guard
     # N-05：小文件常常在用户点“暂停”前就已完成——给明确提示，而不是
     # 静默改状态（既不误导也不误报失败）。
     if action == "pause":
@@ -115,7 +187,51 @@ def list_tasks(*, deps):
     return out
 
 
-def get_task(task_id, *, deps):
+DETAIL_PAGE_SIZE = 80
+DETAIL_QUERY_MAX = 512
+
+
+def _task_detail_page(task, query, counts):
+    # Filter the persisted order without retaining all matches in memory.
+    scope = query.get("filter", "all")
+    search = query.get("q", "")
+    requested = query.get("page", 0)
+    if (not isinstance(scope, str)
+            or scope not in {"all", "done", "pending", "failed", "skipped"}
+            or not isinstance(search, str) or len(search) > DETAIL_QUERY_MAX
+            or type(requested) is not int or not 0 <= requested <= 2**31 - 1):
+        return {"ok": False, "error": "invalid_task_detail_query"}
+    needle = search.strip().lower()
+    rows, last_rows = [], []
+    total = 0
+    for row in task.get("items") or ():
+        if not isinstance(row, dict):
+            continue
+        status = row.get("status")
+        if scope != "all" and not (
+                (scope == "done" and status in ("done", "exists")) or status == scope):
+            continue
+        if needle and needle not in (
+                str(row.get("name") or "") + str(row.get("error") or "")).lower():
+            continue
+        block = total // DETAIL_PAGE_SIZE
+        if total % DETAIL_PAGE_SIZE == 0:
+            last_rows = []
+        last_rows.append(row)
+        if block == requested:
+            rows.append(row)
+        total += 1
+    last_page = max(0, (total - 1) // DETAIL_PAGE_SIZE)
+    page = min(last_page, requested)
+    if requested > last_page:
+        rows = last_rows
+    header = {k: task[k] for k in ("id", "channel", "channel_title", "created", "folder") if k in task}
+    return {"ok": True, "task": header | {"items": rows}, "counts": counts,
+            "detail": {"page": page, "last_page": last_page, "total": total,
+                       "filter": scope, "q": search}}
+
+
+def get_task(task_id, detail_query=None, *, deps):
     # T53b：按 id 直读单个任务（deps.load_task 单文件读），不再
     # 全目录解析——滑层 2s 轮询的每次拍打都是这条热路径（与
     # resume_task 的 T49 单读语义一致；坏文件/不存在/穿越 id
@@ -123,8 +239,11 @@ def get_task(task_id, *, deps):
     t = deps.load_task(task_id)
     if t is None or t.get("id") != task_id:
         return {"ok": False, "error": "任务不存在"}
-    return {"ok": True, "task": t,
-            "counts": deps.task_counts(t)}
+    if detail_query is None:
+        return {"ok": True, "task": t, "counts": deps.task_counts(t)}
+    if not isinstance(detail_query, dict) or set(detail_query) - {"page", "filter", "q"}:
+        return {"ok": False, "error": "invalid_task_detail_query"}
+    return _task_detail_page(t, detail_query, deps.task_counts(t))
 
 
 def delete_task(task_id, *, deps):
@@ -186,6 +305,13 @@ def set_item(task_id, src, mid, status, *, deps):
     t = deps.load_one(task_id)
     if t is None:
         return {"ok": False, "error": "任务不存在"}
+    guard = _smb_guard_error(t)
+    if guard is not None:
+        return guard
+    if _smb_task_state(t) == "smb" and status in _COMPLETION_STATUSES:
+        item = deps.find_item(t, (src, int(mid)))
+        if item is None or not _smb_manual_completion_allowed([item], status):
+            return {"ok": False, "error": _SMB_MANUAL_COMPLETION_DENIED}
     ok = deps.set_item_status(t, (src, int(mid)), status)
     return {"ok": ok}
 
@@ -208,7 +334,15 @@ def editor_set_status(task_id, keys, status, *, deps):
     t = deps.load_one(task_id)
     if t is None:
         return {"ok": False, "error": "任务不存在"}
+    guard = _smb_guard_error(t)
+    if guard is not None:
+        return guard
     ks = [(k.get("src", deps.default_source), int(k["mid"])) for k in keys]
+    if _smb_task_state(t) == "smb" and status in _COMPLETION_STATUSES:
+        items = [deps.find_item(t, key) for key in ks]
+        if (any(item is None for item in items)
+                or not _smb_manual_completion_allowed(items, status)):
+            return {"ok": False, "error": _SMB_MANUAL_COMPLETION_DENIED}
     n = deps.set_items_status(t, ks, status)
     return {"ok": True, "n": n}
 
@@ -233,8 +367,15 @@ def item_file_info(task_id, src, mid, *, deps):
             "partial": partial.exists()}
 
 
-def items_file_info(task_id, *, deps):
-    """批量返回任务下所有条目的文件存在状态：{"src|mid": {exists,partial}}"""
+def items_file_info(task_id, *, deps, keys=None):
+    """Probe only requested task members. Legacy callers may omit keys."""
+    if keys is not None:
+        if (type(keys) is not list or len(keys) > 80
+                or any(type(k) is not str or len(k) > 1024 for k in keys)):
+            return {"ok": False}
+        remaining = set(keys)
+        if not remaining:
+            return {"ok": True, "items": {}}
     t = deps.load_one(task_id)
     if t is None:
         return {"ok": False}
@@ -242,6 +383,12 @@ def items_file_info(task_id, *, deps):
     out = {}
     for ti in t["items"]:
         key = f"{ti.get('src', deps.default_source)}|{ti['msg']}"
+        if keys is not None:
+            if not remaining:
+                break
+            if key not in remaining:
+                continue
+            remaining.remove(key)
         try:
             p = taskport.resolve_item_path(folder, ti["name"])
             partial = pathlib.Path(str(p) + ".dl")
@@ -354,6 +501,8 @@ def import_tasks(bundle: TaskBundle | dict[str, Any], *,
                 raise ValueError("导入目录在校验后发生变化")
             for item in t["items"]:
                 taskport.resolve_item_path(safe_folder, item["name"])
+                if item.get("rename"):
+                    taskport.resolve_item_path(safe_folder, item["rename"])
             safe_folder.mkdir(parents=True, exist_ok=True)
         except (OSError, ValueError) as exc:
             return _failure(
@@ -384,6 +533,11 @@ def edit_task_fields(task_id, fields, t, *, deps):
     T50：目录有变化且勾选搬文件 → 建 move_folder 作业异步搬运，
     立即返回 {"ok": True, "job_id": ...}（请求线程只做 makedirs 与
     stat 级规划，不做任何文件搬运 IO）；纯路径修改仍瞬时同步。"""
+    guard = _smb_guard_error(t)
+    if guard is not None:
+        return guard
+    if _smb_task_state(t) == "smb" and _SMB_EDIT_FIELDS.intersection(fields):
+        return {"ok": False, "error": _SMB_EDIT_DENIED}
     if fields.get("title"):
         deps.rename_task(t, fields["title"])
         # live 会话同步：下载中的 force 保存用 sess.task 旧快照，
@@ -452,31 +606,41 @@ def edit_task_fields(task_id, fields, t, *, deps):
         renamed = recorded = 0
         warnings = []
         touched_keys = set()
-        for row in rows:
-            if not isinstance(row, dict):
-                return {"ok": False, "error": "renames 条目必须为对象"}
-            try:
-                key = (row.get("src", deps.default_source),
-                       int(row.get("mid")))
-            except (TypeError, ValueError):
-                return {"ok": False, "error": "renames 条目 mid 无效"}
-            ti = deps.find_item(t, key)
-            if ti is None:
-                warnings.append(f"条目不存在：{key[1]}")
-                continue
-            name = str(row.get("name") or "").strip()
-            if not name:
-                continue
-            touched_keys.add(key)
-            r = deps.apply_item_rename(t, ti, name)
-            if not r["ok"]:
-                warnings.append(f"#{key[1]} {r['error']}")
-            elif r["renamed"]:
-                renamed += 1
-            else:
-                recorded += 1
+        is_smb = _smb_task_state(t) == "smb"
+        statuses = _status_snapshot(t["items"]) if is_smb else ()
+        status_changed = False
+        try:
+            for row in rows:
+                if not isinstance(row, dict):
+                    return {"ok": False, "error": "renames 条目必须为对象"}
+                try:
+                    key = (row.get("src", deps.default_source),
+                           int(row.get("mid")))
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "renames 条目 mid 无效"}
+                ti = deps.find_item(t, key)
+                if ti is None:
+                    warnings.append(f"条目不存在：{key[1]}")
+                    continue
+                name = str(row.get("name") or "").strip()
+                if not name:
+                    continue
+                touched_keys.add(key)
+                r = deps.apply_item_rename(t, ti, name)
+                if not r["ok"]:
+                    detail = "改名失败" if is_smb else r["error"]
+                    warnings.append(f"#{key[1]} {detail}")
+                elif r["renamed"]:
+                    renamed += 1
+                else:
+                    recorded += 1
+        finally:
+            if is_smb:
+                status_changed = _restore_status_snapshot(statuses)
         deps.save_task(t, force=True)
         deps.sync_live_items(task_id, t, touched_keys)
+        if status_changed:
+            return {"ok": False, "error": _SMB_STATUS_CHANGE_DENIED}
         return {"ok": True, "renamed": renamed, "recorded": recorded,
                 "warnings": warnings}
     if "restore" in fields:
@@ -492,9 +656,21 @@ def edit_task_fields(task_id, fields, t, *, deps):
                               int(row.get("mid"))))
             except (TypeError, ValueError):
                 return {"ok": False, "error": "restore 条目 mid 无效"}
-        out = deps.restore_item_names(t, rkeys)
+        is_smb = _smb_task_state(t) == "smb"
+        statuses = _status_snapshot(t["items"]) if is_smb else ()
+        status_changed = False
+        try:
+            out = deps.restore_item_names(t, rkeys)
+        finally:
+            if is_smb:
+                status_changed = _restore_status_snapshot(statuses)
+        if is_smb and out.get("errors"):
+            out = dict(out)
+            out["errors"] = ["还原命名失败"] * len(out["errors"])
         deps.save_task(t, force=True)
         deps.sync_live_items(task_id, t, rkeys)
+        if status_changed:
+            return {"ok": False, "error": _SMB_STATUS_CHANGE_DENIED}
         return out
     return None
 

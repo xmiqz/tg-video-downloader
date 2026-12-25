@@ -1,3 +1,4 @@
+import { actionToastText } from "./action-toast-locale.js";
 // ============================================================
 // views/settings.js — T15 设置视图（T19b 回 2.1 三卡平铺形态：
 //                   账号 / 界面外观 / 下载根目录）
@@ -71,7 +72,9 @@
 import {
   el, createSegmented, createOverlay, createToaster,
 } from "../ui/index.js";
+import { stageEffectsReduced, setStageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
 import { logoutBrowser } from "../browser-session.js";
+import { activeLanguage, applyTranslations, languageOptions, languagePreference, setLanguage, t } from "../i18n.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
 import { attachEdgeBack, attachFocusKeep } from "../gestures.js";
@@ -110,11 +113,11 @@ let HOST_MODE = "headless";
 
 function appearanceSegs(hostMode) {
   const segs = [
-    { value: "dark", label: "静态暗" },
-    { value: "light", label: "静态亮" },
-    { value: "bing", label: "每日壁纸" },
+    { value: "dark", label: t("stAppearanceDark"), labelKey: "stAppearanceDark" },
+    { value: "light", label: t("stAppearanceLight"), labelKey: "stAppearanceLight" },
+    { value: "bing", label: t("stAppearanceBing"), labelKey: "stAppearanceBing" },
   ];
-  if (hostMode !== "headless") segs.push({ value: "liquid", label: "液态玻璃" });
+  if (hostMode !== "headless") segs.push({ value: "liquid", label: t("stAppearanceLiquid"), labelKey: "stAppearanceLiquid" });
   return segs;
 }
 
@@ -362,7 +365,7 @@ function ensureApi() {
 let toaster = null;
 function toast(type, text, detail) {
   if (!toaster) toaster = createToaster({ max: 5 });
-  toaster.show({ type: type, text: text, detail: detail });
+  toaster.show({ type: type, text: actionToastText(text), detail: actionToastText(detail) });
 }
 
 // 忙碌按钮（app.js withBusy 同构）：禁用 + 临时文案，返回还原函数
@@ -480,7 +483,10 @@ export function mount() {
 export function onEnter() {
   if (cached && refs) {
     bindHint();
+    window.addEventListener("focus", refreshSmbProfiles);
+    window.addEventListener("tg:smb_profiles_changed", refreshSmbProfiles);
     bindBackdropRecovery();
+    refs.selectStageProfile(stageViewportProfile(window.innerWidth));
     attachGestures();   // T17 手势增量（幂等）
     loadAll();
   }
@@ -519,6 +525,9 @@ export function onLeave() {
   destroyConfirm();
   closeAddQuiet();
   unbindHint();
+  window.removeEventListener("focus", refreshSmbProfiles);
+  window.removeEventListener("tg:smb_profiles_changed", refreshSmbProfiles);
+  smbRefreshGeneration++;
   // T17 手势增量对称回收（attach* 均返回 detach）
   for (let i = 0; i < gsDetach.length; i++) gsDetach[i]();
   gsDetach = [];
@@ -555,34 +564,285 @@ function onAcctHint(raw) {
 // ============================================================
 // DOM 构建（仅 mount 一次执行；顶层与 onEnter 无 DOM 依赖）
 // ============================================================
+const SMB_STATUS = {
+  saved: ["已保存 · 未验证", "Saved · Not verified", "保存済み・未確認"],
+  verified: ["连接成功", "Connected", "接続済み"],
+  address: ["地址或共享路径无效", "Invalid address or share path", "アドレスまたは共有パスが無効です"],
+  invalid_address: ["地址或共享路径无效", "Invalid address or share path", "アドレスまたは共有パスが無効です"],
+  identity: ["服务器身份未确认", "Server identity unverified", "サーバーの識別に失敗"],
+  trust_changed: ["服务器身份已变更", "Server identity changed", "サーバーの識別情報が変更されました"],
+  auth_failed: ["认证失败", "Sign-in failed", "認証失敗"],
+  permission: ["共享权限不足", "Permission denied", "権限不足"],
+  path: ["共享或目录不存在", "Share or directory not found", "共有またはフォルダーが見つかりません"],
+  protocol: ["加密连接不可用", "Encrypted SMB unavailable", "暗号化接続を利用できません"],
+  timeout: ["超时 · 请核查清理", "Timed out · Check cleanup", "タイムアウト・削除を確認してください"],
+  mismatch: ["文件保存验证失败", "Could not confirm file saving", "ファイルの保存を確認できません"],
+  cleanup: ["删除未确认", "Deletion unconfirmed", "削除未確認"],
+  write_failed: ["写入未完成", "Write incomplete", "書き込み未完了"],
+  create_failed: ["无法创建测试文件", "Cannot create test file", "テストファイルを作成できません"],
+  flush_failed: ["服务器未确认刷新", "Server did not confirm flush", "フラッシュ未確認"],
+  read_failed: ["回读失败", "Readback failed", "読み戻し失敗"],
+  dfs_unsupported: ["不跟随 DFS 重定向", "DFS referral not followed", "DFS リダイレクトは未対応"],
+  encryption_failed: ["SMB 会话未加密", "SMB session not encrypted", "SMB セッションが未暗号化"],
+  cancelled: ["验证已取消", "Verification cancelled", "確認をキャンセルしました"],
+  interrupted: ["验证中断 · 请核查清理", "Interrupted · Check cleanup", "中断・削除を確認してください"],
+  storage_error: ["无法读取本机加密存储", "Cannot read local vault", "ローカルの保管庫を読み込めません"],
+  unavailable: ["连接不可用", "Connection unavailable", "接続できません"],
+};
+
+function renderSmbProfiles(rows) {
+  const lang = activeLanguage();
+  const i = lang === "ja" ? 2 : lang === "en" ? 1 : 0;
+  const items = Array.isArray(rows) ? rows : [];
+  refs.storageList.hidden = !items.length;
+  refs.storageList.replaceChildren(...items.map(row => {
+    const state = Object.hasOwn(SMB_STATUS, row.status) ? row.status : "unavailable";
+    const time = row.checked ? new Date(row.checked).toLocaleString(lang) : "";
+    const name = String(row?.name || "SMB");
+    return el("li", { dataset: { state } }, [
+      el("strong", { text: name }),
+      el("span", { text: SMB_STATUS[state][i] }),
+      el("small", { text: time }),
+    ]);
+  }));
+}
+
+let smbRefreshGeneration = 0;
+async function refreshSmbProfiles() {
+  const generation = ++smbRefreshGeneration;
+  if (!refs || refs.storageCard.hidden || !canAddSmb(HOST_MODE)) return;
+  try {
+    const data = await window.pywebview.api.get_settings();
+    if (generation === smbRefreshGeneration && refs && canAddSmb(data?.mode)) renderSmbProfiles(data.smb_profiles);
+  } catch {
+    if (generation === smbRefreshGeneration && refs) renderSmbProfiles([{ name: "SMB", status: "storage_error" }]);
+  }
+}
+
+export function parseSmbAddressInput(hostInput, pathInput, pathFocused = false) {
+  let host = String(hostInput ?? "").trim();
+  let path = String(pathInput ?? "").trim();
+  const slash = String.fromCharCode(92);
+  const unc = slash + slash;
+  const fullFromPath = pathFocused && (
+    path.startsWith(unc) || /^smb:\/\//i.test(path)
+  );
+  const fullFromHost = host.startsWith(unc) || /^smb:\/\//i.test(host);
+  const full = fullFromPath ? path : fullFromHost ? host : "";
+  let pasted = false;
+  if (full) {
+    const pieces = full
+      .replace(/^smb:\/\//i, "")
+      .replaceAll(slash, "/")
+      .replace(/^\/+/, "")
+      .split("/");
+    host = pieces.shift() || "";
+    path = pieces.join("/");
+    pasted = true;
+  }
+
+  const labels = host.split(".");
+  const ipv4 = labels.length === 4 &&
+    labels.every(part =>
+      /^(?:0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+  const hostname = host.length > 0 && host.length <= 253 &&
+    labels.every(part =>
+      part.length >= 1 && part.length <= 63 &&
+      /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(part));
+  const goodHost = ipv4 || (hostname && !/^[\d.]+$/.test(host));
+
+  const normalizedPath = path
+    .replaceAll(slash, "/")
+    .replace(/^\/+|\/+$/g, "");
+  const parts = normalizedPath ? normalizedPath.split("/") : [];
+  const goodPath = parts.every(part =>
+    part && part === part.trim() && part !== "." && part !== ".." &&
+    !/[<>:"|?*\u0000-\u001f]/.test(part) &&
+    !/[. ]$/.test(part));
+  const address = goodHost && goodPath && parts.length
+    ? unc + host + slash + parts.join(slash)
+    : "";
+  return {
+    host,
+    path: parts.join("/"),
+    pasted,
+    address: address.length <= 1024 ? address : "",
+  };
+}
+
+function canAddSmb(mode) {
+  return mode === "desktop" && window.top === window && !!window.chrome?.webview
+    && window.location.hostname === "127.0.0.1" && window.location.pathname === "/";
+}
+
+function requestSmbPanel(event) {
+  if (!canAddSmb(HOST_MODE) || !event.isTrusted || !window.navigator.userActivation?.isActive
+      || !document.hasFocus() || document.visibilityState !== "visible"
+      || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+    event.preventDefault();
+  } else {
+    const link = event.currentTarget;
+    const href = link.getAttribute("href");
+    if (href?.startsWith("about:blank#tvd-add-smb")) {
+      link.setAttribute("href", href.replace(/\/locale\/(?:zh-CN|en|ja)(?:\/theme\/(?:dark|light))?$/, "") + "/locale/" + activeLanguage() + "/theme/" + (document.documentElement?.dataset.theme === "light" || (!document.documentElement?.dataset.theme && window.matchMedia?.("(prefers-color-scheme: light)")?.matches) ? "light" : "dark"));
+    }
+  }
+  // Preserve default link activation for WebView2's IsUserInitiated check.
+}
+
 function buildDom() {
   const root = el("div", { class: "vw-settings", dataset: { viewName: "settings" } });
 
   // —— 页头（index.html:337）——
   root.append(el("header", { class: "st-head" }, [
-    el("h2", { text: "设置" }),
-    el("p", { class: "st-sub", text: "外观、下载目录与数据" }),
+    el("h2", { text: "设置", "data-i18n": "settings" }),
+    el("p", { class: "st-sub", text: "外观、下载目录与数据", "data-i18n": "settingsSubtitle" }),
   ]));
+
+  const languageSelect = el("select", {
+    id: "st-interface-language", class: "st-language-select",
+    "aria-describedby": "st-interface-language-note",
+  });
+  const optionsByLanguage = new Map();
+  function updateLanguageOptions() {
+    for (const { value, label } of languageOptions()) {
+      const option = optionsByLanguage.get(value) || el("option", { value });
+      if (!optionsByLanguage.has(value)) {
+        optionsByLanguage.set(value, option);
+        languageSelect.append(option);
+      }
+      option.textContent = label;
+    }
+    languageSelect.value = languagePreference();
+  }
+  languageSelect.addEventListener("change", () => {
+    if (setLanguage(languageSelect.value)) {
+      updateLanguageOptions();
+      applyTranslations(root, activeLanguage());
+      refreshPanelLocales(root);
+      showStageProfile(stageProfile);
+      refreshSmbProfiles();
+      applyLogoutScopeHint();
+    }
+  });
+  updateLanguageOptions();
+  root.append(el("section", { class: "st-card" }, [
+    el("label", { class: "st-card-label", for: "st-interface-language", "data-i18n": "language" }),
+    languageSelect,
+    el("p", {
+      id: "st-interface-language-note", class: "st-hint", "data-i18n": "languageNote",
+    }),
+  ]));
+  const storageList = el("ul", { class: "st-smb-list", "aria-live": "polite" });
+  const smbHost = el("input", {
+    id: "st-smb-host", class: "u-input st-smb-input",
+    type: "text", maxlength: "253", autocomplete: "off",
+    spellcheck: "false", placeholder: "nas.local / 192.168.1.10",
+    "aria-describedby": "st-smb-direct-note",
+  });
+  const smbPath = el("input", {
+    id: "st-smb-path", class: "u-input st-smb-input",
+    type: "text", maxlength: "1024", autocomplete: "off",
+    spellcheck: "false", placeholder: "share/folder",
+    "aria-describedby": "st-smb-direct-note",
+  });
+  const smbConnect = el("a", {
+    class: "u-btn u-btn--ghost st-smb-connect",
+    href: "#", "aria-disabled": "true", tabindex: "-1",
+    text: "连接 SMB", "data-i18n": "settingsSmbConnect",
+    onclick: function (event) {
+      if (smbConnect.getAttribute("aria-disabled") === "true") {
+        event.preventDefault();
+        return;
+      }
+      requestSmbPanel(event);
+    },
+  });
+  function updateSmbDirect(event) {
+    const parsed = parseSmbAddressInput(
+      smbHost.value, smbPath.value, event?.target === smbPath);
+    if (parsed.pasted && parsed.address) {
+      smbHost.value = parsed.host;
+      smbPath.value = parsed.path;
+    }
+    const enabled = !!parsed.address;
+    smbConnect.setAttribute("aria-disabled", String(!enabled));
+    smbConnect.setAttribute("tabindex", enabled ? "0" : "-1");
+    smbConnect.setAttribute(
+      "href",
+      enabled
+        ? "about:blank#tvd-add-smb/direct/" + encodeURIComponent(parsed.address)
+        : "#");
+  }
+  for (const field of [smbHost, smbPath]) {
+    field.addEventListener("input", updateSmbDirect);
+    field.addEventListener("keydown", function (event) {
+      if (event.key !== "Enter") return;
+      updateSmbDirect(event);
+      if (smbConnect.getAttribute("aria-disabled") !== "false") return;
+      event.preventDefault();
+      smbConnect.focus();
+    });
+  }
+  const storageCard = el("section", { class: "st-card st-storage", hidden: true }, [
+    el("h3", { class: "st-card-label", text: "存储", "data-i18n": "settingsStorage" }),
+    el("div", { class: "st-smb-form" }, [
+      el("div", { class: "st-smb-field" }, [
+        el("label", {
+          class: "st-hint", for: "st-smb-host",
+          text: "服务器 IP 或域名", "data-i18n": "settingsSmbHost",
+        }),
+        smbHost,
+      ]),
+      el("div", { class: "st-smb-field" }, [
+        el("label", {
+          class: "st-hint", for: "st-smb-path",
+          text: "共享名／路径", "data-i18n": "settingsSmbPath",
+        }),
+        smbPath,
+      ]),
+      smbConnect,
+    ]),
+    el("p", {
+      id: "st-smb-direct-note", class: "st-hint",
+      text: "可粘贴完整共享地址。默认使用 SMB3 / 445，用户名和密码只在受信的本机窗口中输入。",
+      "data-i18n": "settingsSmbDirectNote",
+    }),
+    el("p", {
+      class: "st-hint st-smb-policy",
+      text: "连接成功后，可在下载时选择此共享。",
+      "data-i18n": "settingsSmbPolicy",
+    }),
+    el("a", {
+      class: "st-smb-advanced", href: "about:blank#tvd-add-smb",
+      text: "管理已保存连接",
+      "data-i18n": "settingsSmbAdvanced", onclick: requestSmbPanel,
+    }),
+  ]);
+  storageCard.append(storageList);
+  root.append(storageCard);
+
+  applyTranslations(root);
 
   // —— 卡一：账号（index.html:342-379 逐序：label→账号行区→错误行→
   //    添加小号→三步卡→hint；T19b 凭据/多账号合并回 2.1 单区，
   //    主号/小号行同落 #acct-region 等价位）——
   const acctRegion = el("div", {
-    class: "st-region", role: "list", "aria-label": "账号凭据",
+    class: "st-region", role: "list", "aria-label": t("stAccountRegion"), "data-i18n-aria": "stAccountRegion",
   });
   const acctErr = el("p", { class: "st-err-line", role: "alert", text: "" });
   const btnAdd = el("button", {
     class: "u-btn u-btn--ghost st-add-btn", type: "button",
-    text: "＋ 添加小号",
+    text: t("stAddAlt"), "data-i18n": "stAddAlt",
     onclick: function () { openAdd(); },
   });
   const addCard = buildAddCard();
   const credHint = el("p", {
     class: "st-hint",
-    // index.html:378 逐字（2.1 静态恒显，不随登录态隐现）
-    text: "退出后本地登录授权将被删除，重新登录需输入手机号与验证码；任务清单和已下载视频不会被删除。下载进行中无法退出。",
+    "data-i18n": HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote",
+    text: t(HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote", activeLanguage()),
   });
-  root.append(makeCard("账号",
+  root.append(makeCard("stAccountCard",
     // addCard.el：DOM 节点才可入树（el() 对非节点子项会 String() 化）
     [acctRegion, acctErr, btnAdd, addCard.el, credHint]));
 
@@ -591,31 +851,61 @@ function buildDom() {
   // 静默构造，杜绝 mount 期 set_appearance 副作用覆盖已存外观。
   segSilent = true;
   const appearanceSeg = createSegmented(appearanceSegs(HOST_MODE), {
-    value: "dark", ariaLabel: "界面外观",
+    value: "dark", ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
     onChange: function (v) { onAppearanceSeg(v); },
   });
   appearanceSeg.el.classList.add("st-appearance");
   segSilent = false;
   // 壁纸面板：仅在选中「每日壁纸」时展开
   const wpPanel = buildWallpaperPanel();
-  root.append(makeCard("界面外观", [
+  const reduceStage = el("input", {
+    class: "st-stage-switch", type: "checkbox", role: "switch",
+    "aria-describedby": "st-stage-effects-hint",
+  });
+  let stageProfile = stageViewportProfile(window.innerWidth);
+  const stageProfileOptions = [
+    { value: "mobile", label: t("stStageMobile"), labelKey: "stStageMobile" },
+    { value: "tablet", label: t("stStageTablet"), labelKey: "stStageTablet" },
+    { value: "desktop", label: t("stStageDesktop"), labelKey: "stStageDesktop" },
+  ];
+  function showStageProfile(value) {
+    stageProfile = value;
+    reduceStage.checked = stageEffectsReduced(value);
+    reduceStage.setAttribute("aria-label", t("stStageReduce") + ": " + t(stageProfileOptions.find(item => item.value === value).labelKey));
+  }
+  const stageProfileField = createSegmented(stageProfileOptions, {
+    value: stageProfile,
+    ariaLabel: t("stStageScope"), ariaKey: "stStageScope",
+    onChange: showStageProfile,
+  });
+  stageProfileField.el.classList.add("st-stage-profile");
+  showStageProfile(stageProfile);
+  reduceStage.addEventListener("change", () => setStageEffectsReduced(stageProfile, reduceStage.checked));
+  const stageEffectsRow = el("section", { class: "st-stage-pref", "aria-labelledby": "st-stage-effects-title" }, [
+    el("div", { class: "st-stage-effects-copy" }, [
+      el("strong", { id: "st-stage-effects-title", text: t("stStageReduce"), "data-i18n": "stStageReduce" }),
+      el("span", { class: "st-hint", id: "st-stage-effects-hint", text: t("stStageNote"), "data-i18n": "stStageNote" }),
+    ]),
+    el("div", { class: "st-stage-effects-controls" }, [stageProfileField.el, reduceStage]),
+  ]);
+  root.append(makeCard("stAppearanceCard", [
     appearanceSeg.el,
     el("p", {
       class: "st-hint",
-      text: HOST_MODE !== "headless"
-        ? "静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新；液态玻璃：实时采样窗口正后方的真实画面（仅 Windows），更耗性能。"
-        : "静态暗（默认）：经典深色玻璃；静态亮：浅色玻璃；每日壁纸：Bing 每日一图，每天 00:00 自动更新。",
+      id: "st-appearance-note",
+      text: t(HOST_MODE !== "headless" ? "stAppearanceNoteLocal" : "stAppearanceNoteHeadless"),
+      "data-i18n": HOST_MODE !== "headless" ? "stAppearanceNoteLocal" : "stAppearanceNoteHeadless",
     }),
     wpPanel.el,
+    stageEffectsRow,
   ]));
 
   // —— 卡：任务导入 / 导出（仅元数据，绝不含视频本体）——
   const taskPanel = buildTaskPortPanel();
-  root.append(makeCard("任务导入 / 导出", [
+  root.append(makeCard("stTaskPortCard", [
     el("p", {
       class: "st-hint",
-      text: "导出的任务包只含条目元数据（名称/大小/日期/状态），不含任何视频文件；"
-          + "导入时会按本机下载根目录重新落位，条目一律回到待下载状态。",
+      text: t("stTaskPortNote"), "data-i18n": "stTaskPortNote",
     }),
     taskPanel.el,
   ]));
@@ -627,29 +917,29 @@ function buildDom() {
   });
   if (window.TVGPath) window.TVGPath.bind(rootInput);
   const btnChoose = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "浏览",
+    class: "u-btn u-btn--ghost", type: "button", text: t("stBrowse"), "data-i18n": "stBrowse",
     onclick: function () { chooseFolder(rootInput, btnChoose); },
   });
   const btnOpen = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "打开",
+    class: "u-btn u-btn--ghost", type: "button", text: t("stOpen"), "data-i18n": "stOpen",
     onclick: function () { openRoot(rootInput, btnOpen); },
   });
   const btnCopy = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "复制",
+    class: "u-btn u-btn--ghost", type: "button", text: t("stCopy"), "data-i18n": "stCopy",
     onclick: function () { copyRoot(rootInput); },
   });
   const btnSave = el("button", {
-    class: "u-btn u-btn--primary", type: "button", text: "保存",
+    class: "u-btn u-btn--primary", type: "button", text: t("stSave"), "data-i18n": "stSave",
     onclick: function () { saveRoot(rootInput, btnSave); },
   });
   const pathHint = el("p", {
     class: "st-hint",
     // index.html:408 逐字
-    text: "账号会话、任务清单与下载内容都保存在程序平级的「TG视频下载器数据」目录，不会上传。",
+    text: t("stRootNote"), "data-i18n": "stRootNote",
   });
-  root.append(makeCard("下载根目录", [
+  root.append(makeCard("stRootCard", [
     el("div", { class: "st-path-row" }, [
-      el("label", { class: "st-sr-only", for: "st-root", text: "下载根目录" }),
+      el("label", { class: "st-sr-only", for: "st-root", text: t("stRootCard"), "data-i18n": "stRootCard" }),
       rootInput,
       btnChoose,
       btnCopy,
@@ -660,15 +950,16 @@ function buildDom() {
   ]));
 
   const btnWebLogout = el("button", {
-    class: "u-btn u-btn--ghost", type: "button", text: "退出此浏览器",
+    class: "u-btn u-btn--ghost", type: "button", text: t("browserLogout", activeLanguage()),
+    "data-i18n": "browserLogout",
     hidden: true,
     onclick: logoutWeb,
   });
-  const webCard = makeCard("Web 服务", [
+  const webCard = makeCard("stWebCard", [
     btnWebLogout,
     el("p", {
       class: "st-hint",
-      text: "只结束浏览器管理员会话；Telegram 登录与下载任务保持不变。",
+      text: t("stWebNote"), "data-i18n": "stWebNote",
     }),
   ]);
   webCard.hidden = true;
@@ -677,6 +968,7 @@ function buildDom() {
   refs = {
     root: root,
     appearanceSeg: appearanceSeg,
+    selectStageProfile(value) { stageProfileField.set(value); },
     wpPanel: wpPanel,
     tpPanel: taskPanel,
     acctRegion: acctRegion,
@@ -690,8 +982,11 @@ function buildDom() {
     btnOpen: btnOpen,
     pathHint: pathHint,
     btnWebLogout: btnWebLogout,
+    storageList, storageCard,
     webCard: webCard,
   };
+  applyTranslations(root, activeLanguage());
+      refreshPanelLocales(root);
   return root;
 }
 
@@ -700,7 +995,7 @@ function buildDom() {
 // 2.1 margin 语汇（label 16/7、hint 18、block 钮 10），不做 flex gap。
 function makeCard(label, children) {
   return el("div", { class: "st-card" },
-    [el("label", { class: "st-card-label", text: label })].concat(children));
+    [el("label", { class: "st-card-label", text: t(label), "data-i18n": label })].concat(children));
 }
 
 // ============================================================
@@ -715,6 +1010,7 @@ async function loadAll() {
     ready = false;
   }
   if (!ready) {
+    applyLogoutScopeHint();
     renderAccounts();
     return;
   }
@@ -750,8 +1046,11 @@ async function loadAll() {
     if (r && typeof r.mode === "string" && r.mode !== HOST_MODE) {
       HOST_MODE = r.mode;
       if (typeof window !== "undefined") window.__TVG_HOST_MODE = r.mode;
+      applyLogoutScopeHint();
       rebuildAppearanceSeg();
     }
+    refs.storageCard.hidden = !canAddSmb(r?.mode);
+    if (!refs.storageCard.hidden) renderSmbProfiles(r.smb_profiles);
     if (r && r.mode === "headless") {
       refs.rootInput.readOnly = false;
       refs.btnChoose.hidden = true;
@@ -840,23 +1139,44 @@ function syncSeg(mode) {
 // ---------------------------------------------------------------
 // Task export / import panel
 // ---------------------------------------------------------------
+// Formatted state is retained on the node so a language switch does not
+// require network re-fetch, discard selections, or roll back dynamic status.
+function panelPhrase(key, ...args) { return { key, args, localizedPanelPhrase: true }; }
+function panelText(key, args = []) {
+  return t(key).replace(/\{([0-9]+)\}/g, (_, n) => {
+    const arg = args[Number(n)];
+    return arg?.localizedPanelPhrase === true ? panelText(arg.key, arg.args) : String(arg ?? "");
+  });
+}
+function panelLocale(node, key, ...args) {
+  node._stPanelLocale = { key, args };
+  node.setAttribute("data-st-panel-locale", "");
+  node.textContent = panelText(key, args);
+  return node;
+}
+function refreshPanelLocales(root) {
+  for (const node of root.querySelectorAll("[data-st-panel-locale]")) {
+    const state = node._stPanelLocale;
+    if (state) node.textContent = panelText(state.key, state.args);
+  }
+}
 function buildTaskPortPanel() {
   const listWrap = el("div", { class: "tp-list", hidden: true });
   const list = el("div", { class: "tp-items" });
   const statusLine = el("p", { class: "st-hint", text: "" });
   const openPickerBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: "选择要导出的任务",
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stTpChoose"), "data-i18n": "stTpChoose",
     onclick: function () { toggleTaskPicker(); },
   });
   const exportBtn = el("button", {
-    class: "u-btn u-btn--primary u-btn--sm", type: "button", text: "导出所选",
+    class: "u-btn u-btn--primary u-btn--sm", type: "button", text: t("stTpExport"), "data-i18n": "stTpExport",
     onclick: function () { exportSelectedTasks(); },
   });
   const importInput = el("input", {
     type: "file", accept: "application/json,.json", hidden: true,
   });
   const importBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: "导入任务包",
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stTpImport"), "data-i18n": "stTpImport",
     onclick: function () { importInput.click(); },
   });
   importInput.addEventListener("change", function () {
@@ -889,7 +1209,7 @@ async function toggleTaskPicker() {
   let ready = false;
   try { ready = await ensureApi(); } catch (e) { ready = false; }
   if (!ready) {
-    panel.statusLine.textContent = "读取任务列表失败：桥接未就绪（请刷新页面）";
+    panelLocale(panel.statusLine, "stTpLoadError", panelPhrase("stTpBridge"));
     return;
   }
   let r = null;
@@ -900,19 +1220,17 @@ async function toggleTaskPicker() {
     failure = (e && e.message) || String(e);
   }
   if (!r) {
-    panel.statusLine.textContent = failure
-      ? "读取任务列表失败：" + failure
-      : "读取任务列表失败：桥接未就绪（请刷新页面）";
+    panelLocale(panel.statusLine, "stTpLoadError", failure || panelPhrase("stTpBridge"));
     return;
   }
   if (!r.ok) {
-    panel.statusLine.textContent = "读取任务列表失败：" + (r.error || "未知错误");
+    panelLocale(panel.statusLine, "stTpLoadError", r.error || panelPhrase("stTpUnknown"));
     return;
   }
   const tasks = Array.isArray(r.tasks) ? r.tasks : [];
   panel.list.textContent = "";
   if (!tasks.length) {
-    panel.statusLine.textContent = "任务库为空，没有可导出的任务。";
+    panelLocale(panel.statusLine, "stTpEmpty");
     return;
   }
   tasks.forEach(function (t) {
@@ -920,12 +1238,11 @@ async function toggleTaskPicker() {
     panel.list.append(el("label", { class: "tp-row" }, [
       cb,
       el("span", { class: "tp-title", text: t.title || t.id }),
-      el("span", { class: "tp-meta",
-        text: t.count + " 条 · 已完成 " + t.done + " · " + (t.created || "") }),
+      panelLocale(el("span", { class: "tp-meta" }), "stTpMeta", t.count, t.done, t.created || ""),
     ]));
   });
   panel.listWrap.hidden = false;
-  panel.statusLine.textContent = "勾选后点「导出所选」。";
+  panelLocale(panel.statusLine, "stTpSelectHint");
 }
 
 function tpApi(name, args) {
@@ -973,7 +1290,7 @@ async function exportSelectedTasks() {
     return;
   }
   downloadJson(r.filename, r.bundle);
-  panel.statusLine.textContent = "已导出 " + r.count + " 个任务。";
+  panelLocale(panel.statusLine, "stTpExported", r.count);
 }
 
 async function importTaskBundle(file) {
@@ -1003,15 +1320,15 @@ async function importTaskBundle(file) {
     if (r && r.partial) {
       if (panel) {
         panel.listWrap.hidden = true;
-        panel.statusLine.textContent =
-          "部分导入：仍有 " + r.count + " 个任务保留；重新打开列表可查看。";
+        // 部分导入：明确保留已写入任务。
+        panelLocale(panel.statusLine, "stTpPartial", r.count);
       }
-      toast("error", "部分导入",
-        message + "；仍有 " + r.count + " 个任务保留，请重新打开任务列表核对。");
+      toast("error", t("stTpPartialTitle"),
+        actionToastText(message) + " · " + panelText("stTpPartial", [r.count]));
     } else {
       if (panel) {
         panel.listWrap.hidden = true;
-        panel.statusLine.textContent = "导入失败：" + message;
+        panelLocale(panel.statusLine, "stTpImportError", actionToastText(message));
       }
       toast("error", "导入失败", message);
     }
@@ -1019,9 +1336,9 @@ async function importTaskBundle(file) {
   }
   if (panel) {
     panel.listWrap.hidden = true;
-    panel.statusLine.textContent = "已导入 " + r.count + " 个任务。";
+    panelLocale(panel.statusLine, "stTpImported", r.count);
   }
-  toast("success", "导入完成", r.count + " 个任务已加入任务库");
+  toast("success", "导入完成", panelText("stTpImported", [r.count]));
 }
 
 // ---------------------------------------------------------------
@@ -1030,7 +1347,7 @@ async function importTaskBundle(file) {
 // Rebuild the appearance segment once the host mode is known.
 //
 // loadSettings() can run more than once per mount (mount + onEnter), so this
-// must be idempotent: drop every stray .u-seg already in the card, then insert
+// must be idempotent: drop every stray appearance selector already in the card, then insert
 // the fresh one at the old position. Relying on replaceChild alone left
 // duplicates behind when the old node had already been detached.
 function rebuildAppearanceSeg() {
@@ -1038,7 +1355,7 @@ function rebuildAppearanceSeg() {
   const cur = refs.appearanceSeg.get();
   const oldEl = refs.appearanceSeg.el;
   const fresh = createSegmented(appearanceSegs(HOST_MODE), {
-    value: cur, ariaLabel: "界面外观",
+    value: cur, ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
     onChange: function (v) { onAppearanceSeg(v); },
   });
   fresh.el.classList.add("st-appearance");
@@ -1049,13 +1366,15 @@ function rebuildAppearanceSeg() {
     // querySelectorAll(".u-seg") also sees the mirror and must not touch it.
     const card = oldEl.closest ? oldEl.closest(".st-card") : null;
     if (card && card !== oldEl) {
-      card.querySelectorAll(".u-seg").forEach(function (n) {
+      card.querySelectorAll(".u-seg.st-appearance").forEach(function (n) {
         if (n !== oldEl) n.remove();
       });
     }
     parent.replaceChild(fresh.el, oldEl);
   }
   refs.appearanceSeg = fresh;
+  const note=refs.root.querySelector("#st-appearance-note");
+  if(note){const key=HOST_MODE!=="headless"?"stAppearanceNoteLocal":"stAppearanceNoteHeadless";note.setAttribute("data-i18n",key);note.textContent=t(key);}
 }
 
 function buildWallpaperPanel() {
@@ -1064,7 +1383,7 @@ function buildWallpaperPanel() {
   // 拉成几万像素高。
   const histWrap = el("div", { class: "wp-hist", hidden: true });
   const histList = el("div", { class: "wp-hist-list" });
-  const histSummary = el("span", { class: "wp-hist-sum", text: "已保存的壁纸" });
+  const histSummary = panelLocale(el("span", { class: "wp-hist-sum" }), "stWpSaved");
   const histCaret = el("span", { class: "wp-hist-caret", "aria-hidden": "true", text: "▸" });
   const histToggle = el("button", {
     class: "wp-hist-toggle", type: "button", "aria-expanded": "false",
@@ -1076,11 +1395,11 @@ function buildWallpaperPanel() {
     type: "file", id: "wp-upload", accept: "image/*", hidden: true,
   });
   const uploadBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: "上传背景",
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stWpUpload"), "data-i18n": "stWpUpload",
     onclick: function () { uploadInput.click(); },
   });
   const refreshBtn = el("button", {
-    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: "立即同步",
+    class: "u-btn u-btn--ghost u-btn--sm", type: "button", text: t("stWpSync"), "data-i18n": "stWpSync",
     onclick: function () { refreshWallpaper(true); },
   });
   const row = el("div", { class: "wp-actions" }, [refreshBtn, uploadBtn, uploadInput]);
@@ -1097,7 +1416,7 @@ function buildWallpaperPanel() {
   const el_ = el("div", { class: "wp-panel", hidden: true }, [
     statusLine,
     el("label", { class: "check-line" }, [
-      saveToggle, document.createTextNode(" 保存历史壁纸（之后可随时切回）"),
+      saveToggle, el("span", { text: t("stWpKeep"), "data-i18n": "stWpKeep" }),
     ]),
     row,
     histBox,
@@ -1135,22 +1454,20 @@ async function refreshWallpaper(force) {
     st = await (force ? wpApi("wallpaper_refresh", [true])
                       : wpApi("wallpaper_status", []));
   } catch (e) {
-    panel.statusLine.textContent = "壁纸状态读取失败";
+    panelLocale(panel.statusLine, "stWpLoadError");
     return;
   }
   if (!st || !st.ok) {
-    panel.statusLine.textContent = (st && st.error) || "壁纸同步失败";
+    if (st && st.error) { delete panel.statusLine._stPanelLocale; panel.statusLine.textContent = st.error; }
+    else panelLocale(panel.statusLine, "stWpSyncError");
     return;
   }
   panel.saveToggle.checked = !!st.save_history;
   const cur = st.current;
   if (!cur) {
-    panel.statusLine.textContent = "尚未缓存壁纸，点「立即同步」获取今天的图。";
+    panelLocale(panel.statusLine, "stWpNone");
   } else {
-    const stale = st.outdated && st.latest_date
-      ? "（Bing 已更新为 " + st.latest_date + "，点「立即同步」换新）" : "";
-    panel.statusLine.textContent = "当前：" + (cur.date || "—")
-      + (cur.copyright ? " · " + cur.copyright : "") + stale;
+    panelLocale(panel.statusLine, "stWpCurrent", cur.date || "—", cur.copyright ? " · " + cur.copyright : "", st.outdated && st.latest_date ? panelPhrase("stWpStale", st.latest_date) : "");
     if (cur.file) setWallpaperImage(cur.file);
   }
   renderWallpaperHistory();
@@ -1169,10 +1486,9 @@ async function renderWallpaperHistory() {
   }
   if (panel.histSummary) {
     const latest = items.length ? (items[0].date || "") : "";
-    panel.histSummary.textContent = items.length
-      ? "已保存的壁纸 · " + items.length + " 张"
-        + (latest ? "（最近 " + latest + "）" : "")
-      : "已保存的壁纸";
+    if (items.length && latest) panelLocale(panel.histSummary, "stWpSavedLatest", items.length, latest);
+    else if (items.length) panelLocale(panel.histSummary, "stWpSavedCount", items.length);
+    else panelLocale(panel.histSummary, "stWpSaved");
   }
   items.forEach(function (it) {
     const isUpload = String(it.date || "").startsWith("upload-");
@@ -1477,7 +1793,7 @@ function renderAccounts() {
 function guestRow() {
   return el("div", {
     class: "st-guest-row", role: "listitem", tabindex: "0",
-    text: "未登录 · 点此登录",
+    text: t("skydiveUi69"), "data-i18n": "skydiveUi69",
     onclick: function () { navigate("/login"); },
     onkeydown: function (e) {
       if (e.key === "Enter" || e.key === " ") {
@@ -1492,7 +1808,7 @@ function guestRow() {
 function fallbackRow() {
   const m = meCache || {};
   return el("div", { class: "st-row", role: "listitem" }, [
-    el("span", { class: "st-tag", text: "主号" }),
+    el("span", { class: "st-tag", text: t("skydiveUi73"), "data-i18n": "skydiveUi73" }),
     el("div", { class: "st-info" }, [
       el("div", { class: "st-name", text: m.name || "未登录" }),
       el("div", {
@@ -1507,7 +1823,7 @@ function fallbackRow() {
 function mainRow(main) {
   const standby = uiState(main, warmDone) === "standby";
   const nodes = [
-    el("span", { class: "st-tag", text: "主号" }),
+    el("span", { class: "st-tag", text: t("skydiveUi73"), "data-i18n": "skydiveUi73" }),
     el("div", { class: "st-info" }, [
       el("div", { class: "st-name", text: nameOf(main) }),
       el("div", { class: "st-asub", text: subOf(main) }),
@@ -1521,7 +1837,7 @@ function mainRow(main) {
     // T58 契约 3.4（R6）：待连接行重试（app.js:3476-3502）
     const reconnErr = el("span", { class: "st-reconn-err", text: "" });
     const btnReconn = el("button", {
-      class: "u-btn u-btn--ghost st-sm", type: "button", text: "重试连接",
+      class: "u-btn u-btn--ghost st-sm", type: "button", text: t("skydiveUi75"), "data-i18n": "skydiveUi75",
       onclick: function () { reconnectMain(btnReconn, reconnErr); },
     });
     nodes.push(btnReconn, reconnErr);
@@ -1536,7 +1852,7 @@ function altRow(a) {
   return el("div", {
     class: "st-row st-row--alt", role: "listitem", dataset: { aid: a.id },
   }, [
-    el("span", { class: "st-tag st-tag--alt", text: "小号" }),
+    el("span", { class: "st-tag st-tag--alt", text: t("skydiveUi74"), "data-i18n": "skydiveUi74" }),
     el("div", { class: "st-info" }, [
       el("div", { class: "st-name", text: nameOf(a) }),
       el("div", {
@@ -1549,7 +1865,8 @@ function altRow(a) {
       text: stateText(a, hint, warmDone),
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-sm", type: "button", text: "移除",
+      class: "u-btn u-btn--ghost st-sm", type: "button", text: t("disconnectAlt", activeLanguage()),
+      "data-i18n": "disconnectAlt",
       onclick: function () { askRemove(a.id); },
     }),
   ]);
@@ -1557,10 +1874,18 @@ function altRow(a) {
 
 function logoutButton() {
   return el("button", {
-    class: "u-btn u-btn--danger st-sm", type: "button", text: "退出登录",
+    class: "u-btn u-btn--danger st-sm", type: "button", text: t("logoutAction", activeLanguage()),
+    "data-i18n": "logoutAction",
     disabled: logoutBusy,
     onclick: function (e) { doLogout(e.currentTarget); },
   });
+}
+
+function applyLogoutScopeHint() {
+  if (!refs || !refs.credHint) return;
+  const key = HOST_MODE === "headless" ? "headlessLogoutScopeNote" : "desktopLogoutScopeNote";
+  refs.credHint.setAttribute("data-i18n", key);
+  refs.credHint.textContent = t(key, activeLanguage());
 }
 
 // 2.1 .login-err 口径（style.css:250）：只写文案、不隐现——常驻 min-height
@@ -1642,71 +1967,71 @@ function buildAddCard() {
   });
   const inputCode = el("input", {
     id: "st-add-code", type: "text", class: "st-input",
-    placeholder: "如 12345", autocomplete: "off",
+    placeholder: t("qaUi2_4"), "data-i18n-placeholder": "qaUi2_4", autocomplete: "off",
   });
   const inputPwd = el("input", {
     id: "st-add-pwd", type: "password", class: "st-input",
-    placeholder: "2FA 密码", autocomplete: "off",
+    placeholder: t("qaUi2_6"), "data-i18n-placeholder": "qaUi2_6", autocomplete: "off",
   });
   const addErrEl = el("p", { class: "st-err-line", role: "alert", text: "" });
 
   const btnRecover = el("button", {
     class: "u-btn u-btn--ghost st-block", type: "button", hidden: true,
     // index.html:356 逐字（T58 补充1 可恢复入口）
-    text: "已收到验证码？直接输入",
+    text: t("qaUi2_10"), "data-i18n": "qaUi2_10",
     onclick: function () { addRecover(); },
   });
 
   const stepPhone = el("div", { class: "st-step" }, [
     el("label", { class: "st-label", for: "st-add-phone",
-      text: "小号手机号（含国家区号，不带 +）" }),
+      text: t("stAltPhoneLabel"), "data-i18n": "stAltPhoneLabel" }),
     inputPhone,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: "发送验证码",
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("qaUi2_7"), "data-i18n": "qaUi2_7",
       onclick: function (e) { addStart(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "扫码登录（推荐）",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_8"), "data-i18n": "qaUi2_8",
       onclick: function () { addQrStart(null); },
     }),
     btnRecover,
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "取消",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
 
   const stepCode = el("div", { class: "st-step", hidden: true }, [
     el("label", { class: "st-label", for: "st-add-code",
-      text: "Telegram 登录验证码" }),
+      text: t("qaUi2_1"), "data-i18n": "qaUi2_1" }),
     inputCode,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: "验证并登录",
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("stAltVerifyLogin"), "data-i18n": "stAltVerifyLogin",
       onclick: function (e) { verifyCode(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "返回",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_12"), "data-i18n": "qaUi2_12",
       onclick: function () { addCodeBack(); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "取消",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
 
   const stepPwd = el("div", { class: "st-step", hidden: true }, [
-    el("label", { class: "st-label", for: "st-add-pwd", text: "两步验证密码" }),
+    el("label", { class: "st-label", for: "st-add-pwd", text: t("qaUi2_2"), "data-i18n": "qaUi2_2" }),
     inputPwd,
     el("button", {
-      class: "u-btn u-btn--primary st-block", type: "button", text: "确认",
+      class: "u-btn u-btn--primary st-block", type: "button", text: t("qaUi2_14"), "data-i18n": "qaUi2_14",
       onclick: function (e) { verifyAddPasswordQrAware(e.currentTarget); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "返回",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_12"), "data-i18n": "qaUi2_12",
       onclick: function () { addPwdBack(); },
     }),
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "取消",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { closeAdd(); },
     }),
   ]);
@@ -1714,15 +2039,15 @@ function buildAddCard() {
   const qrImage = el("div", { class: "st-add-qr", hidden: true });
   const btnQrRefresh = el("button", {
     class: "u-btn u-btn--ghost st-block", type: "button", hidden: true,
-    text: "刷新二维码",
+    text: t("qaUi2_9"), "data-i18n": "qaUi2_9",
     onclick: function () { addQrStart(null); },
   });
   const stepQr = el("div", { class: "st-step", hidden: true }, [
-    el("p", { class: "st-hint", text: "用手机 Telegram 的“已登录设备”扫码添加小号；二维码过期后点刷新。" }),
+    el("p", { class: "st-hint", text: t("stAltQrHint"), "data-i18n": "stAltQrHint" }),
     qrImage,
     btnQrRefresh,
     el("button", {
-      class: "u-btn u-btn--ghost st-block", type: "button", text: "取消",
+      class: "u-btn u-btn--ghost st-block", type: "button", text: t("qaUi2_43"), "data-i18n": "qaUi2_43",
       onclick: function () { addQrCancel(); },
     }),
   ]);
@@ -1968,10 +2293,9 @@ async function askRemove(id) {
   removingId = id;
   const a = accounts.find(function (x) { return x.id === id; });
   const ok = await confirmAskP({
-    title: "移除小号？",                                  // index.html:383 逐字
-    // index.html:384 + app.js:3448-3449 动态串（逐字模板）
-    content: (nameOf(a) || id) + "：仅移除本地登录授权，不影响已下载任务。",
-    confirmLabel: "移除",
+    title: t("removeAltTitle", activeLanguage()),
+    content: (nameOf(a) || id) + t("labelSeparator", activeLanguage()) + t("removeAltBody", activeLanguage()),
+    confirmLabel: t("removeAltConfirm", activeLanguage()),
     danger: true,
   });
   const rid = removingId;
@@ -2025,21 +2349,20 @@ async function doLogout(btn) {
 
     if (hasAlt) {
       const ok = await confirmAskP({
-        title: "退出当前主号？",                        // app.js:593 逐字
-        content: "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。",
-        confirmLabel: "退出并提升小号",                  // app.js:597 逐字
+        title: t("logoutMainTitle", activeLanguage()),
+        content: t("logoutMainBody", activeLanguage()),
+        confirmLabel: t("promoteConfirm", activeLanguage()),
         danger: true,
       });
       if (!ok) return;
     } else {
       const ok = await confirmAskP({
-        title: "退出当前账号？",                        // app.js:650 逐字首行
+        title: t("logoutTitle", activeLanguage()),
         content: el("div", { class: "st-confirm-lines" }, [
-          // app.js:650 confirm 串逐行逐字（换行改节点承载）
-          el("p", { text: "· 本地登录信息将被删除，重新登录需输入手机号与验证码" }),
-          el("p", { text: "· 任务清单与已下载视频不受影响" }),
+          el("p", { text: "· " + t("logoutBodyLine1", activeLanguage()) }),
+          el("p", { text: "· " + t("logoutBodyLine2", activeLanguage()) }),
         ]),
-        confirmLabel: "确定",
+        confirmLabel: t("logoutConfirm", activeLanguage()),
         danger: true,
       });
       if (!ok) return;

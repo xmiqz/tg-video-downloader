@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setLanguage } from "../../web/js/i18n.js";
+
+test.beforeEach(() => setLanguage("zh-CN"));
+test.afterEach(() => setLanguage("system"));
 import { mountDrawerRecent, recentDrawerTasks } from "../../web/js/drawer-recent.js";
 
 test("drawer shows the first three unique real task summaries without counting skips as downloads", () => {
@@ -24,6 +28,10 @@ test("drawer shows the first three unique real task summaries without counting s
 function node() {
   return {
     children: [], attributes: {}, events: {},
+    get textContent() {
+      return this.children.map(c => typeof c === "string" ? c : c.textContent).join("");
+    },
+    set textContent(value) { this.children = [value]; },
     append(...children) { this.children.push(...children); },
     appendChild(child) { this.append(child); },
     replaceChildren(...children) { this.children = children; },
@@ -75,3 +83,45 @@ test("drawer reports empty and unavailable states without offering fictitious ta
   assert.equal(list.children.length, 0);
   assert.equal(list.attributes["aria-busy"], undefined);
 });
+
+test("a terminal refresh keeps old rows until a fresh summary replaces them", async () => {
+  const list = node(), note = node();
+  let finish;
+  const events = [];
+  const recent = mountDrawerRecent({
+    doc: { createElement: node }, list, note, select: () => {},
+    read(options) {
+      events.push(options);
+      if (!options.afterPending) return [{ id: "run", total: 1, active: true }];
+      return new Promise(resolve => { finish = resolve; });
+    },
+  });
+  await recent.open();
+  const previous = list.children[0];
+  const updating = recent.open({ preserve: true });
+  assert.equal(list.children[0], previous);
+  assert.equal(note.hidden, true);
+  finish([{ id: "run", total: 1, finished: 1 }]);
+  await updating;
+  assert.equal(list.children[0].children[0].children[1].textContent, "已完成 · 1/1 · 100%");
+  assert.deepEqual(events, [{ afterPending: false }, { afterPending: true }]);
+});
+for (const [locale, empty, complete] of [
+  ["en", "No download tasks yet", "Complete"],
+  ["ja", "ダウンロードタスクはまだありません", "完了"],
+]) {
+  test("drawer independently follows chosen locale " + locale, async () => {
+    setLanguage(locale);
+    const list = node(), note = node();
+    let rows = [];
+    const drawer = mountDrawerRecent({
+      doc: { createElement: node }, list, note,
+      read: async () => rows, select: () => {},
+    });
+    await drawer.open();
+    assert.equal(note.textContent, empty);
+    rows = [{id:"a",total:1,finished:1}];
+    await drawer.open();
+    assert.equal(list.children[0].children[0].children[1].textContent, complete + " · 1/1 · 100%");
+  });
+}

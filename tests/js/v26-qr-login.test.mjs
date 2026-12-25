@@ -32,7 +32,11 @@ test("new browser must log in before the Telegram setup wizard", async () => {
 
 test("v2.6 login view exposes QR login", async () => {
   const source = await readFile(LOGIN_JS, "utf8");
-  assert.match(source, /扫码登录（推荐）/);
+  assert.match(source, /qaText\("qaUi2_8"\)/);
+  const { t } = await import("../../web/js/i18n.js");
+  assert.equal(t("qaUi2_8", "zh-CN"), "扫码登录（推荐）");
+  assert.match(t("qaUi2_8", "en"), /QR code/);
+  assert.match(t("qaUi2_8", "ja"), /QR/);
   assert.match(source, /qr_login_start/);
   assert.match(source, /need_password/);
 });

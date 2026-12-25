@@ -1,3 +1,4 @@
+import { t as qaText } from "../i18n.js";
 // ============================================================
 // views/login.js — T11 登录视图（v2.2 W4-a）
 //
@@ -18,12 +19,13 @@
 // 在 mount/onEnter 内起、onLeave 全清理）；动效仅 --dur-*/--ease-* 令牌。
 // ============================================================
 
-import { el, createOverlay, createToaster } from "../ui/index.js";
+import { el } from "../ui/index.js";
 // T65 弦：登录徽章与壳品牌位同源（构造失败回退文字徽标）
 import { mountXian } from "../motion/xian.js";
 // 登录页页脚构建信息（与 /auth/status 同源；v2.5 起桌面登录视图也要显示）
 import { buildLabel, projectLink, PROJECT_LINK_LABEL } from "../build-label.js";
 import { hasBrowserSession, logoutBrowser } from "../browser-session.js";
+import { t } from "../i18n.js";
 
 // ------------------------------------------------------------
 // ① 契约导出（t8_contract.md §1 恰五员）
@@ -296,7 +298,7 @@ function setBusyUi(on, targetBtn, pendingText) {
   if (on && targetBtn) {
     if (targetBtn) targetBtn.textContent = pendingText;
   } else {
-    submitLabels.forEach(function (label, b) { b.textContent = label; });
+    submitLabels.forEach(function (label, b) { b.textContent = qaText(label); });
   }
   if ($.loginCard) $.loginCard.setAttribute("aria-busy", on ? "true" : "false");
 }
@@ -472,7 +474,7 @@ function renderMeCard(m) {
 }
 
 function renderMePending() {
-  $.meName.textContent = "获取账号资料中…";
+  $.meName.textContent = qaText("qaUi2_26");
   setMeIdentifier("");
   $.meAvatar.textContent = "…";
   errShowAcct("");
@@ -482,7 +484,7 @@ function renderMePending() {
 // me 失败：保底“已登录”卡 + 错误文案 + 内联“重试获取资料”
 // （T58 3.3 R5：文案不出现“重启应用”；app.js showMeError 548-558）。
 function showMeError(text) {
-  $.meName.textContent = "已登录";
+  $.meName.textContent = qaText("qaUi2_23");
   setMeIdentifier("");
   $.meAvatar.textContent = "·";
   errShowAcct("获取账号资料失败：" + (text || "未知错误"));
@@ -561,61 +563,7 @@ function goSettings() {
   else window.location.hash = "#/settings";
 }
 
-// —— toast（settings.js/tasks.js 同款惰性单例；退出三态反馈承接 alert 逐字）——
-let toaster = null;
-function toast(type, text, detail) {
-  if (!toaster) toaster = createToaster({ max: 5 });
-  toaster.show({ type: type, text: text, detail: detail });
-}
-
-// —— 确认弹层（settings.js:305-343 同款 Promise 化；createOverlay 叠在登录
-//    卡之上——.u-overlay 与登录层同 z，DOM 序后者在上，点窗外只关它）——
-let confirmOv = null;
-function confirmAskP(opts) {
-  return new Promise(function (resolve) {
-    let settled = false;
-    const done = function (v) {
-      if (settled) return;
-      settled = true;
-      resolve(v);
-    };
-    destroyConfirm();
-    confirmOv = createOverlay({
-      title: (opts && opts.title) || "确认操作",
-      content: (opts && opts.content) || "",
-      form: "modal",
-      actions: [
-        {
-          key: "ok",
-          label: (opts && opts.confirmLabel) || "确定",
-          primary: !(opts && opts.danger),
-          danger: !!(opts && opts.danger),
-        },
-        { key: "cancel", label: "取消" },
-      ],
-      onAction: function (k) {
-        if (k === "ok") done(true);   // 非 false → 组件自动 close
-      },
-      onClose: function () { done(false); },
-      ariaLabel: (opts && opts.title) || "确认操作",
-    });
-    confirmOv.el.classList.add("lg-confirm");
-    document.body.appendChild(confirmOv.el);
-    confirmOv.open();
-  });
-}
-
-function destroyConfirm() {
-  if (confirmOv) {
-    // 先 close 收敛 Promise（destroy 不触发 onClose，直接 destroy 会悬死 await）
-    if (confirmOv.isOpen()) confirmOv.close("destroy");
-    confirmOv.destroy();
-    confirmOv = null;
-  }
-}
-
-// —— T19f-D：退出登录（settings.js:1207-1285 / app.js:632-693 三态逐字承接；
-//    本弹层内收口：promoted 刷账号卡、logged_out 切登录表单手机步）——
+// —— 浏览器管理员会话注销：只结束网页 cookie 会话，不改 Telegram 登录。 ——
 async function doLogoutBrowser(button, account) {
   if (button.disabled) return;
   button.disabled = true;
@@ -626,93 +574,6 @@ async function doLogoutBrowser(button, account) {
   } catch {
     showError("退出此浏览器失败，请重试。");
     button.disabled = false;
-  }
-}
-
-let logoutBusy = false;
-async function doLogoutAcct(btn) {
-  if (logoutBusy) return;
-  logoutBusy = true;
-  if (btn) btn.disabled = true;
-  try {
-    // is_active 守卫（app.js:637-640 alert 逐字 → toast 承接）
-    try {
-      const ready = await bridgeReady(BRIDGE_TIMEOUT_MS);
-      if (ready && await api().is_active()) {
-        toast("error", "有下载任务正在进行，请先到「下载中」中止下载后再退出。");
-        return;
-      }
-    } catch (e) { /* 探测失败不拦截（app.js:640 空 catch 原状） */ }
-
-    // 有小号 → 提升语义（app.js:642-650）
-    let hasAlt = false;
-    try {
-      const al = await api().account_list();
-      if (al && al.ok && Array.isArray(al.accounts)) {
-        hasAlt = al.accounts.some(function (x) {
-          return x.id && x.id !== "main";
-        });
-      }
-    } catch (e) { /* 拿不到按无小号走原确认 */ }
-
-    if (hasAlt) {
-      const ok = await confirmAskP({
-        title: "退出 Telegram 主号？",
-        content: "登录中的小号将自动成为主号；本地任务与已下载文件不受影响。",
-        confirmLabel: "退出并提升小号",                  // app.js:597 逐字
-        danger: true,
-      });
-      if (!ok) return;
-    } else {
-      const ok = await confirmAskP({
-        title: "退出 Telegram 账号？",
-        content: el("ul", { class: "lg-logout-details" }, [
-          el("li", { text: "下载服务将移除此 Telegram 账号的登录会话，下次需重新登录。" }),
-          el("li", { text: "任务清单和已下载的视频会保留。" }),
-        ]),
-        confirmLabel: "退出 Telegram",
-        danger: true,
-      });
-      if (!ok) return;
-    }
-
-    let r = null;
-    try { r = await api().logout(); }
-    catch (e) {
-      toast("error", "退出登录失败", (e && e.message) || String(e));
-      return;
-    }
-    if (!r || !r.ok) {
-      toast("error", (r && r.error) || "退出登录失败");   // app.js:652 逐字兜底
-      return;
-    }
-
-    const mm = window.__t8me;
-    if (r.stage === "promoted") {
-      // 小号提升为主号：不切登录表单，账号卡刷新资料（app.js:609-630）
-      toast("ok", "小号已提升为主号",                    // app.js:628 逐字
-        r.warning ? "重新连接中，重启后可自动恢复" : null);
-      if (mm && typeof mm.sync === "function") {
-        try { mm.sync(); } catch (e) { /* 镜像刷新失败不阻塞 */ }
-      }
-      renderMePending();
-      fetchMe(epoch);
-      return;
-    }
-
-    // stage=logged_out：清光回登录表单（app.js:655-686 收口，弹层内手机步起）
-    stopPoll();
-    showLoginForm("anonymous");
-    setStep("phone");
-    const g = window.__t8guest;
-    if (g && typeof g.hide === "function") g.hide();       // app.js:677 hideGuestBar
-    if (mm && typeof mm.reset === "function") mm.reset();  // 侧底 me 三串回未登录
-    errShow("");
-    errShowAcct("");
-    noticeShow("");
-  } finally {
-    logoutBusy = false;
-    if (btn) btn.disabled = false;
   }
 }
 
@@ -767,53 +628,53 @@ function showLoginForm(entryState) {
 // 失败返回带错误文案的降级元素 + console.error，绝不抛 rejected Promise）
 // ------------------------------------------------------------
 function buildDom() {
-  const labelPhone = el("label", { class: "lg-label", for: "lg-phone", text: "手机号（含国家区号，不带 +）" });
-  const labelCode = el("label", { class: "lg-label", for: "lg-code", text: "Telegram 登录验证码" });
-  const labelPwd = el("label", { class: "lg-label", for: "lg-pwd", text: "两步验证密码" });
+  const labelPhone = el("label", { class: "lg-label", for: "lg-phone", text: qaText("qaUi2_0"), "data-i18n": "qaUi2_0" });
+  const labelCode = el("label", { class: "lg-label", for: "lg-code", text: qaText("qaUi2_1"), "data-i18n": "qaUi2_1" });
+  const labelPwd = el("label", { class: "lg-label", for: "lg-pwd", text: qaText("qaUi2_2"), "data-i18n": "qaUi2_2" });
 
   $.inputPhone = el("input", {
     class: "lg-input", id: "lg-phone", type: "tel",
     inputmode: "tel", autocomplete: "tel", placeholder: "8613800000000",
-    "aria-label": "手机号", enterkeyhint: "go",
+    "aria-label": qaText("qaUi2_3"), "data-i18n-aria": "qaUi2_3", enterkeyhint: "go",
   });
   $.inputCode = el("input", {
     class: "lg-input", id: "lg-code", type: "text",
-    inputmode: "numeric", autocomplete: "one-time-code", placeholder: "如 12345",
-    "aria-label": "验证码", enterkeyhint: "go",
+    inputmode: "numeric", autocomplete: "one-time-code", placeholder: qaText("qaUi2_4"), "data-i18n-placeholder": "qaUi2_4",
+    "aria-label": qaText("qaUi2_5"), "data-i18n-aria": "qaUi2_5", enterkeyhint: "go",
   });
   $.inputPwd = el("input", {
     class: "lg-input", id: "lg-pwd", type: "password",
-    autocomplete: "current-password", placeholder: "2FA 密码",
-    "aria-label": "两步验证密码", enterkeyhint: "go",
+    autocomplete: "current-password", placeholder: qaText("qaUi2_6"), "data-i18n-placeholder": "qaUi2_6",
+    "aria-label": qaText("qaUi2_2"), "data-i18n-aria": "qaUi2_2", enterkeyhint: "go",
   });
 
-  $.btnPhone = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "发送验证码", onClick: function () { doSendCode(); } });
+  $.btnPhone = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: qaText("qaUi2_7"), "data-i18n": "qaUi2_7", onClick: function () { doSendCode(); } });
   $.btnQr = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button",
-    text: "扫码登录（推荐）", onClick: function () { startQrLogin(); },
+    text: qaText("qaUi2_8"), "data-i18n": "qaUi2_8", onClick: function () { startQrLogin(); },
   });
   $.btnQrRefresh = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "刷新二维码", onClick: function () { startQrLogin(); },
+    text: qaText("qaUi2_9"), "data-i18n": "qaUi2_9", onClick: function () { startQrLogin(); },
   });
   $.qrImage = el("div", { class: "lg-qr", hidden: true });
   // T58 3.2：可恢复错误明示入口（默认隐藏；仅用户主动点击才进码步）。
   $.btnRecover = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "已收到验证码？直接输入",
+    text: qaText("qaUi2_10"), "data-i18n": "qaUi2_10",
     onClick: function () { $.btnRecover.hidden = true; setStep("code"); },
   });
-  $.btnCode = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "登录", onClick: function () { doVerifyCode(); } });
+  $.btnCode = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: qaText("qaUi2_11"), "data-i18n": "qaUi2_11", onClick: function () { doVerifyCode(); } });
   // 2.1 code 步返回钮逐字「返回」（index.html:57）；pwd 步无返回钮（:59-62）
-  $.btnBackCode = el("button", { class: "u-btn u-btn--ghost lg-block", type: "button", text: "返回", onClick: function () { setStep(prevStep("code")); } });
+  $.btnBackCode = el("button", { class: "u-btn u-btn--ghost lg-block", type: "button", text: qaText("qaUi2_12"), "data-i18n": "qaUi2_12", onClick: function () { setStep(prevStep("code")); } });
   // App-only 投递卡死态的出路：Telegram 只把验证码发到已登录会话时，
   // 已退出/已换机的用户在码步永远等不到，这里提供直接切扫码的入口。
   $.btnQrFromCode = el("button", {
     class: "u-btn u-btn--ghost lg-block", type: "button", hidden: true,
-    text: "收不到验证码？改用扫码登录",
+    text: qaText("qaUi2_13"), "data-i18n": "qaUi2_13",
     onClick: function () { startQrLogin(); },
   });
-  $.btnPwd = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: "确认", onClick: function () { doVerifyPassword(); } });
+  $.btnPwd = el("button", { class: "u-btn u-btn--primary lg-block", type: "button", text: qaText("qaUi2_14"), "data-i18n": "qaUi2_14", onClick: function () { doVerifyPassword(); } });
 
   $.stepPhone = el("div", { class: "lg-step", dataset: { step: "phone" } },
     [labelPhone, $.inputPhone, $.btnPhone, $.btnRecover, $.btnQr]);
@@ -833,7 +694,7 @@ function buildDom() {
 
   $.btnGuestEnter = el("button", {
     class: "u-btn u-btn--ghost lg-block lg-guest-btn", type: "button",
-    text: "暂不登录（游客模式）",
+    text: qaText("qaUi2_15"), "data-i18n": "qaUi2_15",
     onClick: function () { doGuest(); },
   });
 
@@ -845,20 +706,20 @@ function buildDom() {
     if (!mountXian(badge, { size, state: "idle", decorative: true })) badge.textContent = "TG";
     return badge;
   }
-  const projectTitle = "TG 视频下载器";
+  const projectTitle = qaText("app");
   const logoBadge = brandBadge(40);
-  const cardTitle = el("h1", { class: "lg-title", text: projectTitle });
-  const cardSub = el("p", { class: "lg-sub", text: "登录后开始下载频道视频" });
+  const cardTitle = el("h1", { class: "lg-title", text: projectTitle, "data-i18n": "app" });
+  const cardSub = el("p", { class: "lg-sub", text: qaText("qaUi2_16"), "data-i18n": "qaUi2_16" });
 
   $.btnBrowserLogoutGuest = el("button", {
     class: "lg-web-logout", type: "button", hidden: true,
-    text: "退出此浏览器",
+    text: qaText("qaUi2_17"), "data-i18n": "qaUi2_17",
     onClick: function () { doLogoutBrowser(this, false); },
   });
 
   $.loginCard = el("div", {
     class: "u-card lg-card lg-login-card", role: "dialog",
-    "aria-label": "登录", "aria-busy": "false",
+    "aria-label": qaText("qaUi2_11"), "data-i18n-aria": "qaUi2_11", "aria-busy": "false",
   }, [logoBadge, cardTitle, cardSub, $.stepPhone, $.stepCode, $.stepPwd,
     $.stepQr, $.err, $.notice, $.btnGuestEnter, $.btnBrowserLogoutGuest]);
 
@@ -875,12 +736,12 @@ function buildDom() {
   $.acctErr = el("p", { class: "lg-err", role: "alert", hidden: true, text: "" });
   $.btnRetryMe = el("button", {
     class: "lg-account-link", type: "button", hidden: true,
-    text: "重试获取资料",
+    text: qaText("qaUi2_18"), "data-i18n": "qaUi2_18",
     onClick: function () { doRetryMe(); },
   });
   $.btnGoTasks = el("button", {
     class: "lg-account-link", type: "button",
-    text: "去任务库",
+    text: qaText("qaUi2_19"), "data-i18n": "qaUi2_19",
     onClick: function () { goTasks(); },
   });
   $.btnAddAcct = el("button", {
@@ -888,19 +749,14 @@ function buildDom() {
     "aria-labelledby": "lg-account-manage-title", "aria-describedby": "lg-account-options",
     onClick: function () { goSettings(); },
   }, [
-    el("span", { id: "lg-account-manage-title", text: "管理账号" }),
-    el("span", { class: "lg-account-guide", id: "lg-account-options", text: "添加小号、查看账号状态" }),
+    el("span", { id: "lg-account-manage-title", text: qaText("qaUi2_20"), "data-i18n": "qaUi2_20" }),
+    el("span", { class: "lg-account-guide", id: "lg-account-options", text: qaText("qaUi2_21"), "data-i18n": "qaUi2_21" }),
     el("span", { class: "lg-account-arrow", "aria-hidden": "true", text: "›" }),
   ]);
-  $.btnLogout = el("button", {
-    class: "lg-account-link lg-account-logout", type: "button",
-    text: "退出 Telegram",
-    onClick: function () { doLogoutAcct(this); },
-  });
   $.btnBrowserLogout = el("button", {
     class: "lg-account-link", type: "button", hidden: true,
-    text: "退出此浏览器",
-    title: "仅结束网页会话，Telegram 和下载任务不受影响",
+    text: t("browserLogout"),
+    title: qaText("qaUi2_22"), "data-i18n-title": "qaUi2_22",
     onClick: function () { doLogoutBrowser(this, true); },
   });
   $.acctCard = el("section", {
@@ -908,25 +764,25 @@ function buildDom() {
   }, [
     el("header", { class: "lg-account-head" }, [
       brandBadge(34),
-      el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle }),
-      el("span", { class: "lg-account-status", text: "已登录" }),
+      el("h1", { id: "lg-account-heading", class: "lg-title", text: projectTitle, "data-i18n": "app" }),
+      el("span", { class: "lg-account-status", text: qaText("qaUi2_23"), "data-i18n": "qaUi2_23" }),
     ]),
     meRow, $.acctErr, $.btnRetryMe, $.btnAddAcct,
-    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout, $.btnLogout]),
+    el("div", { class: "lg-account-links" }, [$.btnGoTasks, $.btnBrowserLogout]),
   ]);
 
-  submitLabels.set($.btnPhone, "发送验证码");
-  submitLabels.set($.btnQrFromCode, "收不到验证码？改用扫码登录");
-  submitLabels.set($.btnQr, "扫码登录（推荐）");
-  submitLabels.set($.btnQrRefresh, "刷新二维码");
-  submitLabels.set($.btnCode, "登录");
-  submitLabels.set($.btnPwd, "确认");
-  submitLabels.set($.btnRetryMe, "重试获取资料");
-  submitLabels.set($.btnGuestEnter, "暂不登录（游客模式）");
+  submitLabels.set($.btnPhone, "qaUi2_7");
+  submitLabels.set($.btnQrFromCode, "qaUi2_13");
+  submitLabels.set($.btnQr, "qaUi2_8");
+  submitLabels.set($.btnQrRefresh, "qaUi2_9");
+  submitLabels.set($.btnCode, "qaUi2_11");
+  submitLabels.set($.btnPwd, "qaUi2_14");
+  submitLabels.set($.btnRetryMe, "qaUi2_18");
+  submitLabels.set($.btnGuestEnter, "qaUi2_15");
 
   // 构建信息随弹层卡底部走，不再固定在视口底部。
   function buildFooter() {
-    return el("footer", { class: "lg-build", "aria-label": "版本信息", hidden: true }, [
+    return el("footer", { class: "lg-build", "aria-label": qaText("qaUi2_24"), "data-i18n-aria": "qaUi2_24", hidden: true }, [
       el("span", { class: "lg-build-label" }),
       el("a", { class: "lg-build-link", target: "_blank", rel: "noopener noreferrer",
         text: PROJECT_LINK_LABEL }),
@@ -953,7 +809,7 @@ export function mount(container) {
     // 兜底降级元素（契约 R2 教训：不让 rejected Promise 进 mounts 缓存）。
     console.error("[v22login] 登录视图构建失败：", e);
     root = el("div", { class: "lg-view", "data-view-name": "login" },
-      el("p", { class: "lg-err", role: "alert", text: "登录视图加载失败，请稍后重试。" }));
+      el("p", { class: "lg-err", role: "alert", text: qaText("qaUi2_25"), "data-i18n": "qaUi2_25" }));
     return root;
   }
 }
@@ -1088,7 +944,6 @@ export function onLeave() {
   stopQrPoll();
   pollBusy = false;
   if (busy) setBusyUi(false);
-  destroyConfirm(); // T19f-D：离场收确认弹层（close 先行收敛 await）
   // T17 手势增量对称回收（attach* 均返回 detach）
   for (let i = 0; i < gsDetach.length; i++) gsDetach[i]();
   gsDetach = [];

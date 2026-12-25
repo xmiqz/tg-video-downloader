@@ -80,29 +80,44 @@
         <button class="seg" data-f="failed" onclick="edSetFilter('failed')">失败</button>
         <button class="seg" data-f="skipped" onclick="edSetFilter('skipped')">跳过</button>
       </div>
+      <select id="ed2-order" class="glass-btn" aria-label="条目排序" hidden disabled></select>
       <button class="btn glass-btn sm" onclick="edSelectAll(true)">全选</button>
       <button class="btn glass-btn sm" onclick="edSelectAll(false)">清空</button>
       <span id="ed2-counts" class="ed-counts"></span>
+        <nav id="ed2-paging" class="ed2-paging" hidden aria-label="Pages">
+          <button type="button" class="btn glass-btn sm" data-ed-page="prev" onclick="edMovePage(-1)">‹</button>
+          <span data-ed-page="count" role="status" aria-live="polite"></span>
+          <button type="button" class="btn glass-btn sm" data-ed-page="next" onclick="edMovePage(1)">›</button>
+        </nav>
     </div>
 
     <!-- 2.3 智能重命名（高级）：命名前后预览可编辑；勾选=按新名命名，
          取消勾选=使用并展示原文件名；还原命名支持多选 -->
     <div class="glass ed-rename">
-      <label class="check-line"><input id="ed2-rn-toggle" type="checkbox"
-        title="命名前后预览，可编辑；未下载条目下载完成即按此命名"
-        onchange="edRenameTogglePanel()"> 智能重命名（高级）</label>
+      <button class="ed-rn-disclosure" id="ed2-rn-toggle" type="button" aria-expanded="false"
+        aria-controls="ed2-rn-panel" onclick="edRenameTogglePanel()">
+        <span class="ed-rn-title">智能重命名</span>
+        <span class="ed-rn-intro">预览并批量修改文件名</span>
+        <svg class="ed-rn-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
       <div id="ed2-rn-panel" class="ed-rn-panel hidden">
         <div class="ed-rn-acts">
-          <button class="btn glass-btn sm" onclick="edRenameAll(true)">命名全选</button>
-          <button class="btn glass-btn sm" onclick="edRenameAll(false)">命名全不选</button>
-          <button class="btn primary sm" onclick="edRenameApply(this)">应用命名</button>
-          <button class="btn glass-btn sm" onclick="edRenameRestore(this)">还原命名</button>
-          <label class="check-line"><input type="radio" name="ed2-rn-tier"
-            value="rename" checked onchange="edRenameTier('rename')"> 改名</label>
-          <label class="check-line"><input type="radio" name="ed2-rn-tier"
-            value="wide" onchange="edRenameTier('wide')"> 更宽上下文命名</label>
-          <span class="ed-rn-note">勾选=参与命名；取消勾选=使用原文件名；未下载条目下载完成即按此命名</span>
+          <div class="ed-rn-mode" role="radiogroup" aria-label="命名方式">
+            <label><input type="radio" name="ed2-rn-tier" value="rename" checked onchange="edRenameTier('rename')"><span>改名</span></label>
+            <label><input type="radio" name="ed2-rn-tier" value="wide" onchange="edRenameTier('wide')"><span>更多上下文</span></label>
+          </div>
+          <div class="ed-rn-selection" role="group" aria-label="预览勾选">
+            <button class="btn glass-btn sm" onclick="edRenameAll(true)">全选</button>
+            <button class="btn glass-btn sm" onclick="edRenameAll(false)">取消全选</button>
+          </div>
+          <div class="ed-rn-actions" role="group" aria-label="命名操作">
+            <button class="btn glass-btn sm" onclick="edRenameRestore(this)">还原命名</button>
+            <button class="btn primary sm" onclick="edRenameApply(this)">应用命名</button>
+          </div>
         </div>
+        <p class="ed-rn-note">勾选后才能应用新名，未下载的文件会在下载完成后使用新名。</p>
         <div id="ed2-rn-rows"></div>
       </div>
     </div>
@@ -136,11 +151,12 @@
   </div>
 
   <div id="ed2-folder-modal" class="modal-mask hidden" role="dialog"
-       aria-modal="true" aria-labelledby="ed2-folder-modal-title">
+       aria-modal="true" aria-hidden="true" aria-labelledby="ed2-folder-modal-title"
+       tabindex="-1">
     <div class="modal glass ed-folder-modal">
       <div class="modal-head">
         <h3 id="ed2-folder-modal-title">选择保存目录</h3>
-        <button class="icon-btn" type="button" aria-label="关闭"
+        <button id="ed2-folder-close" class="icon-btn" type="button" aria-label="关闭"
                 onclick="edCloseFolderPicker()">×</button>
       </div>
       <p class="modal-sub">仅显示服务器允许目录内的文件夹。</p>
@@ -152,11 +168,13 @@
                aria-label="当前目录">
       </div>
       <div id="ed2-folder-list" class="ed-folder-list"></div>
-      <p id="ed2-folder-status" class="modal-sub ed-folder-status"></p>
+      <p id="ed2-folder-status" class="modal-sub ed-folder-status"
+         aria-live="polite" aria-atomic="true"></p>
       <div class="ed-folder-actions">
         <button class="btn glass-btn" type="button"
                 onclick="edCloseFolderPicker()">取消</button>
-        <button class="btn primary" type="button"
+        <button id="ed2-folder-select" class="btn primary" type="button"
+                disabled aria-disabled="true" aria-describedby="ed2-folder-status"
                 onclick="edUseCurrentFolder()">选择此目录</button>
       </div>
     </div>
@@ -164,6 +182,7 @@
 
   <script src="js/path-format.js"></script>
   <script type="module" src="js/bridge.js"></script>
+  <script src="js/taskedit-locale.js"></script>
   <script src="js/taskedit.js"></script>
 </body>
 </html>

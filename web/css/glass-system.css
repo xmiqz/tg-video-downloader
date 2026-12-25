@@ -1162,7 +1162,7 @@ html[data-theme="wallpaper"].wp-adaptive[data-lum] body
   /* Near-white samples on bright photos are useful for choosing dark ink,
      not as paint. Mix their hue into a cooler, lower-luminance substrate. */
   html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
-    :is(.sh-side:not(.sh-drawer), .nw-wiz > .u-card, .tk-card, .st-card, .ac-group) {
+    :is(.sh-side:not(.sh-drawer), .nw-wiz > .u-card, .tk-card, .st-card) {
     --bright-glass-hue: color-mix(in srgb, rgb(var(--wp-local-rgb, 241 246 252)) 28%, #98adc8);
     background:
       linear-gradient(155deg, rgba(245, 251, 255, .07), transparent 58%),
@@ -1180,6 +1180,17 @@ html[data-theme="wallpaper"].wp-adaptive[data-lum] body
   :root[data-theme="wallpaper"].wp-adaptive .sh-side:not(.sh-drawer)
     :is(.sh-brand-name, .sh-nav-label) { text-shadow: none; }
 }
+/* Download groups use the same wallpaper material at every width. */
+html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
+  .ac-group {
+  --bright-glass-hue: color-mix(in srgb, rgb(var(--wp-local-rgb, 241 246 252)) 28%, #98adc8);
+  background:
+    linear-gradient(155deg, rgba(245, 251, 255, .07), transparent 58%),
+    color-mix(in srgb, var(--bright-glass-hue) calc(100% * max(.44, var(--wp-local-alpha, .56))), transparent) !important;
+  border-color: rgba(231, 243, 255, .40) !important;
+  box-shadow: inset 0 1px 0 rgba(251, 253, 255, .33),
+    inset 0 -1px 0 rgba(112, 141, 179, .15), 0 9px 30px var(--wp-drop) !important;
+}
 html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
   -webkit-backdrop-filter: blur(16px) saturate(155%) !important;
   backdrop-filter: blur(16px) saturate(155%) !important;
@@ -1192,7 +1203,13 @@ html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
     backdrop-filter: blur(8px) saturate(124%) !important;
   }
   html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body
-    :is(.nw-wiz > .u-card, .tk-card, .st-card, .ac-group) {
+    :is(.nw-wiz > .u-card, .tk-card, .st-card) {
+    -webkit-backdrop-filter: blur(5px) saturate(120%) !important;
+    backdrop-filter: blur(5px) saturate(120%) !important;
+  }
+}
+@media (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"].wp-adaptive[data-lum="bright"] body .ac-group {
     -webkit-backdrop-filter: blur(5px) saturate(120%) !important;
     backdrop-filter: blur(5px) saturate(120%) !important;
   }
@@ -1234,6 +1251,119 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
 @media (min-width: 640px) and (prefers-reduced-transparency: reduce) {
   html[data-theme="wallpaper"].wp-adaptive body .nw-wiz > .u-card {
     --wp-local-alpha: 1 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* The relay's selected row must remain readable over both wallpaper modes. */
+html[data-theme="wallpaper"] body [data-xian-relay="on"] .xian-stage-task-item.is-active {
+  background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface) 78%) !important;
+}
+
+/* Stage 3.1: only the outside pane samples the wallpaper. The expanded
+   file area inherits that glass rather than re-sampling and doubling blur. */
+.ac-stage-host[data-xian-relay="on"] {
+  --stage-pane-tint: rgba(15, 23, 38, .41);
+  --stage-light-sheen: rgba(222, 240, 255, .10);
+  --stage-edge-glint: rgba(227, 245, 255, .27);
+  --stage-reading-fill: rgba(16, 24, 40, .36);
+  --stage-reading-ink: #f2f6ff;
+  --stage-speed-ink: #cae5ff;
+  --stage-fold-wash: rgba(26, 39, 60, .20);
+  --stage-fold-edge: color-mix(in srgb, var(--color-text) 19%, transparent);
+  --stage-row-wash: color-mix(in srgb, var(--color-surface-raise) 25%, transparent);
+}
+html:is([data-theme="light"],[data-theme="wallpaper"][data-lum="bright"]) .ac-stage-host[data-xian-relay="on"] {
+  --stage-pane-tint: rgba(236, 243, 252, .60);
+  --stage-light-sheen: rgba(255, 255, 255, .33);
+  --stage-edge-glint: rgba(255, 255, 255, .63);
+  --stage-reading-fill: rgba(245, 249, 255, .36);
+  --stage-reading-ink: #25374e;
+  --stage-speed-ink: #214b78;
+  --stage-fold-wash: rgba(255, 255, 255, .23);
+  --stage-fold-edge: rgba(53, 81, 116, .23);
+}
+/* On pale photos, white-on-white washes out the material. Use a
+   neutral transmitted tint and a narrow edge instead of opaque color. */
+html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="on"] {
+  --stage-pane-tint: rgba(143, 141, 138, .31);
+  --stage-light-sheen: rgba(255, 255, 255, .14);
+  --stage-edge-glint: rgba(255, 255, 255, .45);
+  --stage-reading-fill: rgba(248, 247, 242, .48);
+  --stage-fold-wash: rgba(248, 247, 244, .19);
+  --stage-reading-ink: #121319;
+  --stage-speed-ink: #18365b;
+}
+@media (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"][data-lum] body .ac-stage-host[data-xian-relay="on"] {
+    border: 1px solid color-mix(in srgb, var(--color-text) 29%, transparent) !important;
+    background: linear-gradient(148deg, var(--stage-light-sheen), transparent 35%),
+      var(--stage-pane-tint) !important;
+    -webkit-backdrop-filter: blur(4px) saturate(116%) !important;
+    backdrop-filter: blur(4px) saturate(116%) !important;
+    box-shadow: inset 0 1px 0 var(--stage-edge-glint) !important;
+  }
+  html body .ac-stage-host[data-xian-relay="on"] :is(.xian-stage-telemetry-node, .xian-stage-card, .xian-stage-task-item) {
+    background: var(--stage-row-wash) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html:is([data-theme],[data-lum],.wp-adaptive) body .ac-stage-host[data-xian-relay="on"] #active-stage-files.xian-stage-bay {
+    background: linear-gradient(180deg, var(--stage-fold-wash), transparent) !important;
+    border: 1px solid var(--stage-fold-edge) !important;
+    border-top-color: transparent !important;
+    border-radius: 0 0 10px 10px !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html body .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item.is-active {
+    background: color-mix(in srgb, var(--color-primary) 17%, transparent) !important;
+    border-color: color-mix(in srgb, var(--color-primary) 38%, transparent) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"]
+    :is(.xian-stage-telemetry-node, .xian-stage-task-item, .xian-stage-card) {
+    background: var(--stage-reading-fill) !important;
+  }
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item.is-active {
+    background: linear-gradient(110deg, color-mix(in srgb, var(--color-primary) 12%, transparent), transparent),
+      var(--stage-reading-fill) !important;
+  }
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"]
+    :is(.xian-stage-task-section, .xian-stage-node-title, .xian-stage-source-name, .xian-stage-node-sub,
+        .xian-stage-task-name, .xian-stage-card-name, .xian-stage-card-meta:not([data-has-error="on"]),
+        .xian-stage-storage-state, .xian-stage-bay-foot) {
+    color: var(--stage-reading-ink) !important;
+  }
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"] .xian-route-state {
+    color: var(--stage-reading-ink) !important;
+  }
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"] [data-phase="downloading"] .xian-route-state {
+    color: var(--stage-speed-ink) !important;
+  }
+  html[data-theme="wallpaper"][data-lum="dark"] .ac-stage-host[data-xian-relay="on"]
+    .xian-stage-task-list > .xian-stage-task-section {
+    background: linear-gradient(90deg, transparent 25px, var(--stage-reading-fill) 32px 145px, transparent 185px);
+    border-radius: 7px;
+  }
+  html body .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item[aria-expanded="true"] {
+    border-radius: 10px 10px 0 0;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme] body .ac-stage-host[data-xian-relay="on"] {
+    background: var(--color-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-theme] body .ac-stage-host[data-xian-relay="on"] #active-stage-files.xian-stage-bay {
+    border-radius: 0 0 10px 10px !important;
+    background: var(--color-surface-raise) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
@@ -1297,5 +1427,30 @@ html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
     :is(.u-seg, .u-btn) {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
+  }
+}
+
+/* A mask makes the mobile scroll container a backdrop root. The stage
+   then filters a transparent buffer instead of the fixed wallpaper.
+   Keep bottom safe-area spacing and navigation glass; release only the
+   ancestor mask while this wallpaper stage is on screen. */
+@media (max-width: 639.98px) and (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"] .sh-scroll:has(.ac-stage-host[data-xian-relay="on"]:not([hidden])) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"][data-lum] .ac-stage-host[data-xian-relay="on"] .xian-stage-bay-foot {
+    background: var(--stage-reading-fill);
+    border-radius: 0 0 7px 7px;
+  }
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="on"] .xian-stage-card {
+    /* Protect the compact file names on dark details in a bright image. */
+    background: rgba(248, 247, 242, .48) !important;
   }
 }

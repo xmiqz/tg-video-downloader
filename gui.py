@@ -30,6 +30,7 @@ import host
 
 import tvd_task_application as task_application
 import tvd_job_application as job_application
+from tvd_search_filters import _document_duration
 import taskport
 import tg_video_dl as core
 import telegram_login
@@ -392,8 +393,12 @@ class JobRegistry:
 
 
 class Api:
-    def __init__(self, engine):
+    def __init__(self, engine, *, delivery_resolver=None, smb_selections=None):
         self.engine = engine
+        if smb_selections is not None and delivery_resolver is not None:
+            raise ValueError("SMB selection and direct resolver cannot coexist")
+        self._smb_selections = smb_selections
+        self._delivery_resolver = smb_selections.resolve if smb_selections is not None else delivery_resolver
         self.client = None
         self.cfg = {}
         # 游客（离线受限）模式：纯内存态，严禁写盘；重启进程必然复位为 False
@@ -485,7 +490,7 @@ class Api:
 
     def _resolve_runtime_folder(self, raw, *, create=False):
         """校验无头模式目录；桌面模式保持原有任意目录语义。"""
-        value = str(raw or "").strip()
+        value = "" if raw is None else str(raw)
         if not value:
             value = str(core.DEFAULT_DOWNLOAD_ROOT)
         path = pathlib.Path(value).expanduser()
@@ -531,6 +536,7 @@ class Api:
     def _scan_param_whitelist():
         return ("channel", "query", "mode", "scope", "sort", "limit",
                 "min_mb", "max_mb", "name_wide", "deep_scan", "date_from",
+                "min_duration", "max_duration",
                 "min_id", "scan_date", "scan_base_title", "scan_task_id")
 
     def _acquire_scan_group(self, task_id, info):
@@ -1618,6 +1624,17 @@ class Api:
         if _PREVIEW_PRIVATE_RE.search(text):
             return ("私有频道链接（t.me/c/…）无法直接解析：请改用公开频道的 "
                     "@用户名 或 t.me/<用户名> 链接")
+        try:
+            values = [params.get(key) for key in ("min_duration", "max_duration")]
+            if any(v is not None and type(v) not in (int, float, str) for v in values):
+                return "视频时长必须是非负整数秒"
+            bounds = [float(v or 0) for v in values]
+        except (ValueError, TypeError, OverflowError):
+            return "视频时长必须是非负整数秒"
+        if any(v < 0 or not v.is_integer() for v in bounds):
+            return "视频时长必须是非负整数秒"
+        if bounds[1] and bounds[0] > bounds[1]:
+            return "最短时长不能超过最长时长"
         channel_name, _ref_mid = core.parse_channel_ref(text)
         if not _PREVIEW_ENTITY_RE.fullmatch(channel_name or ""):
             return f"无法识别的频道或链接：{text}"
@@ -1717,6 +1734,9 @@ class Api:
                 r.get("text", "") or "", query, r["name"],
                 r.get("ref_text"), wide=name_wide),
         }
+        duration = _document_duration(r.get("doc") or getattr(r["msg"], "document", None))
+        if duration is not None:
+            out["duration"] = duration
         if in_task is not None:
             out["in_task"] = bool(in_task)
         return out
@@ -1822,13 +1842,24 @@ class Api:
 
     # ---------- 建任务并下载 ----------
     def start_download(self, channel, title, keys, parallel, folder="",
-                       job_id="", query="", name_wide="", scan=None):
+                       job_id="", query="", name_wide="", scan=None,
+                       destination=None):
         """T48：job_id 非空 → 从 _search_previews[job_id] 取记录（作业已
         cancelled 也允许用其已到达部分建任务）；job_id 空/缺失 → 走遗留
         全局 _preview（兼容窗口，至少保留一个版本）。其余逻辑逐行不变。"""
         if self.client is None:
             print("[GUI] need_login: start_download")
             return {"ok": False, "need_login": True}
+        if scan is not None and destination is not None:
+            return {
+                "ok": False,
+                "error": "SMB destination is not available for scan-new batches.",
+            }
+        if destination is not None:
+            try:
+                destination = self._validate_smb_destination(destination)
+            except (OSError, ValueError, TypeError):
+                return {"ok": False, "error": "SMB destination is unavailable."}
         scan = dict(scan) if isinstance(scan, dict) else None
         if scan:
             scan["scan_token"] = scan.get("scan_token") or scan.get("token") or ""
@@ -1839,14 +1870,83 @@ class Api:
         try:
             return self._start_download_impl(
                 channel, title, keys, parallel, folder=folder,
-                job_id=job_id, query=query, name_wide=name_wide, scan=scan)
+                job_id=job_id, query=query, name_wide=name_wide, scan=scan,
+                destination=destination)
         finally:
             if scan_token and scan.get("_token_verified"):
                 self._release_scan_token(scan_token)
 
-    def _start_download_impl(self, channel, title, keys, parallel, folder="", job_id="", query="", name_wide="", scan=None):
+    def _start_download_impl(self, channel, title, keys, parallel, folder="",
+                             job_id="", query="", name_wide="", scan=None,
+                             destination=None):
+        renames = None
+        if destination is not None:
+            renames = {
+                (item.get("src", core.SRC_CHANNEL), int(item["mid"])):
+                    item["rename"]
+                for item in keys
+                if isinstance(item, dict)
+                and "mid" in item
+                and item.get("rename") not in (None, "")
+            }
         return job_application.start_download_impl(
-            channel, title, keys, parallel, folder=folder, job_id=job_id, query=query, name_wide=name_wide, scan=scan, deps=self._job_dependencies())
+            channel, title, keys, parallel, folder=folder, job_id=job_id,
+            query=query, name_wide=name_wide, scan=scan,
+            destination=destination, renames=renames,
+            deps=self._job_dependencies())
+
+    def _validate_smb_destination(self, destination):
+        profiles = getattr(self, "_desktop_smb_profiles", None)
+        if profiles is None or self.runtime_mode != "desktop":
+            raise ValueError("smb_unavailable")
+        from tvd_smb_task_delivery import validate_destination
+        return validate_destination(profiles, destination)
+
+    def _validate_custom_download_folder(self, raw):
+        if self.runtime_mode != "desktop":
+            raise ValueError("desktop_only")
+        if not isinstance(raw, str):
+            raise ValueError("folder_required")
+        value = raw
+        if (
+            not value
+            or value != value.strip()
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+            or value.startswith(("\\\\", "//"))
+            or re.fullmatch(r"[A-Za-z]:[\\/].+", value) is None
+        ):
+            raise ValueError("folder_required")
+        raw_parts = re.split(r"[\\/]+", value[2:].strip("\\/"))
+        if not raw_parts or any(
+            part in {"", ".", ".."} for part in raw_parts
+        ):
+            raise ValueError("folder_required")
+        from tvd_smb_task_delivery import is_local_folder, _safe_component
+        path = pathlib.Path(value)
+        if (
+            not path.is_absolute()
+            or not re.fullmatch(r"[A-Za-z]:", path.drive)
+            or ".." in path.parts
+            or any(not _safe_component(part) for part in path.parts[1:])
+        ):
+            raise ValueError("absolute_path_required")
+        if is_local_folder(path):
+            return str(path)
+        current = pathlib.Path(path.anchor)
+        if not is_local_folder(current):
+            raise ValueError("folder_unavailable")
+        missing = False
+        for part in path.parts[1:]:
+            if not missing:
+                current = current / part
+                if current.exists():
+                    if not is_local_folder(current):
+                        raise ValueError("folder_unavailable")
+                    continue
+                missing = True
+        if not missing:
+            raise ValueError("folder_unavailable")
+        return str(path)
 
     # ---------- 实时状态 ----------
     def active_states(self):
@@ -1995,18 +2095,47 @@ class Api:
     def list_tasks(self):
         return task_application.list_tasks(deps=self._task_dependencies())
 
-    def get_task(self, task_id):
-        return task_application.get_task(task_id, deps=self._task_dependencies())
+    def get_task(self, task_id, detail_query=None):
+        return task_application.get_task(task_id, detail_query, deps=self._task_dependencies())
 
     def delete_task(self, task_id):
         return task_application.delete_task(task_id, deps=self._task_dependencies())
 
     def resume_task(self, task_id, only_failed=False, only_skipped=False):
-        return job_application.resume_task(
-            task_id, only_failed=only_failed, only_skipped=only_skipped, deps=self._job_dependencies())
+        from contextlib import nullcontext
+        selections = getattr(self, "_smb_selections", None)
+        with selections.lock if selections is not None else nullcontext():
+            return job_application.resume_task(
+                task_id, only_failed=only_failed, only_skipped=only_skipped, deps=self._job_dependencies())
 
     # ---------- 任务编辑 ----------
     def _job_dependencies(self):
+        from functools import partial
+
+        def resolver(task_id):
+            task = core.load_task(task_id)
+            profiles = getattr(self, "_desktop_smb_profiles", None)
+            if isinstance(task, dict) and "smb_destination" in task:
+                if profiles is None or self.runtime_mode != "desktop":
+                    raise ValueError("SMB profile store unavailable")
+                from tvd_smb_task_delivery import resolve_delivery
+                selected = resolve_delivery(profiles, task)
+                if selected is None:
+                    raise ValueError("Invalid SMB destination")
+                return selected
+            fallback = getattr(self, "_delivery_resolver", None)
+            return None if fallback is None else fallback(task_id)
+
+        runner = partial(core.run_download_session, delivery_resolver=resolver)
+
+        def reconcile_for_resume(task):
+            # Do not let a recoverable spool remove this from the resume plan.
+            # The job resolves again immediately before I/O.
+            selected = resolver(task["id"])
+            if selected is not None and not callable(selected):
+                raise ValueError("Invalid SMB destination")
+            return core.reconcile_task(task, promote_local=selected is None)
+        reconcile = reconcile_for_resume
         return job_application.JobDependencies(
             search_coro=self._search_coro,
             engine=getattr(self, "engine", None),
@@ -2034,7 +2163,7 @@ class Api:
             search_videos_stream=core.search_videos_stream,
             is_video_message=core.is_video_message,
             make_record=core.make_record,
-            run_download_session=core.run_download_session,
+            run_download_session=runner,
             get_session_tombstone=core.get_session_tombstone,
             phase_text=core.phase_text,
             get_active_session=core.get_active_session,
@@ -2069,7 +2198,10 @@ class Api:
             is_task_moving=core.is_task_moving,
             open_download_session=core.open_download_session,
             is_task_active=core.is_task_active,
-            reconcile_task=core.reconcile_task,
+            reconcile_task=reconcile,
+            validate_smb_destination=self._validate_smb_destination,
+            runtime_mode=self.runtime_mode,
+            validate_custom_folder=self._validate_custom_download_folder,
         )
 
     def _task_dependencies(self):
@@ -2297,7 +2429,7 @@ class Api:
         items_out = []
         for ti in t["items"]:
             if str(ti.get("rename") or "").strip():
-                items_out.append(ti)
+                items_out.append(dict(ti, rename_saved=True))
                 continue
             it2 = dict(ti)
             sug = core.smart_name_for(ti.get("text", "") or "", q,
@@ -2334,8 +2466,8 @@ class Api:
     def item_file_info(self, task_id, src, mid):
         return task_application.item_file_info(task_id, src, mid, deps=self._task_dependencies())
 
-    def items_file_info(self, task_id):
-        return task_application.items_file_info(task_id, deps=self._task_dependencies())
+    def items_file_info(self, task_id, keys=None):
+        return task_application.items_file_info(task_id, keys=keys, deps=self._task_dependencies())
 
     def open_item_file(self, task_id, src, mid):
         if self.runtime_mode == "headless":
@@ -2373,10 +2505,11 @@ class Api:
             return {"ok": False, "error": str(e)}
 
     # ---------- 其它 ----------
-    def open_editor(self, task_id):
+    def open_editor(self, task_id, language="zh-CN"):
         """弹出独立任务编辑窗口（2.1 双窗模式；T19h 用户裁决恢复）。
         加载 web/taskedit.html（2.1 editor.html 布局/样式/行为原样承载，
         文件名避开 WC-4d 旧壳四资源断言），create_aux_window 与主窗同壳。"""
+        language = language if language in ("zh-CN","en","ja") else "zh-CN"
         if not self.host:
             # Headless: there is no window host, but taskedit.html is a plain
             # browser page. Hand the URL back so the caller can open a tab
@@ -2388,7 +2521,7 @@ class Api:
             return {
                 "ok": False,
                 "headless": True,
-                "url": ("/taskedit.html?id=" + quote(str(task_id))
+                "url": ("/taskedit.html?id=" + quote(str(task_id)) + "&lang=" + language
                         + "#t=" + self.token),
                 "error": "窗口宿主未就绪",
             }
@@ -2396,12 +2529,12 @@ class Api:
         if t is None:
             return {"ok": False, "error": "任务不存在"}
         from urllib.parse import quote
-        url = (self.base_url + "/taskedit.html?id=" + quote(str(task_id))
+        url = (self.base_url + "/taskedit.html?id=" + quote(str(task_id)) + "&lang=" + language
                + "#t=" + self.token)
         mode = str(self.cfg.get("appearance") or "")
         bg = "#e9ecf5" if mode == "light" else "#07080f"
         self.host.create_aux_window(
-            "任务编辑 · " + str(t.get("channel_title", "")),
+            {"zh-CN":"任务编辑","en":"Edit task","ja":"タスク編集"}[language] + " · " + str(t.get("channel_title", "")),
             url, self,
             1080, 740,
             # T19i：尺寸裸传同主窗口径（gui.py 主窗 create_window 同款，
@@ -2632,7 +2765,10 @@ class Api:
     def get_settings(self):
         roots = [str(pathlib.Path(root).resolve())
                  for root in (self.allowed_roots or ())]
+        profiles = getattr(self, "_desktop_smb_profiles", None)
         return {
+            **({"smb_profiles": profiles.summary()} if profiles is not None
+               and self.runtime_mode == "desktop" else {}),
             "download_root": str(
                 self.cfg.get("download_root") or core.DEFAULT_DOWNLOAD_ROOT
             ),
@@ -2642,18 +2778,32 @@ class Api:
             "can_choose_folder": self.runtime_mode != "headless",
         }
 
-    def disk_space(self):
-        """保存位置（下载根目录）的剩余/总容量：舞台磁盘节点显示「剩余 x GB」。"""
+    def disk_space(self, task_id=None):
+        """Read the selected task's real destination, never its default fallback."""
+        scope = "default" if task_id is None else "task"
         try:
-            root = core.get_download_root(self.cfg)
+            if task_id is None:
+                root = core.get_download_root(self.cfg)
+            else:
+                if not isinstance(task_id, str) or not task_id:
+                    return {"ok": False, "scope": scope}
+                task = core.load_task(task_id)
+                if not task or task.get("id") != task_id or not task.get("folder"):
+                    return {"ok": False, "scope": scope}
+                root, error = self._resolve_runtime_folder(task["folder"], create=False)
+                if error or root is None or not root.is_dir():
+                    return {"ok": False, "scope": scope}
             usage = shutil.disk_usage(str(root))
-        except Exception:
-            return {"ok": False}
+        except (OSError, ValueError, RuntimeError):
+            return {"ok": False, "scope": scope}
         return {
             "ok": True,
-            "path": str(root),
+            "scope": scope,
+            **({"path": str(root)} if task_id is None else {}),
             "free": int(usage.free),
             "total": int(usage.total),
+            "used": int(usage.used),
+            "writable": os.access(root, os.W_OK),
         }
 
     def set_download_root(self, path):
@@ -3102,6 +3252,28 @@ class _ScreenshotSession:
 
     def __init__(self, snapshot):
         self._snapshot = snapshot
+        order = {
+            (str(item.get("src") or core.SRC_CHANNEL), int(item["mid"])): {
+                "text": item.get("text", ""),
+            }
+            for item in snapshot.get("items", [])
+            if item.get("mid") is not None
+        }
+        task_id = str(snapshot.get("task_id") or "")
+        if task_id:
+            task = core.load_task(task_id)
+            if task is not None:
+                for item in task.get("items", []):
+                    key = (
+                        str(item.get("src") or core.SRC_CHANNEL),
+                        int(item["msg"]),
+                    )
+                    entry = order.setdefault(key, {})
+                    if not entry.get("text"):
+                        entry["text"] = item.get("text", "")
+        self.mon = type("_ScreenshotMonitor", (), {
+            "order": order,
+        })()
 
     def state(self):
         return self._snapshot
@@ -3220,8 +3392,16 @@ def main():
 
         # 3) 原生壳初始化：UserDataFolder 入数据目录
         import wv2_app
+        from tvd_smb_profiles import ProfileStore
+        from tvd_smb_vault import WindowsVault
+        try:
+            api._desktop_smb_profiles = ProfileStore(WindowsVault(core.DATA_DIR / "smb-vault"))
+        except OSError:
+            api._desktop_smb_profiles = None
         host_app = wv2_app.NativeHost(
-            os.path.join(str(core.DATA_DIR), "wv2"))
+            os.path.join(str(core.DATA_DIR), "wv2"),
+            smb_panel_provider=lambda: api._desktop_smb_profiles,
+            smb_panel_closed=lambda: handle.push_event("smb_profiles_changed", [{}]))
 
         # 4) 注入连接信息与事件推送句柄
         api.host = host_app
@@ -3284,4 +3464,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

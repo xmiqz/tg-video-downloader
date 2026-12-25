@@ -298,6 +298,6 @@ function ensureGesturesCss(doc) {
   const l = doc.createElement("link");
   l.id = "gs-css";
   l.rel = "stylesheet";
-  l.href = "css/gestures.css";
+  l.href = new URL("../css/gestures.css", import.meta.url).href;
   doc.head.appendChild(l);
 }

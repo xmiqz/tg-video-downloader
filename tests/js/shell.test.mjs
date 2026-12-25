@@ -95,7 +95,10 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
   ok(!/id="sh-burger"[^>]*data-nav=/.test(SHELL), "汉堡钮不带 data-nav（仅开抽屉）");
 
   // navLinkHtml 生成的页签名来自 NAV_ITEMS（单一数据源）
-  ok(/function navLinkHtml\(name, label, ico\)/.test(ROUTER), "navLinkHtml 签名");
+  ok(/function navLinkHtml\(name, label, ico, shortLabel = name\)/.test(ROUTER), "full labels by default");
+  ok(ROUTER.includes('data-i18n-aria="\' + name'), "full accessible name even with compact mobile text");
+  ok(ROUTER.includes('navLineIcon("tasks"), "phoneTasks"') &&
+     ROUTER.includes('navLineIcon("active"), "phoneActive"'), "short phone labels");
   ok(/function drawerLink\(it\)[\s\S]*?navLinkHtml\(it\.name, it\.label, navLineIcon/.test(SHELL), "links share icon rendering");
 
   // 底栏四槽只取 tasks/new/active/settings，不含 login

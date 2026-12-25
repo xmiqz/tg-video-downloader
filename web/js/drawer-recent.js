@@ -1,5 +1,14 @@
+import { t } from "./i18n.js";
+
+const STATUS_LOCALE = Object.freeze({
+  "下载中": "recentDownloading", "有失败项": "recentFailed",
+  "暂无条目": "recentNoItems", "已完成": "recentComplete",
+  "含跳过项": "recentSkipped", "待下载": "recentPending",
+});
+
 // Recent-task summaries are already ordered newest-first by the task library.
-export function recentDrawerTasks(rows) {
+const MAX_RECENT = 24;
+export function recentDrawerTasks(rows, limit = 3) {
   if (!Array.isArray(rows)) return [];
   const count = v => Number.isFinite(Number(v)) ? Math.max(0, Math.trunc(Number(v))) : 0;
   const seen = new Set();
@@ -23,15 +32,57 @@ export function recentDrawerTasks(rows) {
       title: String(row.channel_title || row.channel || "").trim() || "未命名任务",
       total, finished, percent, status,
     });
-    if (tasks.length === 3) break;
+    if (tasks.length >= limit) break;
   }
   return tasks;
 }
 
 export function mountDrawerRecent({ doc, list, note, read, select }) {
   let generation = 0;
+  const body = list.closest?.(".sh-side-body");
+  const account = body?.querySelector(".sh-side-foot");
+  const win = doc.defaultView;
+  let raf = null;
 
-  function render(tasks) {
+  function fit() {
+    raf = null;
+    const rows = Array.from(list.children);
+    if (!account || !body.clientHeight || !rows.length || !rows[0].offsetHeight) return;
+    const afterTop = list.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    const pb = Number.parseFloat(win.getComputedStyle(body).paddingBottom) || 0;
+    const fixed = account.offsetHeight + pb;
+    const first = rows[0].offsetHeight;
+    const separator = rows[1] ? Number.parseFloat(win.getComputedStyle(rows[1]).borderTopWidth) || 0 : 0;
+    const visible = Math.min(rows.length, Math.max(1,
+      1 + Math.floor((body.clientHeight - afterTop - fixed - first) / (first + separator))));
+    const currentFocus = doc.activeElement;
+    const focusHidden = rows.slice(visible).some(row => row.contains(currentFocus));
+    rows.forEach((row, i) => { row.hidden = i >= visible; });
+    if (focusHidden) rows[visible - 1].firstElementChild.focus({ preventScroll: true });
+  }
+
+  function scheduleFit() {
+    if (raf === null && win?.requestAnimationFrame) raf = win.requestAnimationFrame(fit);
+  }
+
+  if (body && account && win?.ResizeObserver) {
+    const observer = new win.ResizeObserver(scheduleFit);
+    observer.observe(body);
+    observer.observe(account);
+  }
+
+  function setNote(key) {
+    note.hidden = key === null;
+    if (key === null) {
+      note.removeAttribute("data-i18n");
+      note.textContent = "";
+    } else {
+      note.setAttribute("data-i18n", key);
+      note.textContent = t(key);
+    }
+  }
+
+  function render(tasks, unnamedIds) {
     const rows = tasks.map(task => {
       const li = doc.createElement("li");
       const button = doc.createElement("button");
@@ -39,11 +90,20 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
       button.className = "sh-drawer-task";
       const title = doc.createElement("span");
       title.className = "sh-drawer-task-title";
-      title.textContent = task.title;
+      if (task.title === "未命名任务" && unnamedIds.has(task.id)) {
+        title.setAttribute("data-i18n", "recentUnnamed");
+        title.textContent = t("recentUnnamed");
+      } else title.textContent = task.title;
       const detail = doc.createElement("span");
       detail.className = "sh-drawer-task-detail";
-      detail.textContent = task.status + (task.percent === null ? "" :
-        " · " + task.finished + "/" + task.total + " · " + task.percent + "%");
+      const label = doc.createElement("span");
+      const statusKey = STATUS_LOCALE[task.status];
+      label.setAttribute("data-i18n", statusKey);
+      label.textContent = t(statusKey);
+      detail.append(label);
+      if (task.percent !== null) {
+        detail.append(" · " + task.finished + "/" + task.total + " · " + task.percent + "%");
+      }
       const chevron = doc.createElement("span");
       chevron.className = "sh-drawer-task-chevron";
       chevron.textContent = "›";
@@ -54,25 +114,34 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
       return li;
     });
     list.replaceChildren(...rows);
+    scheduleFit();
   }
 
   return {
-    async open() {
+    async open({ preserve = false } = {}) {
       const current = ++generation;
+      const hasRows = Boolean(list.children.length);
       list.setAttribute("aria-busy", "true");
-      list.replaceChildren();
-      note.hidden = false;
-      note.textContent = "正在读取任务…";
+      if (!preserve || !hasRows) {
+        list.replaceChildren();
+        setNote("recentLoading");
+      }
       try {
-        const tasks = recentDrawerTasks(await read());
+        const summaries = await read({ afterPending: preserve });
         if (current !== generation) return;
-        render(tasks);
-        note.hidden = tasks.length > 0;
-        note.textContent = tasks.length ? "" : "还没有下载任务";
+        const tasks = recentDrawerTasks(summaries, MAX_RECENT);
+        const ids = new Set(tasks.map(task => task.id));
+        const unnamed = new Set();
+        for (const row of Array.isArray(summaries) ? summaries : []) {
+          if (!row || !ids.delete(row.id)) continue;
+          if (!String(row.channel_title || row.channel || "").trim()) unnamed.add(row.id);
+          if (!ids.size) break;
+        }
+        render(tasks, unnamed);
+        setNote(tasks.length ? null : "recentEmpty");
       } catch {
         if (current !== generation) return;
-        note.hidden = false;
-        note.textContent = "暂时无法读取最近任务";
+        setNote("recentError");
       } finally {
         if (current === generation) list.removeAttribute("aria-busy");
       }

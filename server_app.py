@@ -14,21 +14,25 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import pathlib
+import re
 import secrets
 import socket
+import stat
 import sys
 import threading
 import time
 from contextlib import asynccontextmanager
 
+import anyio
 import fastapi
 import uvicorn
 from fastapi import FastAPI, Request, Response, WebSocket
-from fastapi.responses import (FileResponse, JSONResponse,
+from fastapi.responses import (FileResponse, JSONResponse, StreamingResponse,
                              RedirectResponse)
 from fastapi.staticfiles import StaticFiles
 
@@ -37,10 +41,51 @@ import server_auth
 import taskport
 import tg_video_dl as core
 import wallpaper
-from server_config import RuntimeConfig, build_info
+from server_config import RuntimeConfig, build_info, is_loopback_host
+from tvd_smb import SmbProbeStatus
+from tvd_smb_registry import SmbConnector, SmbDestinationRegistry
+from tvd_smb_task_selection import SelectionConflict, SmbTaskSelections
+import sqlite3
 
 
 log = logging.getLogger("server_app")
+
+
+# Namespacing the directory (rather than adding a query string) also versions
+# every relative ES module import and CSS asset without editing their URLs.
+_WEB_ASSET_DIRS = ("assets", "css", "js")
+_WEB_ASSET_ATTR = re.compile(
+    rb'((?:\b(?:href|src)=|\bimport\()\s*["\'])(?:/|\./)?'
+    rb'((?:(?:assets|css|js)/[^"\']+)|favicon\.svg)(?=["\'])'
+)
+
+
+def _web_asset_prefix(root):
+    """Fingerprint the entire packaged browser asset graph once per startup."""
+    root = pathlib.Path(root)
+    digest = hashlib.sha256()
+    paths = [root / "favicon.svg"]
+    for name in _WEB_ASSET_DIRS:
+        paths.extend((root / name).rglob("*"))
+    for path in sorted(paths):
+        if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
+            continue
+        name = path.relative_to(root).as_posix().encode("utf-8")
+        digest.update(name + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return "/_tvd-assets/" + digest.hexdigest()[:24]
+
+
+class _VersionedWebAssets(StaticFiles):
+    async def get_response(self, path, scope):
+        parts = pathlib.Path(path).parts
+        if not parts or (
+            parts[0] not in _WEB_ASSET_DIRS and parts != ("favicon.svg",)
+        ):
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 206, 304):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 class _JsonResponse(JSONResponse):
@@ -397,6 +442,142 @@ def _guess_media_type(name):
     return _MEDIA_TYPES.get(suffix, "application/octet-stream")
 
 
+_MEDIA_CHUNK = 64 * 1024
+_MEDIA_CONCURRENCY = 8
+_SINGLE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)", re.ASCII | re.IGNORECASE)
+
+
+def _byte_interval(value, size):
+    """Return inclusive bounds; reject malformed, unsatisfiable or multiple ranges."""
+    match = _SINGLE_RANGE.fullmatch(value.strip()) if len(value) <= 128 else None
+    if not match or not size:
+        raise ValueError
+    first, last = match.groups()
+    if not first:
+        if not last or int(last) == 0:
+            raise ValueError
+        return max(0, size - int(last)), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if start > end:
+        raise ValueError
+    return start, end
+
+
+def _open_media(api, key, config):
+    """Resolve a registered item (never a URL path); size and bytes use the same fd."""
+    info = api.item_file_info(*key)
+    if not info.get("exists"):
+        raise FileNotFoundError
+    path = pathlib.Path(info["path"])
+    # Task records can outlive a change to TGDL_ALLOWED_ROOTS.
+    if taskport.is_reparse_point(path):
+        raise FileNotFoundError
+    path = path.resolve(strict=True)
+    roots = tuple(pathlib.Path(root).expanduser().resolve() for root in config.allowed_roots)
+    if not config.desktop_mode and not any(path.is_relative_to(root) for root in roots):
+        raise FileNotFoundError
+    # Reject special files without blocking on FIFO open. O_NOFOLLOW and the
+    # descriptor identity check also reject an item swapped during resolution.
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise FileNotFoundError
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    with contextlib.ExitStack() as cleanup:
+        file = cleanup.enter_context(os.fdopen(os.open(path, flags), "rb", buffering=0))
+        meta = os.fstat(file.fileno())
+        if not stat.S_ISREG(meta.st_mode) or not os.path.samestat(before, meta):
+            raise FileNotFoundError
+        if not config.desktop_mode and not any(
+            path.resolve(strict=True).is_relative_to(root) for root in roots
+        ):
+            raise FileNotFoundError
+        cleanup.pop_all()
+        return file, meta, path.name
+
+
+class _MediaFile(Response):
+    """A single, backpressured descriptor; no new download and no NAS credentials."""
+    def __init__(self, api, key, config, headers, slots):
+        super().__init__()
+        self.lookup = (api, key, config)
+        self.ranges = headers.getlist("range")
+        self.if_range = headers.get("if-range")
+        self.slots = slots
+        self.lock = threading.Lock()
+        self.closed = False
+        self.file = None
+
+    def _claim(self):
+        result = _open_media(*self.lookup)
+        with self.lock:
+            if not self.closed:
+                self.file = result[0]
+                return result
+        result[0].close()  # Cancelled while the NAS was still opening the file.
+        raise FileNotFoundError
+
+    def _close(self):
+        with self.lock:
+            self.closed = True
+            file, self.file = self.file, None
+        if file is not None:
+            file.close()
+
+    async def __call__(self, scope, receive, send):
+        async with self.slots:
+            try:
+                return await self._send_file(scope, receive, send)
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(self._close)
+
+    async def _send_file(self, scope, receive, send):
+        try:
+            file, meta, name = await anyio.to_thread.run_sync(self._claim)
+        except (OSError, ValueError, KeyError, OverflowError, RuntimeError):
+            return await _json_error("文件不存在或不可读取", 404)(scope, receive, send)
+
+        size = meta.st_size
+        # Use Starlette's existing cache validators without reopening the
+        # path, sending it to a proxy, or relying on an ASGI extension.
+        validators = FileResponse(name, media_type=_guess_media_type(name),
+                                  stat_result=meta).headers
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600",
+                   "Last-Modified": validators["last-modified"], "ETag": validators["etag"]}
+        status, start, end = 200, 0, size - 1
+        if self.ranges and (not self.if_range or self.if_range in
+                            (headers["Last-Modified"], headers["ETag"])):
+            try:
+                if len(self.ranges) != 1:
+                    raise ValueError
+                start, end = _byte_interval(self.ranges[0], size)
+            except ValueError:
+                denied = _json_error("Range 非法", 416)
+                denied.headers["Content-Range"] = f"bytes */{size}"
+                denied.headers["Accept-Ranges"] = "bytes"
+                return await denied(scope, receive, send)
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = end - start + 1
+        headers["Content-Length"] = str(length)
+
+        async def chunks():
+            if start:
+                await anyio.to_thread.run_sync(file.seek, start)
+            remaining = length
+            while remaining:
+                chunk = await anyio.to_thread.run_sync(file.read, min(remaining, _MEDIA_CHUNK))
+                if not chunk:
+                    raise OSError("media changed during transfer")
+                remaining -= len(chunk)
+                yield chunk
+
+        await StreamingResponse(chunks(), status_code=status, media_type=_guess_media_type(name),
+                                headers=headers)(scope, receive, send)
+
+
 def _json_error(message, status_code, retry_after=0):
     headers = {"Cache-Control": "no-store"}
     if retry_after:
@@ -453,6 +634,24 @@ def _is_rpc_authorized(request, config, token, auth):
     return False
 
 
+def _smb_desktop_authorized(request, config, token):
+    """Use the existing desktop bearer, without RPC's headless or cookie fallback."""
+    if (
+        not config.desktop_mode
+        or not config.loopback
+        or request.client is None
+        or not is_loopback_host(request.client.host)
+        or not is_loopback_host(request.url.hostname)
+        or not server_auth.tokens_equal(_request_bearer(request), token)
+    ):
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    return origin.lower() == expected.lower() and server_auth.same_origin(request)
+
+
 def _asset_authorized(request, config, token, auth):
     """Authorize a GET that a browser cannot attach headers to.
 
@@ -493,7 +692,9 @@ def _set_session_cookie(response, auth, session_token, *, max_age=None,
     return response
 
 
-def create_app(config, *, engine, api, token="", auth=None):
+def create_app(config, *, engine, api, token="", auth=None,
+               smb_registry: SmbDestinationRegistry | None = None,
+               smb_connector: SmbConnector | None = None):
     """Build the ASGI app without taking ownership of the process lifecycle."""
     config = config.normalized()
     core.configure_data_dir(config.data_dir)
@@ -535,7 +736,21 @@ def create_app(config, *, engine, api, token="", auth=None):
     # One shared cap across RPC/auth JSON and image uploads. A request holds
     # one slot only while consuming its body, not while executing the handler.
     app.state.body_read_semaphore = asyncio.Semaphore(BODY_READ_CONCURRENCY)
+    # Bound open files and simultaneous offloaded NAS calls per server worker.
+    media_slots = asyncio.Semaphore(_MEDIA_CONCURRENCY)
     web_dir = gui.resource_dir()
+    asset_prefix = _web_asset_prefix(web_dir)
+    encoded_asset_prefix = asset_prefix.encode("ascii")
+
+    def web_document(name):
+        path = pathlib.Path(web_dir, name)
+        if not path.is_file():
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        body = _WEB_ASSET_ATTR.sub(
+            lambda m: m[1] + encoded_asset_prefix + b"/" + m[2],
+            path.read_bytes(),
+        )
+        return Response(body, media_type="text/html", headers={"Cache-Control": "no-store"})
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -558,8 +773,14 @@ def create_app(config, *, engine, api, token="", auth=None):
             "base-uri 'none'; frame-ancestors 'none'",
         )
         if request.url.path in ("/rpc", "/auth/status", "/auth/setup",
-                                "/auth/login", "/auth/logout"):
+                             "/auth/login", "/auth/logout", "/", "/setup", "/login",
+                             "/storage/smb/destinations", "/storage/smb/probe") or request.url.path.startswith("/storage/smb/task-target/"):
             response.headers["Cache-Control"] = "no-store"
+        # Legacy URLs remain readable by already-open pages and raw previews,
+        # but must never be cached as though they referred to a fixed release.
+        if (request.url.path.startswith(tuple("/" + d + "/" for d in _WEB_ASSET_DIRS))
+                or request.url.path == "/favicon.svg"):
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.get("/healthz")
@@ -662,7 +883,7 @@ def create_app(config, *, engine, api, token="", auth=None):
                 return RedirectResponse("/setup", status_code=303)
             if not _session_valid(request, auth):
                 return RedirectResponse("/login", status_code=303)
-        return FileResponse(os.path.join(web_dir, "index.html"))
+        return web_document("index.html")
 
     @app.get("/setup")
     async def setup_page():
@@ -670,7 +891,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             return RedirectResponse("/", status_code=303)
         if auth.configured:
             return RedirectResponse("/login", status_code=303)
-        return FileResponse(os.path.join(web_dir, "setup.html"))
+        return web_document("setup.html")
 
     @app.get("/login")
     async def login_page(request: Request):
@@ -680,7 +901,88 @@ def create_app(config, *, engine, api, token="", auth=None):
             return RedirectResponse("/setup", status_code=303)
         if _session_valid(request, auth):
             return RedirectResponse("/", status_code=303)
-        return FileResponse(os.path.join(web_dir, "setup.html"))
+        return web_document("setup.html")
+
+    @app.api_route("/index.html", methods=["GET", "HEAD"])
+    @app.api_route("/setup.html", methods=["GET", "HEAD"])
+    @app.api_route("/taskedit.html", methods=["GET", "HEAD"])
+    async def direct_web_document(request: Request):
+        return web_document(request.url.path.lstrip("/"))
+
+    @app.get("/storage/smb/destinations")
+    async def smb_destinations(request: Request):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb", 401)
+        if smb_registry is None:
+            return _json_error("smb_not_configured", 404)
+        return _JsonResponse({
+            "ok": True,
+            "can_probe": smb_connector is not None,
+            "destinations": [
+                {"id": option.id, "label": option.label}
+                for option in smb_registry.options()
+            ],
+        })
+
+    @app.post("/storage/smb/probe")
+    async def smb_probe(request: Request):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb", 401)
+        if smb_registry is None or smb_connector is None:
+            return _json_error("smb_not_configured", 404)
+        raw = await _read_limited_body(
+            request, 512, app.state.body_read_semaphore,
+            too_large_message="invalid_smb_request",
+        )
+        if isinstance(raw, JSONResponse):
+            return raw
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return _json_error("invalid_smb_request", 400)
+        if (
+            not isinstance(body, dict)
+            or body.keys() != {"id"}
+            or not isinstance(body["id"], str)
+        ):
+            return _json_error("invalid_smb_request", 400)
+        try:
+            status = await asyncio.to_thread(smb_registry.probe, body["id"], smb_connector)
+        except ValueError:
+            return _json_error("unknown_smb_destination", 400)
+        except Exception:
+            # A connector exception may contain an endpoint or credential.
+            return _json_error("smb_probe_failed", 500)
+        return _JsonResponse({"ok": status is SmbProbeStatus.WRITABLE, "status": status.value})
+
+    @app.api_route("/storage/smb/task-target/{task_id}", methods=["GET","POST"])
+    async def smb_task_target(request: Request, task_id: str):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb",401)
+        choices = getattr(api, "_smb_selections", None)
+        if not isinstance(choices, SmbTaskSelections):
+            return _json_error("smb_not_configured",404)
+        try:
+            if request.method == "GET":
+                return _JsonResponse(await asyncio.to_thread(choices.describe,task_id))
+            if request.headers.get("origin") is None or not server_auth.same_origin(request):
+                return _json_error("unauthorized_smb",401)
+            raw = await _read_limited_body(request, 512, app.state.body_read_semaphore,
+                                           too_large_message="invalid_smb_request")
+            if isinstance(raw, JSONResponse):
+                return raw
+            body = json.loads(raw.decode("utf-8"))
+            if not isinstance(body,dict) or body.keys() != {"id"}:
+                return _json_error("invalid_smb_request",400)
+            return _JsonResponse(await asyncio.to_thread(choices.assign,task_id,body["id"]))
+        except SelectionConflict:
+            return _json_error("smb_task_not_assignable",409)
+        except LookupError:
+            return _json_error("task_not_found",404)
+        except (ValueError, RecursionError):
+            return _json_error("invalid_smb_request",400)
+        except (OSError,sqlite3.Error):
+            return _json_error("smb_settings_unavailable",503)
 
     @app.post("/rpc")
     async def rpc(request: Request):
@@ -871,47 +1173,7 @@ def create_app(config, *, engine, api, token="", auth=None):
         """
         if not _asset_authorized(request, config, token, auth):
             return _json_error("未授权或会话已过期", 401)
-        info = api.item_file_info(str(task), str(src), str(mid))
-        if not info.get("exists"):
-            return _json_error("文件不存在", 404)
-        path = pathlib.Path(str(info["path"]))
-        size = path.stat().st_size
-        ctype = _guess_media_type(path.name)
-        range_header = request.headers.get("range", "")
-        if range_header.startswith("bytes="):
-            spec = range_header[6:].split(",", 1)[0].strip()
-            try:
-                start_s, _, end_s = spec.partition("-")
-                if start_s:
-                    start = max(0, int(start_s))
-                    end = int(end_s) if end_s else size - 1
-                else:
-                    length = int(end_s or 0)
-                    start = max(0, size - length)
-                    end = size - 1
-            except (TypeError, ValueError):
-                return _json_error("Range 非法", 416)
-            end = min(end, size - 1)
-            if start > end:
-                return _json_error("Range 非法", 416)
-            body = path.read_bytes()[start:end + 1]
-            return Response(
-                content=body,
-                status_code=206,
-                media_type=ctype,
-                headers={
-                    "Content-Range": f"bytes {start}-{end}/{size}",
-                    "Accept-Ranges": "bytes",
-                    "Content-Length": str(len(body)),
-                    "Cache-Control": "private, max-age=3600",
-                },
-            )
-        return FileResponse(
-            path,
-            media_type=ctype,
-            headers={"Accept-Ranges": "bytes",
-                     "Cache-Control": "private, max-age=3600"},
-        )
+        return _MediaFile(api, (task, src, mid), config, request.headers, media_slots)
 
     @app.post("/wallpaper/upload")
     async def wallpaper_upload(request: Request):
@@ -967,6 +1229,7 @@ def create_app(config, *, engine, api, token="", auth=None):
             headers={"Cache-Control": "public, max-age=86400"},
         )
 
+    app.mount(asset_prefix, _VersionedWebAssets(directory=web_dir), name="versioned-web")
     app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
     app.state.runtime_config = config
     app.state.auth = auth
@@ -1142,6 +1405,11 @@ def start_in_thread(config):
         raise
     actual_port = listener.getsockname()[1]
     base_url = config.base_url.rsplit(":", 1)[0] + f":{actual_port}"
+    # The desktop-compatible service is also used without a native window.
+    # Bind navigation to the same local credential before any editor RPC runs.
+    if config.desktop_mode:
+        api.base_url = base_url
+        api.token = token
 
     uv_config = uvicorn.Config(
         app,

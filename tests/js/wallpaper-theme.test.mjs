@@ -256,7 +256,7 @@ test("standalone editor consumes the shared backdrop hook and syncs tabs", async
 test("browser task editing uses same-tab navigation, never a popup", async () => {
   const js = await readFile(
     path.join(ROOT, "web", "js", "views", "tasks.js"), "utf8");
-  const start = js.indexOf("function openSheetEditor(taskId)");
+  const start = js.indexOf("function openSheetEditor(");
   const block = js.slice(start, js.indexOf("\n}", start) + 2);
   assert.ok(start > 0, "缺少 openSheetEditor");
   assert.match(block, /location\.assign\(directUrl\)/,

@@ -1,3 +1,5 @@
+import { activeText as tr, activeCount, activeLocale } from "../active-locale.js";
+import { mountRelay, relaySourcesFor } from "./xian-relay.js";
 // ============================================================
 // stage.js — T66 下载链路舞台（FR-56）
 //
@@ -133,25 +135,23 @@ export function stageLayout(opts) {
     };
   }
   if (o.mobile) {
-    // 单列：来源 → 账号池 → 任务舱 → 磁盘（同一列宽，四个框同宽同圆角）。
-    // 任务舱拿到 46.9% 的高度，才装得下队列条 + 卡片 + 读数行。
+    // Keep the original four nodes. Side-by-side source and account free a
+    // full row; each owns a separate arrow into the task bay.
     const mobileNodes = {
-      src: { id: "src", x: 30, y: 8, w: 360, h: 62, label: "Telegram" },
-      acct: { id: "acct", x: 30, y: 80, w: 360, h: 62, label: "账号池" },
-      task: { id: "task", x: 30, y: 164, w: 360, h: 300, label: "任务舱" },
-      disk: { id: "disk", x: 30, y: 478, w: 360, h: 62, label: "本地磁盘" },
+      src: { id: "src", x: 14, y: 8, w: 187, h: 45, label: "Telegram" },
+      acct: { id: "acct", x: 219, y: 8, w: 187, h: 45, label: "账号池" },
+      task: { id: "task", x: 14, y: 90, w: 392, h: 280, label: "任务舱" },
+      disk: { id: "disk", x: 14, y: 405, w: nas ? 187 : 392, h: 45, label: "本地磁盘" },
     };
-    if (nas) mobileNodes.nas = { id: "nas", x: 30, y: 548, w: 360, h: 62, label: "NAS / WebDAV" };
+    if (nas) mobileNodes.nas = { id: "nas", x: 219, y: 405, w: 187, h: 45, label: "NAS / WebDAV" };
     return {
-      viewBox: [0, 0, 420, 640],
+      viewBox: [0, 0, 420, 458],
       nodes: mobileNodes,
-      // 手机单列里不能画「来源直连任务舱」的长线：那条线会从账号池卡片中间穿过去
-      // （截图里账号池被一条竖线切成两半）。只画相邻两框之间的短接线。
       wires: {
-        srcTask: "M210 70 C210 73 210 77 210 80",
-        acctTask: "M210 142 C210 150 210 157 210 164",
-        taskDisk: "M210 464 C210 469 210 473 210 478",
-        ...(nas ? { diskNas: "M210 540 C210 542 210 546 210 548" } : {}),
+        srcTask: "M108 53 C108 70 137 73 157 90",
+        acctTask: "M312 53 C312 70 283 73 263 90",
+        taskDisk: nas ? "M157 370 C137 383 108 390 108 405" : "M210 370 C210 382 210 394 210 405",
+        ...(nas ? { diskNas: "M201 428 C206 428 214 428 219 428" } : {}),
       },
       compact: false,
       mobile: true,
@@ -493,75 +493,104 @@ export function stagePhaseCopy(phase, scene) {
   const waiting = Math.max(0, total - finished - failed - paused - active);
   if (phase === "preparing") {
     return {
-      label: "准备", status: "正在准备下载任务", tone: "live",
-      motion: "scan", speedMode: "none", sub: "准备下载",
+      label: tr("准备"), status: tr("正在准备下载任务"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("准备下载"),
     };
   }
   if (phase === "disk_check") {
     return {
-      label: "磁盘检查", status: "正在检查保存位置与可用空间", tone: "live",
-      motion: "scan", speedMode: "none", sub: "检查磁盘",
+      label: tr("磁盘检查"), status: tr("正在检查保存位置与可用空间"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("检查磁盘"),
     };
   }
   if (phase === "reconciling") {
     return {
-      label: "对账", status: "正在核对本地文件与断点", tone: "live",
-      motion: "scan", speedMode: "none", sub: "核对文件",
+      label: tr("对账"), status: tr("正在核对本地文件与断点"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("核对文件"),
     };
   }
   if (phase === "fetching") {
     return {
-      label: "读取清单", status: "正在读取 Telegram 清单", tone: "live",
-      motion: "scan", speedMode: "none", sub: "读取清单",
+      label: tr("读取清单"), status: tr("正在读取 Telegram 清单"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("读取清单"),
     };
   }
   if (phase === "downloading") {
+    const language = activeLocale();
+    const status = language === "en"
+      ? "Downloading " + active + (waiting ? " · " + waiting + " queued" : "")
+      : language === "ja"
+        ? active + " 件をダウンロード中" + (waiting ? " · " + waiting + " 件待機" : "")
+        : "正在下载 " + active + " 条" + (waiting ? " · 等待 " + waiting + " 条" : "");
+    const sub = active
+      ? language === "en" ? active + " active video chunks"
+        : language === "ja" ? active + " 件の動画ブロックを転送中"
+          : "活跃视频块 · " + active + " 条正在搬运"
+      : tr("等待调度");
     return {
-      label: "下载中",
-      status: "正在下载 " + active + " 条" + (waiting ? " · 等待 " + waiting + " 条" : ""),
+      label: tr("下载中"),
+      status: status,
       tone: "live", motion: "transfer", speedMode: "speed",
-      sub: active ? "活跃视频块 · " + active + " 条正在搬运" : "等待调度",
+      sub: sub,
     };
   }
   if (phase === "refreshing") {
     return {
-      label: "刷新引用", status: "正在刷新文件引用", tone: "live",
-      motion: "scan", speedMode: "none", sub: "刷新引用",
+      label: tr("刷新引用"), status: tr("正在刷新文件引用"), tone: "live",
+      motion: "scan", speedMode: "none", sub: tr("刷新引用"),
     };
   }
   if (phase === "flood_wait") {
+    const language = activeLocale();
     return {
-      label: "限流等待",
-      status: "账号限流 · " + countdown + "s 后自动重试",
+      label: tr("限流等待"),
+      status: language === "en" ? "Account rate limited · retry in " + countdown + "s"
+        : language === "ja" ? "アカウント制限 · " + countdown + " 秒後に自動再試行"
+          : "账号限流 · " + countdown + "s 后自动重试",
       tone: "warn", motion: "hold", speedMode: "hold",
-      sub: "限流等待 · " + paused + " 条暂停",
+      sub: tr("限流等待") + " · " + paused + (language === "en" ? " paused"
+        : language === "ja" ? " 件一時停止" : " 条暂停"),
     };
   }
   if (phase === "done") {
     return {
-      label: failed ? "完成但有失败" : "完成",
-      status: failed ? "任务结束 · " + failed + " 条失败" : "全部搬运完成",
+      label: failed ? tr("完成但有失败") : tr("完成"),
+      status: failed
+        ? tr("任务结束 · ") + failed + (activeLocale() === "en" ? " failed"
+          : activeLocale() === "ja" ? " 件失敗" : " 条失败")
+        : tr("全部搬运完成"),
       tone: failed ? "warn" : "ok", motion: "settle", speedMode: "none",
-      sub: "任务结束 · 完成 " + finished + "/" + total,
+      sub: tr("任务结束 · 完成 ") + finished + "/" + total,
     };
   }
   if (phase === "aborted") {
     return {
-      label: "已中止", status: "任务已中止，可继续未完成条目", tone: "warn",
-      motion: "none", speedMode: "none", sub: "任务已中止",
+      label: tr("已中止"), status: tr("任务已中止，可继续未完成条目"), tone: "warn",
+      motion: "none", speedMode: "none", sub: tr("任务已中止"),
     };
   }
   if (phase === "error") {
+    const language = activeLocale();
+    const retry = failed
+      ? language === "en" ? " · " + failed + " retryable"
+        : language === "ja" ? " · " + failed + " 件再試行可能"
+          : " · " + failed + " 条可重试"
+      : "";
+    const sub = failed
+      ? language === "en" ? "Failed " + failed + " · retryable"
+        : language === "ja" ? "失敗 " + failed + " 件 · 再試行可能"
+          : "失败 " + failed + " 条 · 可重试"
+      : tr("任务失败");
     return {
-      label: "失败",
-      status: "任务失败" + (failed ? " · " + failed + " 条可重试" : ""),
+      label: tr("失败"),
+      status: tr("任务失败") + retry,
       tone: "error", motion: "none", speedMode: "none",
-      sub: failed ? "失败 " + failed + " 条 · 可重试" : "任务失败",
+      sub: sub,
     };
   }
   return {
-    label: "等待", status: "等待下载任务", tone: "idle",
-    motion: "none", speedMode: "none", sub: "等待任务",
+    label: tr("等待"), status: tr("等待下载任务"), tone: "idle",
+    motion: "none", speedMode: "none", sub: tr("等待任务"),
   };
 }
 
@@ -617,7 +646,12 @@ export function createStage(host, opts) {
   const win = options.win || null;
   const reduced = isReduced(win, options.reduced);
   const loopFlights = options.loop === true;
+  const routeMap = options.routeMap === true;
+  const relayEnabled = options.relay === true;
+  let relayEffects = relayEnabled && options.relayEffects !== false;
+  let relay = null;
   const layout = stageLayout(options.layout || options);
+  let inlineOpen = !relayEnabled || !layout.mobile;
   // 同一宿主重复挂载（视图重进 / 档位重建）先清掉上一份舞台节点：
   // 否则宿主里会叠出第二套 SVG 与气泡（截图里的「双框」与高度翻倍）。
   if (host && host.children) {
@@ -630,6 +664,11 @@ export function createStage(host, opts) {
   }
   if (host && typeof host.setAttribute === "function") {
     host.setAttribute("data-stage-layout", layoutName(layout));
+    if (routeMap) host.setAttribute("data-stage-redraw", "on");
+    if (relayEnabled) {
+      host.setAttribute("data-xian-relay", "on");
+      host.setAttribute("data-stage-fx", relayEffects ? "on" : "off");
+    }
   }
   let raf = 0;
   let destroyed = false;
@@ -655,6 +694,8 @@ export function createStage(host, opts) {
   let activeLayout = layout;
   let sceneAccounts = [];
   let accountsKey = "";
+  let sceneSources = [];
+  let sceneStorage = null;
   let diskKey = "";
   let diskSub = "保存位置";
   let diskTitle = "本地磁盘 · 保存位置";
@@ -676,7 +717,7 @@ export function createStage(host, opts) {
     typeof host.appendChild === "function") {
     nodeOverlay = doc.createElement("div");
     nodeOverlay.className = "xian-stage-node-overlay";
-    nodeOverlay.setAttribute("aria-hidden", "true");
+    if (!routeMap) nodeOverlay.setAttribute("aria-hidden", "true");
     host.appendChild(nodeOverlay);
     bandStatusEl = doc.createElement("div");
     bandStatusEl.className = "xian-stage-band-status";
@@ -694,6 +735,7 @@ export function createStage(host, opts) {
     bayLayer = doc.createElement("div");
     bayLayer.className = "xian-stage-bay";
     bayLayer.setAttribute("aria-label", "任务舱");
+    if (relayEnabled) bayLayer.setAttribute("id", "active-stage-files");
     bayLayer.hidden = true;
     host.appendChild(bayLayer);
     const bayHead = doc.createElement("div");
@@ -738,8 +780,10 @@ export function createStage(host, opts) {
     body.appendChild(pager);
     const rail = doc.createElement("div");
     rail.className = "xian-stage-task-rail";
-    rail.appendChild(taskListLayer);
-    body.appendChild(rail);
+    if (!routeMap) {
+      rail.appendChild(taskListLayer);
+      body.appendChild(rail);
+    }
     const workbench = doc.createElement("section");
     workbench.className = "xian-stage-workbench";
     workbenchEl = workbench;
@@ -760,6 +804,7 @@ export function createStage(host, opts) {
     footEl.className = "xian-stage-bay-foot";
     bayLayer.appendChild(footEl);
     renderNodeOverlay();
+    if (relayEffects) relay = mountRelay(host, {doc, win, reduced});
   }
   function buildWireGroup(d, box) {
     const NS = "http://www.w3.org/2000/svg";
@@ -855,6 +900,9 @@ export function createStage(host, opts) {
     flightLayer.setAttribute("data-flight", "idle");
     const flier = d.createElementNS(NS, "g");
     flier.setAttribute("class", "xian-stage-flier");
+    const wake = d.createElementNS(NS, "path");
+    wake.setAttribute("class", "xian-stage-wake");
+    flightLayer.appendChild(wake);
     flightLayer.appendChild(flier);
     svg.appendChild(flightLayer);
     return svg;
@@ -869,6 +917,8 @@ export function createStage(host, opts) {
     ? svgRoot.querySelector(".xian-stage-flight") : null;
   const flier = flightLayer && flightLayer.querySelector
     ? flightLayer.querySelector(".xian-stage-flier") : null;
+  const wake = flightLayer && flightLayer.querySelector
+    ? flightLayer.querySelector(".xian-stage-wake") : null;
   if (flier && doc && typeof doc.createElementNS === "function") {
     try {
       flightXian = createXian(flier, {
@@ -907,10 +957,11 @@ export function createStage(host, opts) {
   function placeFlier(p, sy) {
     if (!flier || !p) return;
     const scale = Number(sy) > 0 ? Number(sy) : 1;
+    const size = activeLayout.mobile ? .46 : 1;
     flier.setAttribute("transform",
       "translate(" + p.x.toFixed(2) + " " + p.y.toFixed(2) + ") " +
       "rotate(" + Number(p.ang || 0).toFixed(2) + ") " +
-      "scale(" + (2 - scale).toFixed(3) + " " + scale.toFixed(3) + ")");
+      "scale(" + ((2 - scale) * size).toFixed(3) + " " + (scale * size).toFixed(3) + ")");
   }
   const stage = {
     layout,
@@ -950,13 +1001,17 @@ export function createStage(host, opts) {
       const isDone = xianState === "done";
       const pct = Math.max(0, Math.min(100, Number(s.pct) || 0));
       const phaseCopy = stagePhaseCopy(phase, s);
-      // 弦按事件走固定线路：扫描停在 Telegram、下载在来源→任务舱、限流停在
-      // 账号池、重试从账号池进任务舱、失败原路退回、完成飞向磁盘。
-      // 手机单列时四框是上下堆叠的短距离，弦再沿曲线飞只会穿过卡片/气泡；
-      // 移动端只保留「停在事件对应的节点旁」，不做飞行。
-      const canFly = !reduced && !itemExists && !!currentPlan && !activeLayout.mobile;
+      const canFly = !routeMap && !reduced && !itemExists && !!currentPlan;
+      // The aggregate stage rate can include other tasks. Only telemetry for
+      // the selected task can keep its own incoming path moving.
+      const live = phase === "downloading" && Number(s.focusSpeed) > 0;
+      const stateOnly = s.focusSpeed === undefined; // direct stage callers
+      if (phase === "downloading" && !pulse && !stateOnly) {
+        // Failure counts from another file must not reverse a live transfer.
+        currentPlan = FLIGHT_PLAN.downloading;
+      }
       const animate = canFly && (currentPlan.mode === "fly"
-        ? !!s.busy
+        ? (stateOnly ? !!s.busy : live)
         : (currentPlan.mode === "once" && (stateChanged || pulse)));
       if (canFly && !animate) placeFlier(anchorFor(currentPlan), 1);
       const result = {
@@ -970,34 +1025,34 @@ export function createStage(host, opts) {
         pct,
         receiver: isDone ? "ready" : (isError ? "shake" : (held ? "hold" : "idle")),
         busy: animate,
-        flightKey: pulse ? "pulse:" + pulseToken : xianState,
+        live,
+        focusSpeed: Number(s.focusSpeed) || 0,
+        flightKey: pulse ? "pulse:" + pulseToken : focusKey + ":" + (live ? "live" : xianState),
       };
       lastScene = result;
       busy = result.busy;
       const accounts = Array.isArray(s.accounts) ? s.accounts : [];
-      const nextAccountsKey = accounts.map(function (a) {
-        return String(a && a.id || "") + ":" + String(a && a.name || "");
-      }).join("|");
-      if (nextAccountsKey !== accountsKey) {
+      const sourceRows = Array.isArray(s.sourceRows) ? s.sourceRows : [];
+      const nextAccountsKey = JSON.stringify([accounts, sourceRows]);
+      const nextDisk = s.disk || null;
+      const nextDiskKey = JSON.stringify(nextDisk);
+      if (nextAccountsKey !== accountsKey || nextDiskKey !== diskKey) {
         accountsKey = nextAccountsKey;
-        sceneAccounts = accounts;
-        renderNodeOverlay();
-      }
-      // 保存位置剩余空间（后端 disk_space）：只带数字，格式化在舞台里做。
-      const freeText = formatDiskFree(s.disk && s.disk.free);
-      const totalText = formatDiskFree(s.disk && s.disk.total);
-      const nextDiskKey = freeText + "\u0000" + totalText;
-      if (nextDiskKey !== diskKey) {
         diskKey = nextDiskKey;
-        diskSub = freeText ? "剩余 " + freeText : "保存位置";
-        diskTitle = freeText
-          ? "本地磁盘 · 剩余 " + freeText + (totalText ? "（共 " + totalText + "）" : "")
-          : "本地磁盘 · 保存位置";
+        sceneAccounts = accounts;
+        sceneSources = sourceRows;
+        sceneStorage = nextDisk;
+        const free = formatDiskFree(nextDisk?.free);
+        const total = formatDiskFree(nextDisk?.total);
+        diskSub = free ? "剩余 " + free : "保存位置";
+        diskTitle = free ? "本地磁盘 · 剩余 " + free + (total ? "（共 " + total + "）" : "") : "本地磁盘 · 保存位置";
         renderNodeOverlay();
       }
       if (flightXian) {
         try { flightXian.setState(xianState); } catch (e) { /* 视觉降级 */ }
       }
+      if (flier && flier.removeAttribute && !animate) flier.removeAttribute("opacity");
+      if (wake && (!live || !animate || pulse)) wake.setAttribute("opacity", "0");
       if (flightLayer) flightLayer.setAttribute("data-flight",
         !canFly ? "idle" : (animate ? (result.reverse ? "reverse" : "forward") : "hold"));
       if (svgRoot && svgRoot.setAttribute) {
@@ -1025,7 +1080,7 @@ export function createStage(host, opts) {
         taskSubEl.textContent = phaseCopy.sub;
       }
       if (taskFootEl) {
-        taskFootEl.textContent = "待处理 " + pendingCount + " · 完成 " +
+        taskFootEl.textContent = tr("待处理") + " " + pendingCount + " · 完成 " +
           finishedCount + "/" + totalCount + " · 并发 " +
           activeCount + "/" + Math.max(0, Number(s.parallel) || 0) +
           (failedCount ? " · 失败 " + failedCount : "") +
@@ -1039,12 +1094,25 @@ export function createStage(host, opts) {
       renderTaskList(s.tasks, s.focusId);
       renderBay(s, phaseCopy, aggregated);
       layoutBay();
+      if (relay) relay.sync();
       if (busy) schedule();
       else if (raf && win && typeof win.cancelAnimationFrame === "function") {
         try { win.cancelAnimationFrame(raf); } catch (e) { /* ignore */ }
         raf = 0;
       }
       return result;
+    },
+    setRelayEffects(enabled) {
+      if (!relayEnabled || destroyed || relayEffects === !!enabled) return false;
+      relayEffects = !!enabled;
+      host.setAttribute("data-stage-fx", relayEffects ? "on" : "off");
+      if (!relayEffects) {
+        relay?.destroy();
+        relay = null;
+      } else {
+        relay = mountRelay(host, {doc, win, reduced});
+      }
+      return true;
     },
     busy() { return busy; },
     tick() {
@@ -1063,27 +1131,46 @@ export function createStage(host, opts) {
           };
         }
         const elapsed = Math.max(0, now - flight.started);
-        const k = Math.max(0, Math.min(1, elapsed / flightDuration));
+        const isStream = lastScene.live && plan && plan.mode === "fly";
+        const cadence = isStream ? 1.45 - Math.min(.65, Math.log2(1 + lastScene.focusSpeed / 262144) * .15) : 1;
+        // Keep cadence fixed for each pass; noisy speed samples must not
+        // move a visible object backwards along its path.
+        const duration = flight.duration || (flight.duration = flightDuration * cadence);
+        const k = Math.max(0, Math.min(1, elapsed / duration));
         const p = pointAt(table, reverse ? 1 - k : k) ||
           flight.start;
-        const ant = anticipationOffset(k, p.ang);
-        const sy = squashStretch(k, trapezoidSpeed(k));
-        const bank = bankAngle(p.ang, 0, 0);
+        const streaming = isStream || activeLayout.mobile;
+        const ant = streaming ? { dx: 0, dy: 0, angle: 0 } : anticipationOffset(k, p.ang);
+        if (wake && isStream) {
+          let d = "";
+          for (let j = 3; j >= 0; j--) {
+            const at = pointAt(table, k - j * .06) || p;
+            d += (j === 3 ? "M" : " L") + at.x.toFixed(1) + " " + at.y.toFixed(1);
+          }
+          wake.setAttribute("d", d);
+          wake.setAttribute("opacity", String(Math.min(.76, k * 4, (1 - k) * 4)));
+        }
+        const sy = streaming ? 1 : squashStretch(k, trapezoidSpeed(k));
+        const bank = streaming ? 0 : bankAngle(p.ang, 0, 0);
+        const scale = activeLayout.mobile ? .46 : (isStream ? .64 : 1);
+        if (isStream) flier.setAttribute("opacity", Math.min(1, k * 8, (1 - k) * 7).toFixed(3));
+        else if (flier.removeAttribute) flier.removeAttribute("opacity");
         const tx = p.x + (ant.dx || 0);
         const ty = p.y + (ant.dy || 0);
         flier.setAttribute("transform",
           "translate(" + tx.toFixed(2) + " " + ty.toFixed(2) + ") " +
           "rotate(" + (p.ang + bank + ant.angle).toFixed(2) + ") " +
-          "scale(" + (2 - sy).toFixed(3) + " " + sy.toFixed(3) + ")");
+          "scale(" + ((2 - sy) * scale).toFixed(3) + " " + (sy * scale).toFixed(3) + ")");
         if (flightXian) {
           flightXian.setState(lastScene.xianState);
           flightXian.tick(now, .85);
         }
         if (k >= 1) {
-          if (loopFlights && lastScene && lastScene.busy) {
+          if ((isStream || loopFlights) && lastScene.busy && plan && plan.mode === "fly") {
             // Keep the task's live line occupied while the task is busy;
             // this is still one shared rAF, not one loop per item.
             flight.started = now;
+            flight.duration = 0;
           } else {
             busy = false;
             flight = null;
@@ -1103,6 +1190,7 @@ export function createStage(host, opts) {
       return lastScene;
     },
     destroy() {
+      if (relay) relay.destroy();
       destroyed = true;
       busy = false;
       if (raf && win && typeof win.cancelAnimationFrame === "function") {
@@ -1120,6 +1208,7 @@ export function createStage(host, opts) {
     // onLeave 用：暂停共享 rAF（不再产生新帧），释放 busy，但保留宿主节点
     // 与已渲染 DOM；回页后由下一次 update 正常恢复。
     pause() {
+      if (relay) relay.pause();
       busy = false;
       flight = null;
       if (raf && win && typeof win.cancelAnimationFrame === "function") {
@@ -1141,11 +1230,13 @@ export function createStage(host, opts) {
 }
 function buildAggregate(items) {
     const list = Array.isArray(items) ? items : [];
-    const agg = { failed: 0, retrying: 0, copying: 0, waiting: 0, paused: 0, done: 0, exists: 0, skipped: 0, total: 0, visible: 0 };
+    const agg = { downloading: 0, floodwait: 0, failed: 0, retrying: 0, copying: 0, waiting: 0, paused: 0, done: 0, exists: 0, skipped: 0, total: 0, visible: 0 };
     for (const item of list) {
       const st = stageItemState(item && item.status);
       agg.total++;
-      if (st === "failed") agg.failed++;
+      if (st === "downloading") agg.downloading++;
+      else if (st === "floodwait") agg.floodwait++;
+      else if (st === "failed") agg.failed++;
       else if (st === "retrying") agg.retrying++;
       else if (st === "copying") agg.copying++;
       else if (st === "waiting") agg.waiting++;
@@ -1164,7 +1255,8 @@ function safeTaskTitle(task) {
 //（2 列 × 4 行，卡高约 31px），超过 8 条回到 6 条 + 一行精确聚合。
 function cardLimit(total) {
   const box = activeLayout || layout;
-  if (box.compact || box.mobile || box.tablet) return 2;
+  if (box.mobile || box.tablet) return 4;
+  if (box.compact) return 2;
   const n = Math.max(0, Number(total) || 0);
   return n <= 8 ? 8 : 6;
 }
@@ -1181,18 +1273,14 @@ function cardLimit(total) {
       return (rank[stageItemState(a && a.status)] ?? 99) -
         (rank[stageItemState(b && b.status)] ?? 99);
     });
-    // Failure items must never be pushed out by ordinary downloads:
-    // keep every failed block first, then fill remaining slots.
-    const failed = sorted.filter((it) => stageItemState(it && it.status) === "failed");
-    const others = sorted.filter((it) => stageItemState(it && it.status) !== "failed");
-    const visible = failed.concat(others).slice(0, limit);
-    const visibleKeys = new Set(visible.map(function (it) {
-      return String(it && it.name || "") + "\u0000" + String(it && it.status || "");
-    }));
-    const hiddenItems = list.filter(function (it) {
-      const key = String(it && it.name || "") + "\u0000" + String(it && it.status || "");
-      return !visibleKeys.has(key);
-    });
+    // Reserve room for the work currently moving in tighter layouts.
+    // Hidden failures remain counted in both the summary and task footer.
+    const liveRows = compact ? sorted.filter((it) =>
+      stageItemState(it && it.status) === "downloading").slice(0, 2) : [];
+    const picked = new Set(liveRows);
+    const visible = liveRows.concat(sorted.filter((it) => !picked.has(it))).slice(0, limit);
+    const shown = new Set(visible);
+    const hiddenItems = list.filter((it) => !shown.has(it));
     // Aggregate must reflect exactly the hidden (not-shown) entries so the
     // bucket never double-counts a visible card nor silently drops
     // retrying/copying states.
@@ -1212,7 +1300,7 @@ function cardLimit(total) {
       name.setAttribute("title", String(item && item.name || ""));
       const stateLabel = doc.createElement("span");
       stateLabel.className = "xian-stage-card-state";
-      stateLabel.textContent = String(item && item.status || "等待");
+      stateLabel.textContent = tr(String(item && item.status || "等待"));
       head.appendChild(name);
       head.appendChild(stateLabel);
       const bar = doc.createElement("div");
@@ -1228,8 +1316,11 @@ function cardLimit(total) {
       const errText = String(item && item.error || "");
       // 错误并入读数行（单行省略 + title），避免失败卡片多一行被裁掉。
       // 没有速度就不写占位「—」：旧卡片「0% · —」看起来像坏掉的读数。
-      const metaParts = [Number.isFinite(pct) ? pctValue.toFixed(0) + "%" : "等待"];
+      const metaParts = [Number.isFinite(pct) ? pctValue.toFixed(0) + "%" : tr("等待")];
       if (Number.isFinite(per) && per > 0) metaParts.push(formatStageSpeed(per));
+      const id = String(item && item.acct || "");
+      const executor = id && sceneAccounts.find((a) => a && String(a.id) === id);
+      if (state === "downloading" && executor && executor.name) metaParts.push(tr(executor.name));
       if (errText) metaParts.push(errText);
       meta.textContent = metaParts.join(" · ");
       if (errText) {
@@ -1292,6 +1383,8 @@ function cardLimit(total) {
     dots.className = "xian-stage-agg-dots";
     const parts = [
       ["fail", "失败", agg.failed],
+      ["wait", "限流", agg.floodwait],
+      ["live", "下载", agg.downloading],
       ["retry", "重试", agg.retrying],
       ["copy", "复制", agg.copying],
       ["wait", "等待", agg.waiting],
@@ -1304,15 +1397,15 @@ function cardLimit(total) {
       if (!n) continue;
       const dot = doc.createElement("span");
       dot.className = "xian-stage-agg-dot " + cls;
-      dot.textContent = label + " " + n;
+      dot.textContent = tr(cls === "paused" && activeLocale() === "en" ? "已暂停" : label) + " " + n;
       dots.appendChild(dot);
     }
     node.appendChild(dots);
     if (hidden > 0) {
       const more = doc.createElement("span");
       more.className = "xian-stage-agg-more";
-      const failText = hiddenFails > 0 ? "（含 " + hiddenFails + " 条失败）" : "";
-      more.textContent = "另有 " + hidden + " 条" + failText + " ›";
+      const failText = hiddenFails > 0 ? activeCount("hiddenFailures", hiddenFails) : "";
+      more.textContent = activeCount("more", hidden) + failText + " ›";
       node.appendChild(more);
     }
   }
@@ -1321,7 +1414,7 @@ function cardLimit(total) {
     if (!bayLayer || !doc || typeof doc.createElement !== "function") return;
     const list = Array.isArray(s.tasks) ? s.tasks : [];
     const multi = list.length > 1;
-    bayLayer.hidden = !list.length;
+    bayLayer.hidden = !list.length || (relayEnabled && !inlineOpen);
     if (!list.length) return;
     bayLayer.setAttribute("data-many", multi ? "on" : "off");
     // 焦点被移除时回落到队列首位，不让标题退化成 “—”。
@@ -1335,6 +1428,7 @@ function cardLimit(total) {
     const tFailed = Math.max(0, Number(counts.fail) || 0);
     const tPaused = Math.max(0, Number(counts.paused) || 0);
     const tParallel = Math.max(0, Number(task && task.parallel) || 0);
+    if (relayEnabled && task) bayLayer.setAttribute("aria-label", safeTaskTitle(task) + " 的文件进度");
     if (currentEl) {
       // 舱名 = 焦点任务名：用户要从标题直接认出是哪个任务。
       const title = task ? safeTaskTitle(task) : "任务舱";
@@ -1343,12 +1437,15 @@ function cardLimit(total) {
     }
     if (footEl) {
       const parts = [
-        "待处理 " + Math.max(0, tTotal - tFinished - tFailed - tPaused),
-        "完成 " + tFinished + "/" + tTotal,
-        "并发 " + tActive + "/" + tParallel,
+        tr("待处理") + " " + Math.max(0, tTotal - tFinished - tFailed - tPaused),
+        tr("完成") + " " + tFinished + "/" + tTotal,
+        tr("并发") + " " + tActive + "/" + tParallel,
       ];
-      if (tFailed) parts.push("失败 " + tFailed);
-      if (tPaused) parts.push("暂停 " + tPaused);
+      if (!activeLayout.mobile && Number(s.focusSpeed) > 0 && s.phase === "downloading") {
+        parts.unshift(formatStageSpeed(s.focusSpeed));
+      }
+      if (tFailed) parts.push(tr("失败") + " " + tFailed);
+      if (tPaused) parts.push(tr(activeLocale() === "en" ? "已暂停" : "暂停") + " " + tPaused);
       footEl.textContent = parts.join(" · ");
       footEl.setAttribute("data-has-fail", tFailed ? "on" : "off");
     }
@@ -1364,7 +1461,8 @@ function cardLimit(total) {
 // 竖列队列条最多 3 条；1024–1279 舱高只容 2 条 + 「另有 N 条」。
 function queueMax() {
   const box = activeLayout || layout;
-  // 手机舱宽只有 ~266px：3 条会把任务名压成几个字，2 条 + 「另有 N 条」才读得出。
+  // 新舞台三端直接列出所有任务；旧舞台仍保留原来的队列限制。
+  if (relayEnabled) return Infinity;
   if (box.mobile) return 2;
   if (box.compact || box.tablet) return 3;
   const width = win && Number.isFinite(win.innerWidth) ? win.innerWidth : 1920;
@@ -1375,7 +1473,7 @@ function queueMax() {
     const list = Array.isArray(tasks) ? tasks : [];
     // 多任务在一切布局下都渲染队列条：桌面为左侧竖列，
     // compact/mobile 由 CSS 折成舞台下方的横向胶囊（可滑动）。
-    const multi = list.length > 1;
+    const multi = list.length > (routeMap ? 0 : 1);
     taskListLayer.hidden = !multi;
     if (!multi) {
       taskListLayer.textContent = "";
@@ -1387,8 +1485,13 @@ function queueMax() {
     const ordered = queueOrder(list);
     const QUEUE_MAX = queueMax();
     const shown = railExpanded ? ordered : ordered.slice(0, QUEUE_MAX);
+    if (routeMap && !railExpanded && !shown.some((t) => String(t.task_id) === focus)) {
+      const selected = ordered.find((t) => String(t.task_id) === focus);
+      if (selected) shown[shown.length - 1] = selected;
+    }
     taskListLayer.setAttribute("data-count", String(list.length));
     taskListLayer.textContent = "";
+    if (relayEnabled) appendNodeLine(taskListLayer, "xian-stage-task-section", activeCount("downloads", list.length));
     shown.forEach(function (task, index) {
       const t = task || {};
       const tid = String(t.task_id || "");
@@ -1408,13 +1511,16 @@ function queueMax() {
       item.setAttribute("type", "button");
       item.setAttribute("data-task-id", tid);
       item.setAttribute("data-phase", String(t.phase || "idle"));
-      item.setAttribute("aria-pressed", tid === focus ? "true" : "false");
+      if (relayEnabled) {
+        item.setAttribute("aria-expanded", String(tid === focus && inlineOpen));
+        if (tid === focus) item.setAttribute("aria-controls", "active-stage-files");
+      } else item.setAttribute("aria-pressed", tid === focus ? "true" : "false");
       const title = String(t.title || t.channel_title || t.channel || "未命名任务");
       item.setAttribute("title", title);
       item.setAttribute("aria-label", title + " · " + copy.label);
       const ordinal = doc.createElement("span");
       ordinal.className = "xian-stage-task-index";
-      ordinal.textContent = "T" + (index + 1);
+      ordinal.textContent = "T" + ((routeMap ? ordered.indexOf(t) : index) + 1);
       const name = doc.createElement("span");
       name.className = "xian-stage-task-name";
       name.textContent = title;
@@ -1425,10 +1531,51 @@ function queueMax() {
       const pct = total > 0 ? Math.max(0, Math.min(100, finished * 100 / total)) : 0;
       fill.setAttribute("style", "width:" + pct.toFixed(1) + "%");
       bar.appendChild(fill);
-      item.appendChild(ordinal);
+      if (routeMap) {
+        const rate = Math.max(0, Number(t.transferSpeed) || 0);
+        const live = t.phase === "downloading" && rate > 0;
+        // A task gets its own incoming branch, independent of focus and
+        // independent of the rest of the account pool.
+        const running = live && !reduced && index < 4;
+        item.setAttribute("data-stream", running ? "on" : "off");
+        if (relayEffects) {
+          const liveItems = t.phase === "downloading" ? (t.items || []).filter(it =>
+            stageItemState(it && it.status) === "downloading") : [];
+          item.setAttribute("data-route-sources", JSON.stringify(relaySourcesFor(liveItems, rate)));
+        }
+        const path = doc.createElement("span");
+        path.className = "xian-route-inlet";
+        path.setAttribute("aria-hidden", "true");
+        const xian = doc.createElement("i");
+        xian.className = "xian-route-xian";
+        const cycle = 1600;
+        const offset = ((clockNow(win) + (ordered.indexOf(t) * 173)) % cycle + cycle) % cycle;
+        path.setAttribute("style", "--route-phase:-" + offset.toFixed(1) + "ms");
+        path.appendChild(xian);
+        item.appendChild(path);
+        const meta = doc.createElement("span");
+        meta.className = "xian-route-state";
+        meta.textContent = live ? formatStageSpeed(rate) : tr(copy.label) + (cd > 0 ? " " + cd + "s" : "");
+        if (relayEnabled && activeLayout.mobile && list.length >= 3 && total > 0) {
+          meta.textContent = finished + "/" + total + " · " + meta.textContent;
+        }
+        const ids = new Set((t.items || []).filter((it) =>
+          stageItemState(it && it.status) === "downloading").map((it) => String(it.acct || "")));
+        const names = sceneAccounts.filter((acct) => ids.has(String(acct.id))).map((acct) => acct.name);
+        if (names.length) item.setAttribute("title", title + " · " + names.join(" / "));
+        item.appendChild(meta);
+      }
+      if (relayEnabled) {
+        const disclosure = doc.createElement("span");
+        disclosure.className = "xian-inline-chevron";
+        disclosure.setAttribute("aria-hidden", "true");
+        disclosure.textContent = tid === focus && inlineOpen ? "⌃" : "⌄";
+        item.appendChild(disclosure);
+      } else item.appendChild(ordinal);
       item.appendChild(name);
       item.appendChild(bar);
       item.addEventListener("click", function () {
+        if (relayEnabled) inlineOpen = tid === focus ? !inlineOpen : true;
         if (typeof options.onTaskSelect === "function") {
           options.onTaskSelect(tid);
         }
@@ -1441,11 +1588,12 @@ function queueMax() {
         more.className = "xian-stage-queue-more";
         more.setAttribute("type", "button");
         more.textContent = railExpanded
-          ? "收起 ‹"
-          : "另有 " + (ordered.length - QUEUE_MAX) + " 条 ›";
+          ? tr("收起") + " ‹"
+          : activeCount("more", ordered.length - QUEUE_MAX) + " ›";
         more.addEventListener("click", function () {
           railExpanded = !railExpanded;
           renderTaskList(list, focusId);
+          if (relay) relay.sync();
         });
         taskListLayer.appendChild(more);
       }
@@ -1471,6 +1619,7 @@ function queueMax() {
         else if (key === "End") idx = items.length - 1;
         const nextId = items[idx] && items[idx].task_id;
         if (nextId) {
+          if (relayEnabled) inlineOpen = true;
           if (typeof options.onTaskSelect === "function") {
             options.onTaskSelect(String(nextId));
           }
@@ -1480,16 +1629,20 @@ function queueMax() {
         }
       };
       taskListLayer.addEventListener("keydown", railKeydownHandler);
-      taskListLayer.setAttribute("role", "listbox");
+      taskListLayer.setAttribute("role", relayEnabled ? "group" : "listbox");
       taskListLayer.setAttribute("aria-label", "任务队列 · 方向键切换");
       shown.forEach(function (t, i) {
         const btn = taskListLayer.children[i];
-        if (!btn) return;
+        if (!btn || relayEnabled) return;
         btn.setAttribute("role", "option");
         btn.setAttribute("aria-selected", String(t && String(t.task_id || "") === focus));
       });
     }
 
+    if (relayEnabled && bayLayer) {
+      const selected = Array.from(taskListLayer.children).find((btn) => btn.getAttribute("data-task-id") === focus);
+      if (selected && selected.after) selected.after(bayLayer);
+    }
     // 移动/紧凑舱内分页器：1 / N · 当前任务名 + 上一项/下一项；
     // 桌面（rail 可见）与单任务（<=1）均隐藏。
     const compactMode = activeLayout.compact || activeLayout.mobile;
@@ -1531,13 +1684,78 @@ function queueMax() {
       }
     }
   }
+  function appendNodeLine(container, klass, text) {
+    const el = doc.createElement("span");
+    el.className = klass;
+    el.textContent = text;
+    container.appendChild(el);
+    return el;
+  }
+  function renderUnifiedNode(chip, key) {
+    chip.classList.add("xian-stage-telemetry-node");
+    const heading = doc.createElement("div");
+    heading.className = "xian-stage-node-heading";
+    const d = sceneStorage || {};
+    const accountCount = sceneSources.filter(source => source.id).length;
+    const locationCount = [sceneStorage].filter(d => typeof d?.available === "boolean").length;
+    const title = key === "src"
+      ? (accountCount ? activeCount("sources", accountCount) : tr("暂无来源账号"))
+      : (d.scope === "task" ? tr("任务保存位置") : locationCount ? activeCount("destinations", locationCount) : tr("存储位置待确认"));
+    chip.setAttribute("aria-label", title);
+    appendNodeLine(heading, "xian-stage-node-title", title);
+    chip.appendChild(heading);
+    if (key === "src") {
+      appendNodeLine(chip, "xian-stage-node-sub", tr(sceneSources.length ? "按账号分组" : "暂无已分派来源"));
+      for (const a of sceneSources) {
+        const row = doc.createElement("div");
+        row.className = "xian-stage-source-line";
+        row.setAttribute("data-stage-account", String(a.id || ""));
+        appendNodeLine(row, "xian-stage-source-name", tr(a.name || "未分派"));
+        const scope = a.scopes?.map(value => tr(value)).join(" / ") || tr("来源未知");
+        const line = scope + " · " + (activeLocale() === "en"
+          ? a.taskCount + " tasks / " + a.liveCount + " live"
+          : activeLocale() === "ja" ? a.taskCount + " 件 / " + a.liveCount + " 接続"
+          : a.taskCount + " 项 / " + a.liveCount + " 路");
+        appendNodeLine(row, "xian-stage-node-sub", Number.isSafeInteger(a.sessionDc) && a.sessionDc > 0
+          ? line + " · " + tr("会话 DC") + " " + a.sessionDc : line);
+        chip.appendChild(row);
+      }
+      const diagnostics = doc.createElement("details");
+      diagnostics.className = "xian-stage-telemetry-note";
+      const summary = doc.createElement("summary");
+      summary.textContent = tr("连接诊断");
+      diagnostics.appendChild(summary);
+      appendNodeLine(diagnostics, "xian-stage-node-sub", tr("文件 DC、实际 CDN、地区与 IP 尚未采集；会话 DC 不代表下载端点。"));
+      chip.appendChild(diagnostics);
+      return;
+    }
+    const number = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
+    const cap = n => !number(n) ? "—" : n === 0 ? "0 B" : formatDiskFree(n);
+    const status = d.available === false ? "不可用" : d.writable === true ? "可写" : d.writable === false ? "不可写" : d.available === true ? "在线 · 写权限未知" : "状态未知";
+    appendNodeLine(heading, "xian-stage-storage-state", tr(status));
+    appendNodeLine(chip, "xian-stage-node-sub xian-stage-capacity", tr("已用") + " " + cap(d.used) + " / " + cap(d.total));
+    if (number(d.used) && number(d.total) && d.total > 0) {
+      const bar = doc.createElement("progress");
+      bar.className = "xian-stage-storage-meter";
+      bar.max = d.total;
+      bar.value = Math.min(d.used, d.total);
+      bar.setAttribute("aria-label", "目标存储已用容量");
+      chip.appendChild(bar);
+    }
+    appendNodeLine(chip, "xian-stage-node-sub", tr("可用") + " " + cap(d.free));
+    appendNodeLine(chip, "xian-stage-node-sub", tr("写入") + " " + (number(d.writeBps) ? (d.writeBps === 0 ? "0 B/s" : formatStageSpeed(d.writeBps)) : tr("未采集")));
+    if (d.simulated === true) {
+      chip.setAttribute("data-storage-route-demo", "true");
+      appendNodeLine(chip, "xian-stage-node-sub xian-stage-telemetry-note", "存储数据 / 路径 · 演示");
+    }
+  }
   function renderNodeOverlay() {
     if (!nodeOverlay || !doc || typeof doc.createElement !== "function") return;
     nodeOverlay.textContent = "";
     const box = activeLayout || layout;
     const width = Math.max(1, Number(box.viewBox[2]) || 1);
     const height = Math.max(1, Number(box.viewBox[3]) || 1);
-    const codes = { src: "TG", acct: "AC", disk: "DS", nas: "NS" };
+    const codes = { src: "TG", relay: "↳", acct: "AC", disk: "DS", nas: "NS" };
     // 账号池不写抽象名：直接显示真实账号（首个）+ 总数，否则认不出是哪个号。
     const acctList = Array.isArray(sceneAccounts) ? sceneAccounts : [];
     const first = acctList[0] || null;
@@ -1550,18 +1768,24 @@ function queueMax() {
     }
     const acctSub = formatStageAcctSub(acctList);
     const labels = {
-      src: "Telegram", acct: acctLabel, disk: "本地磁盘", nas: "NAS / WebDAV",
+      src: "Telegram", relay: "TVD", acct: acctLabel, disk: "本地磁盘", nas: "NAS / WebDAV",
     };
     const subs = {
-      src: "来源 · 读取清单", acct: acctSub, disk: diskSub, nas: "备份目标",
+      src: routeMap ? "下载来源" : "来源 · 读取清单", relay: "接力站", acct: acctSub, disk: diskSub, nas: "备份目标",
     };
-    for (const key of Object.keys(box.nodes || {})) {
-      if (key === "task") continue;
-      const n = box.nodes[key];
+    const surfaces = box.nodes;
+    for (const key of Object.keys(surfaces || {})) {
+      if (key === "task" || (relayEnabled && key === "acct")) continue;
+      const n = surfaces[key];
       if (!n) continue;
       const chip = doc.createElement("div");
       chip.className = "xian-stage-node-chip";
       chip.setAttribute("data-node", key);
+      if (relayEnabled && (key === "src" || key === "disk")) {
+        renderUnifiedNode(chip, key);
+        nodeOverlay.appendChild(chip);
+        continue;
+      }
       // 磁盘节点带上剩余空间读数：这条读数比「保存位置」四个字有用。
       if (key === "disk") {
         chip.setAttribute("title", diskTitle);

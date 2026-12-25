@@ -2,6 +2,7 @@
    独立任务编辑窗口：任务设置 + 全条目专业表格管理
    文件名 / TG 消息原文 / 时长 / 日期 / 大小 / 状态
    ============================================================ */
+const edTr = (...args) => typeof window.edTr === "function" ? window.edTr(...args) : args[0].replace(/\{(\d+)\}/g,(m,i)=>String(args[Number(i)+1] ?? m));
 const api = () => window.pywebview.api;
 
 const TASK_ID = new URLSearchParams(location.search).get("id");
@@ -82,9 +83,9 @@ async function edCopyFolder() {
       document.execCommand("copy");
       ta.remove();
     }
-    alert("路径已复制");
+    alert(edTr("路径已复制"));
   } catch (e) {
-    alert("复制路径失败：" + (e && e.message || e));
+    alert(edTr("复制路径失败：") + (e && e.message || e));
   }
 }
 
@@ -92,18 +93,18 @@ function edOpenFolder() {
   const path = edFolderValue();
   if (!path) return;
   api().open_folder(path).then((r) => {
-    if (!r || !r.ok) alert("打开目录失败：" + ((r && r.error) || "目录不存在或无法打开"));
+    if (!r || !r.ok) alert(edTr("打开目录失败：") + ((r && r.error) || edTr("目录不存在或无法打开")));
   }).catch((e) => {
-    alert("打开目录失败：" + (e && e.message || e));
+    alert(edTr("打开目录失败：") + (e && e.message || e));
   });
 }
 
 const STATUS_LABEL = {
-  done: ["已完成", "st-done"],
-  pending: ["未下载", "st-pending"],
-  failed: ["失败", "st-failed"],
-  skipped: ["跳过", "st-skipped"],
-  exists: ["已存在", "st-done"],
+  done: [edTr("已完成"), "st-done"],
+  pending: [edTr("未下载"), "st-pending"],
+  failed: [edTr("失败"), "st-failed"],
+  skipped: [edTr("跳过"), "st-skipped"],
+  exists: [edTr("已存在"), "st-done"],
 };
 
 // ---------- 数据加载 ----------
@@ -115,12 +116,12 @@ async function edLoad() {
     // P1-2：首拉被 reject（桥接断链/服务端异常）与 r.ok=false 同形的
     // 内联可见反馈，不产生 unhandled rejection。
     document.body.innerHTML =
-      `<div style="padding:40px">加载失败：${esc(e && e.message || e)}</div>`;
+      `<div style="padding:40px">${esc(edTr("加载失败："))}${esc(e && e.message || e)}</div>`;
     return;
   }
   if (!r || !r.ok) {
     document.body.innerHTML =
-      `<div style="padding:40px">加载失败：${esc(r && r.error)}</div>`;
+      `<div style="padding:40px">${esc(edTr("加载失败："))}${esc(r && r.error)}</div>`;
     return;
   }
   state.task = r.task;
@@ -129,9 +130,9 @@ async function edLoad() {
 
   document.getElementById("ed2-title").value = r.task.channel_title || "";
   document.getElementById("ed2-channel").textContent =
-    "频道：" + (r.task.channel || "");
+    edTr("频道：") + (r.task.channel || "");
   document.getElementById("ed2-created").textContent =
-    "创建：" + (r.task.created || "");
+    edTr("创建：") + (r.task.created || "");
   const folderInput = edFolderInput();
   if (folderInput && window.TVGPath) window.TVGPath.bind(folderInput);
   edSetFolderPath(r.task.folder || "");
@@ -167,8 +168,8 @@ async function edApplyHostMode() {
   const headless = mode === "headless";
   input.readOnly = !headless;
   if (browse) browse.hidden = false;
-  input.title = headless ? "可输入服务器路径，或使用浏览按钮选择目录" : "";
-  if (headless) input.placeholder = "输入或浏览服务器目录";
+  input.title = headless ? edTr("可输入服务器路径，或使用浏览按钮选择目录") : "";
+  if (headless) input.placeholder = edTr("输入或浏览服务器目录");
   else input.removeAttribute("placeholder");
 }
 
@@ -229,9 +230,36 @@ function filtered() {
 }
 
 // ---------- 渲染表格 ----------
+let edOrderRows = (rows) => rows;
+const ED_PAGE_SIZE = 80;
+let edPage=0, edPageScope="", edPageLast=0;
+function edMovePage(delta) {
+  const next=Math.max(0,Math.min(edPageLast,edPage+delta));
+  if(next===edPage)return;
+  edPage=next;edRender();
+}
+function edPaging(total) {
+  const box=document.getElementById("ed2-paging");
+  if(!box)return;
+  box.hidden=total<=ED_PAGE_SIZE;
+  const lang=document.documentElement.lang;
+  box.setAttribute("aria-label",lang==="ja"?"ページ":lang==="en"?"Pages":"分页");
+  const labels=lang==="ja"?["前へ","次へ"]:lang==="en"?["Previous","Next"]:["上一页","下一页"];
+  const prev=box.querySelector("[data-ed-page=prev]"),next=box.querySelector("[data-ed-page=next]");
+  prev.textContent=labels[0];next.textContent=labels[1];prev.disabled=edPage===0;next.disabled=edPage===edPageLast;
+  box.querySelector("[data-ed-page=count]").textContent=(total?edPage*ED_PAGE_SIZE+1:0)+"–"+Math.min(total,(edPage+1)*ED_PAGE_SIZE)+" / "+total;
+}
+
+
 function edRender() {
   state.q = document.getElementById("ed2-q").value;
-  const rows = filtered();
+  const allRows = edOrderRows(filtered());
+  const scope=JSON.stringify([state.filter,state.q,document.getElementById("ed2-order")?.value||""]);
+  if(scope!==edPageScope){edPageScope=scope;edPage=0;}
+  edPageLast=Math.max(0,Math.ceil(allRows.length/ED_PAGE_SIZE)-1);
+  edPage=Math.min(edPage,edPageLast);
+  const rows=allRows.slice(edPage*ED_PAGE_SIZE,(edPage+1)*ED_PAGE_SIZE);
+  edPaging(allRows.length);
   const tbody = document.getElementById("ed2-rows");
   const html = [];
 
@@ -244,7 +272,7 @@ function edRender() {
     const text = ti.text || "";
     // T61c：reply/album/fwd 外部命中时正文为空，退用引用文本，避免空列
     const ref = String(ti.ref_text || "");
-    const cellText = text || (ref ? "引用：" + ref : "");
+    const cellText = text || (ref ? edTr("引用：") + ref : "");
     const hasText = !!(text || ref);
 
     html.push(`
@@ -256,19 +284,19 @@ function edRender() {
         <td class="c-name" title="${esc(ti.name)}">${esc(ti.name)}</td>
         <td class="c-msg ${hasText ? "" : "empty"}"
             onclick="edToggleExpand('${esc(k)}')">
-          <span class="msg-line">${esc(cellText) || "（无消息文本，点击仍可展开）"}</span>
+          <span class="msg-line">${esc(cellText) || edTr("（无消息文本，点击仍可展开）")}</span>
         </td>
-        <td class="c-dur">${fmtDur(ti.duration)}</td>
-        <td class="c-date">${esc(ti.date || "—")}</td>
-        <td class="c-size">${humanSize(ti.size)}</td>
-        <td class="c-st"><span class="st-badge ${stCls}">${stText}</span></td>
+        <td class="c-dur" data-label="${esc(edTr("时长"))}">${fmtDur(ti.duration)}</td>
+        <td class="c-date" data-label="${esc(edTr("日期"))}">${esc(ti.date || "—")}</td>
+        <td class="c-size" data-label="${esc(edTr("大小"))}">${humanSize(ti.size)}</td>
+        <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
         <td class="c-act">
-          <button class="mini-action" title="打开本地文件"
-            onclick="edOpenFile('${esc(k)}')">文件</button>
-          <button class="mini-action" title="${restoreSkipped ? "恢复为未下载" : "标记跳过"}"
-            onclick="edOneStatus('${esc(k)}','${restoreSkipped ? "pending" : "skipped"}')">${restoreSkipped ? "恢复" : "跳过"}</button>
-          <button class="mini-action danger" title="从清单移除"
-            onclick="edOneRemove('${esc(k)}')">移除</button>
+          <button class="mini-action" title="${esc(edTr("打开本地文件"))}"
+            onclick="edOpenFile('${esc(k)}')">${esc(edTr("文件"))}</button>
+          <button class="mini-action" title="${restoreSkipped ? edTr("恢复为未下载") : edTr("标记跳过")}"
+            onclick="edOneStatus('${esc(k)}','${restoreSkipped ? "pending" : "skipped"}')">${restoreSkipped ? edTr("恢复") : (document.documentElement.lang === "en" ? "Skip" : edTr("跳过"))}</button>
+          <button class="mini-action danger" title="${esc(edTr("从清单移除"))}"
+            onclick="edOneRemove('${esc(k)}')">${esc(edTr("移除"))}</button>
         </td>
       </tr>`);
 
@@ -279,10 +307,10 @@ function edRender() {
           <td colspan="7">
             <div class="ed-detail">
               <div class="ed-detail-label">
-                TG 消息原文 · #${ti.msg}${ti.error ? " · 失败原因：" + esc(ti.error) : ""}
+                ${esc(edTr("TG 消息原文"))} · #${ti.msg}${ti.error ? edTr(" · 失败原因：") + esc(ti.error) : ""}
               </div>
-              <pre class="ed-detail-text">${esc(text) || "（该条目没有保存消息文本）"}</pre>
-              ${ref ? `<div class="ed-detail-label">引用文本</div>
+              <pre class="ed-detail-text">${esc(text) || edTr("（该条目没有保存消息文本）")}</pre>
+              ${ref ? `<div class="ed-detail-label">${esc(edTr("引用文本"))}</div>
               <pre class="ed-detail-text">${esc(ref)}</pre>` : ""}
             </div>
           </td>
@@ -294,14 +322,14 @@ function edRender() {
 
   const c = state.items.length;
   document.getElementById("ed2-counts").textContent =
-    `显示 ${rows.length} / ${c} 条`;
+    `${edTr("显示 {0} / {1} 条",allRows.length,c)}`;
   edRenderBulk();
 }
 
 function edRenderBulk() {
   const bar = document.getElementById("ed2-bulk");
   const n = state.selected.size;
-  document.getElementById("ed2-bulk-count").textContent = `已选 ${n}`;
+  document.getElementById("ed2-bulk-count").textContent = `${edTr("已选 {0}",n)}`;
   bar.classList.toggle("hidden", n === 0);
 }
 
@@ -331,26 +359,26 @@ function edOneStatus(k, status) {
   api().editor_set_status(TASK_ID, [keyObj(k)], status)
     .then((r) => {
       if (!r || !r.ok)
-        return alert("标记失败：" + ((r && r.error) || ""));
+        return alert(edTr("标记失败：") + ((r && r.error) || ""));
       const ti = state.items.find((it) => keyOf(it) === k);
       if (ti) ti.status = status;
       edRender();
     })
-    .catch((e) => alert("标记失败：" + (e && e.message || e)));
+    .catch((e) => alert(edTr("标记失败：") + (e && e.message || e)));
 }
 
 function edOneRemove(k) {
-  if (!confirm("从任务清单移除该条目？不会删除本地视频文件。")) return;
+  if (!confirm(edTr("从任务清单移除该条目？不会删除本地视频文件。"))) return;
   api().editor_remove(TASK_ID, [keyObj(k)])
     .then((r) => {
       if (!r || !r.ok)
-        return alert("移除失败：" + ((r && r.error) || ""));
+        return alert(edTr("移除失败：") + ((r && r.error) || ""));
       state.items = state.items.filter((it) => keyOf(it) !== k);
       state.selected.delete(k);
       state.expanded.delete(k);
       edRender();
     })
-    .catch((e) => alert("移除失败：" + (e && e.message || e)));
+    .catch((e) => alert(edTr("移除失败：") + (e && e.message || e)));
 }
 
 // window.open(url, "_blank", "noopener") returns null BY SPEC, so using its
@@ -381,12 +409,12 @@ function edOpenFile(k) {
       // them. Let the browser play/save the item from a same-origin URL.
       if (r && r.headless && r.url) {
         const w = openExternal(r.url);
-        if (!w) alert("播放页被浏览器拦截，请允许本站弹出窗口后重试");
+        if (!w) alert(edTr("播放页被浏览器拦截，请允许本站弹出窗口后重试"));
         return;
       }
-      if (!r || !r.ok) alert("打开失败：" + ((r && r.error) || ""));
+      if (!r || !r.ok) alert(edTr("打开失败：") + ((r && r.error) || ""));
     })
-    .catch((e) => alert("打开失败：" + (e && e.message || e)));
+    .catch((e) => alert(edTr("打开失败：") + (e && e.message || e)));
 }
 
 // ---------- 批量操作 ----------
@@ -399,23 +427,23 @@ function edBulkStatus(status) {
   api().editor_set_status(TASK_ID, selectedKeys(), status)
     .then((r) => {
       if (!r || !r.ok)
-        return alert("批量标记失败：" + ((r && r.error) || ""));
+        return alert(edTr("批量标记失败：") + ((r && r.error) || ""));
       const keys = new Set(state.selected);
       for (const ti of state.items)
         if (keys.has(keyOf(ti))) ti.status = status;
       state.selected.clear();
       edRender();
     })
-    .catch((e) => alert("批量标记失败：" + (e && e.message || e)));
+    .catch((e) => alert(edTr("批量标记失败：") + (e && e.message || e)));
 }
 
 function edBulkRemove() {
-  if (!confirm(`从任务清单移除选中的 ${state.selected.size} 个条目？\n不会删除本地视频文件。`))
+  if (!confirm(`${edTr("从任务清单移除选中的 {0} 个条目？\n不会删除本地视频文件。",state.selected.size)}`))
     return;
   api().editor_remove(TASK_ID, selectedKeys())
     .then((r) => {
       if (!r || !r.ok)
-        return alert("批量移除失败：" + ((r && r.error) || ""));
+        return alert(edTr("批量移除失败：") + ((r && r.error) || ""));
       const keys = new Set(state.selected);
       state.items = state.items.filter((it) => !keys.has(keyOf(it)));
       state.selected.clear();
@@ -423,7 +451,7 @@ function edBulkRemove() {
         if (keys.has(k)) state.expanded.delete(k);
       edRender();
     })
-    .catch((e) => alert("批量移除失败：" + (e && e.message || e)));
+    .catch((e) => alert(edTr("批量移除失败：") + (e && e.message || e)));
 }
 
 // ---------- 任务设置 ----------
@@ -442,7 +470,9 @@ let _edChoosing = false;
 const rnState = { edits: {}, off: new Set() };
 
 function edRenameTogglePanel() {
-  const on = document.getElementById("ed2-rn-toggle").checked;
+  const trigger = document.getElementById("ed2-rn-toggle");
+  const on = trigger.getAttribute("aria-expanded") !== "true";
+  trigger.setAttribute("aria-expanded", String(on));
   document.getElementById("ed2-rn-panel").classList.toggle("hidden", !on);
   if (on) edRenameRender();
 }
@@ -487,19 +517,21 @@ function edRenameRender() {
     const on = !rnState.off.has(k) && eff !== "";
     // T64b 两态：文件已落盘=已改名（已下载）；否则=已登记（未下载）
     const stDone = ti.status === "done" || ti.status === "exists";
-    const stText = stDone ? "已改名（已下载）" : "已登记（未下载）";
+    const saved = stDone ? Boolean(ti.orig_name && ti.orig_name !== ti.name) : ti.rename_saved === true;
+    const stText = on && eff !== ti.name && !saved ? edTr("待应用") :
+      saved ? (stDone ? edTr("已改名") : edTr("已登记")) : edTr("保留原名");
     return `<div class="rn-row">
       <input type="checkbox" class="rn-check" data-k="${esc(k)}"${on ? " checked" : ""}
-        title="是否重命名（取消勾选=使用并展示原文件名）"
+        title="${esc(edTr("是否重命名（取消勾选=使用并展示原文件名）"))}"
         onchange="edRenameRowToggle('${esc(k)}', this)">
       <span class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</span>
       <span class="rn-arrow">→</span>
-      <input class="rn-input" data-k="${esc(k)}"
-        value="${esc(on ? eff : ti.name)}" placeholder="留空不改"${on ? "" : " disabled"}
+      <input class="rn-input" aria-label="${esc(edTr("新文件名"))}" data-k="${esc(k)}"
+        value="${esc(on ? eff : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
         oninput="edRenameInput('${esc(k)}', this)">
-      <span class="rn-state${stDone ? " is-on" : ""}">${stText}</span>
+      <span class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</span>
     </div>`;
-  }).join("") : `<div class="rn-empty">没有可处理的条目</div>`;
+  }).join("") : `<div class="rn-empty">${esc(edTr("没有可处理的条目"))}</div>`;
 }
 
 function edRenameRowToggle(k, el) {
@@ -562,23 +594,23 @@ async function edRenameApply(btn) {
     const name = rnEff(k, ti);
     if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
   }
-  if (!renames.length) return alert("没有可应用的命名（勾选行并在「→」后填写新名）");
+  if (!renames.length) return alert(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
   if (rnApplyBusy) return;
   rnApplyBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "改名中…";
+  btn.textContent = edTr("改名中…");
   let r;
   try {
     r = await api().edit_task(TASK_ID, { renames: renames });
   } catch (e) {
     btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-    return alert("改名失败：" + (e && e.message || e));
+    return alert(edTr("改名失败：") + (e && e.message || e));
   }
   btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-  if (!r || !r.ok) return alert("改名失败：" + ((r && r.error) || "操作未生效"));
-  alert(`已改名 ${r.renamed} 条（文件已重命名，请刷新文件夹查看）；` +
-    `已登记 ${r.recorded} 条（未下载条目，下载完成即按此命名）` +
+  if (!r || !r.ok) return alert(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
+  alert(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
+    `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
     ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
   await _edRnReload();
 }
@@ -591,24 +623,24 @@ async function edRenameRestore(btn) {
     const eff = rnEff(k, ti);
     if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
   }
-  if (!keys.length) return alert("请先勾选要还原命名的条目");
-  if (!confirm(`还原选中 ${keys.length} 条为原始命名？`)) return;
+  if (!keys.length) return alert(edTr("请先勾选要还原命名的条目"));
+  if (!confirm(`${edTr("还原选中 {0} 条为原始命名？",keys.length)}`)) return;
   if (rnRestoreBusy) return;
   rnRestoreBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "还原中…";
+  btn.textContent = edTr("还原中…");
   let r;
   try {
     r = await api().edit_task(TASK_ID, { restore: keys });
   } catch (e) {
     btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-    return alert("还原命名失败：" + (e && e.message || e));
+    return alert(edTr("还原命名失败：") + (e && e.message || e));
   }
   btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-  if (!r || !r.ok) return alert("还原命名失败：" + ((r && r.error) || "操作未生效"));
-  alert(`已还原 ${r.restored} 条` +
-    (r.skipped ? `，跳过 ${r.skipped} 条（未改名）` : "") +
+  if (!r || !r.ok) return alert(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
+  alert(`${edTr("已还原 {0} 条",r.restored)}` +
+    (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
     ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
   await _edRnReload();
 }
@@ -629,7 +661,7 @@ function edChooseFolder() {
   api().choose_folder().then((r) => {
     settle();
     // Browser / container mode has no server-side folder dialog. Rather than
-    // an alert that says "失败", make the field editable and put the caret in
+    // an alert that says edTr("失败"), make the field editable and put the caret in
     // it so the user can type the server path directly.
     if (r && r.unsupported_in_headless) {
       const input = document.getElementById("ed2-folder");
@@ -641,11 +673,11 @@ function edChooseFolder() {
       return;
     }
     if (!r || !r.ok)
-      return alert("选择目录失败：" + ((r && r.error) || ""));
+      return alert(edTr("选择目录失败：") + ((r && r.error) || ""));
     if (r.path) edSetFolderPath(r.path);
   }).catch((e) => {
     settle();
-    alert("选择目录失败：" + (e && e.message || e));
+    alert(edTr("选择目录失败：") + (e && e.message || e));
   });
 }
 
@@ -653,22 +685,56 @@ function edChooseFolder() {
 let _edFolderPath = "";
 let _edFolderParent = "";
 let _edFolderBusy = false;
+let _edFolderWritable = false;
+let _edFolderCanConfirm = false;
+let _edFolderRequestGen = 0;
+let _edFolderReturnFocus = null;
 
 function edFolderModal() {
   return document.getElementById("ed2-folder-modal");
 }
 
+function edSetFolderConfirm(enabled, reason) {
+  _edFolderCanConfirm = Boolean(enabled);
+  const button = document.getElementById("ed2-folder-select");
+  if (!button) return;
+  button.disabled = !_edFolderCanConfirm;
+  button.setAttribute("aria-disabled", String(!_edFolderCanConfirm));
+  if (reason) button.title = reason;
+  else button.removeAttribute("title");
+}
+
 function edOpenFolderPicker() {
   const modal = edFolderModal();
   if (!modal) return;
+  _edFolderReturnFocus = document.activeElement;
   modal.classList.remove("hidden");
+  modal.setAttribute("aria-hidden", "false");
+  edSetFolderConfirm(false, edTr("请先确认目录可读取且可写"));
+  const close = document.getElementById("ed2-folder-close");
+  if (close && close.focus) close.focus();
   const start = edFolderValue().trim();
   edBrowseFolder(start);
 }
 
 function edCloseFolderPicker() {
   const modal = edFolderModal();
-  if (modal) modal.classList.add("hidden");
+  if (!modal || modal.classList.contains("hidden")) return;
+  _edFolderRequestGen += 1;
+  _edFolderBusy = false;
+  _edFolderPath = "";
+  _edFolderParent = "";
+  _edFolderWritable = false;
+  edSetFolderConfirm(false, edTr("请先确认目录可读取且可写"));
+  const list = document.getElementById("ed2-folder-list");
+  if (list) list.removeAttribute("aria-busy");
+  modal.classList.add("hidden");
+  modal.setAttribute("aria-hidden", "true");
+  const target = _edFolderReturnFocus;
+  _edFolderReturnFocus = null;
+  if (target && (!("isConnected" in target) || target.isConnected) && target.focus) {
+    target.focus();
+  }
 }
 
 function edFolderUp() {
@@ -676,14 +742,36 @@ function edFolderUp() {
 }
 
 function edUseCurrentFolder() {
-  if (!_edFolderPath) return;
+  if (!_edFolderCanConfirm || !_edFolderWritable || !_edFolderPath) return;
   edSetFolderPath(_edFolderPath);
   edCloseFolderPicker();
 }
 
-function edFolderStatus(text) {
+function edFolderStatus(text, state) {
   const node = document.getElementById("ed2-folder-status");
-  if (node) node.textContent = text || "";
+  if (!node) return;
+  node.textContent = text || "";
+  if (state) node.dataset.state = state;
+  else delete node.dataset.state;
+}
+
+function edRenderFolderFailure(message, attemptedPath) {
+  const list = document.getElementById("ed2-folder-list");
+  const current = document.getElementById("ed2-folder-current");
+  const up = document.getElementById("ed2-folder-up");
+  _edFolderPath = "";
+  _edFolderParent = "";
+  _edFolderWritable = false;
+  edSetFolderConfirm(false, edTr("目录读取失败，不能选择"));
+  edFolderStatus(message, "error");
+  if (current) current.value = attemptedPath || "";
+  if (up) up.disabled = true;
+  if (!list) return;
+  list.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "ed-folder-empty is-error";
+  empty.textContent = edTr("无法显示此目录");
+  list.appendChild(empty);
 }
 
 function edRenderFolderBrowser(r) {
@@ -711,7 +799,7 @@ function edRenderFolderBrowser(r) {
   if (!dirs.length) {
     const empty = document.createElement("div");
     empty.className = "ed-folder-empty";
-    empty.textContent = "此目录下没有子文件夹";
+    empty.textContent = edTr("此目录下没有子文件夹");
     list.appendChild(empty);
   } else {
     dirs.forEach(function (dir) {
@@ -719,9 +807,17 @@ function edRenderFolderBrowser(r) {
       row.type = "button";
       row.className = "ed-folder-row";
       row.title = dir.path;
-      const icon = document.createElement("span");
-      icon.className = "folder-ico";
-      icon.textContent = "▰";
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("class", "folder-ico");
+      icon.setAttribute("viewBox", "0 0 20 20");
+      icon.setAttribute("aria-hidden", "true");
+      icon.setAttribute("focusable", "false");
+      const iconPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      iconPath.setAttribute(
+        "d",
+        "M2 5.25A2.25 2.25 0 0 1 4.25 3h3.1c.6 0 1.17.24 1.59.66l1.15 1.15h5.66A2.25 2.25 0 0 1 18 7.06v7.69A2.25 2.25 0 0 1 15.75 17H4.25A2.25 2.25 0 0 1 2 14.75V5.25Z"
+      );
+      icon.appendChild(iconPath);
       const name = document.createElement("span");
       name.className = "folder-name";
       name.textContent = dir.name;
@@ -730,38 +826,84 @@ function edRenderFolderBrowser(r) {
       list.appendChild(row);
     });
   }
-  edFolderStatus(r.writable === false ? "当前目录不可写，请选择其它目录。" : "");
+  _edFolderWritable = r.writable === true;
+  edSetFolderConfirm(
+    _edFolderWritable && Boolean(_edFolderPath),
+    _edFolderWritable ? "" : edTr("当前目录不可写，不能选择")
+  );
+  edFolderStatus(
+    _edFolderWritable ? edTr("当前目录可写，可以选择。") : edTr("当前目录不可写，请选择其它目录。"),
+    _edFolderWritable ? "ok" : "error"
+  );
 }
 
 async function edBrowseFolder(path) {
   if (_edFolderBusy) return;
+  const requestGen = ++_edFolderRequestGen;
   _edFolderBusy = true;
-  edFolderStatus("正在读取目录…");
+  _edFolderPath = "";
+  _edFolderParent = "";
+  _edFolderWritable = false;
+  edSetFolderConfirm(false, edTr("正在确认目录"));
+  edFolderStatus(edTr("正在读取目录…"), "loading");
   const list = document.getElementById("ed2-folder-list");
   if (list) list.setAttribute("aria-busy", "true");
   try {
     const r = await api().browse_folders(path || "");
+    if (requestGen !== _edFolderRequestGen) return;
     if (!r || !r.ok) {
-      edFolderStatus("读取目录失败：" + ((r && r.error) || "未知错误"));
+      edRenderFolderFailure(
+        edTr("读取目录失败：") + ((r && r.error) || edTr("未知错误")),
+        path
+      );
       return;
     }
     _edFolderPath = r.path || "";
     _edFolderParent = r.parent || "";
     edRenderFolderBrowser(r);
   } catch (e) {
-    edFolderStatus("读取目录失败：" + (e && e.message || e));
+    if (requestGen !== _edFolderRequestGen) return;
+    edRenderFolderFailure(
+      edTr("读取目录失败：") + (e && e.message || e),
+      path
+    );
   } finally {
+    if (requestGen !== _edFolderRequestGen) return;
     _edFolderBusy = false;
     const up = document.getElementById("ed2-folder-up");
-    if (up) up.disabled = !_edFolderParent;
+    if (up) up.disabled = !_edFolderParent || _edFolderBusy;
     if (list) list.removeAttribute("aria-busy");
   }
 }
 
 document.addEventListener("keydown", function (ev) {
   const modal = edFolderModal();
-  if (ev.key === "Escape" && modal && !modal.classList.contains("hidden")) {
+  if (!modal || modal.classList.contains("hidden")) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
     edCloseFolderPicker();
+    return;
+  }
+  if (ev.key !== "Tab") return;
+  const focusables = Array.from(modal.querySelectorAll(
+    "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])"
+  )).filter(function (node) {
+    return !node.hidden && node.getAttribute("aria-hidden") !== "true";
+  });
+  if (!focusables.length) {
+    ev.preventDefault();
+    if (modal.focus) modal.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (ev.shiftKey && (active === first || !modal.contains(active))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && (active === last || !modal.contains(active))) {
+    ev.preventDefault();
+    first.focus();
   }
 });
 document.addEventListener("DOMContentLoaded", function () {
@@ -775,7 +917,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
 // T50：二窗搬运作业弹层（editor.html 零改，DOM 由 JS 动态建；class 与
 // 主窗 T50Move 共用 style.css 的 t50-move-* 样式）。运行中无取消/关闭
-// X/点遮罩关闭；done → 收层刷新；error → 错误全文 + 固定提示 + "关闭"
+// X/点遮罩关闭；done → 收层刷新；error → 错误全文 + 固定提示 + edTr("关闭")
 // 按钮收层并恢复保存按钮。事件源：原生 tg:job_update 监听（editor.js
 // 无 TgBus）+ 挂载时 job_state 快照兜底；按 updated_ts 去重幂等。
 let _edMove = null;   // {jobId, dom, handler, lastTs, ended, onDone, onClose}
@@ -786,15 +928,15 @@ function _edMoveBuildDom() {
   const box = document.createElement("div");
   box.className = "t50-move-layer";
   box.innerHTML = `
-    <div class="t50-move-title">正在移动文件…</div>
-    <div class="t50-move-name">准备移动…</div>
+    <div class="t50-move-title">${esc(edTr("正在移动文件…"))}</div>
+    <div class="t50-move-name">${esc(edTr("准备移动…"))}</div>
     <div class="t50-move-count"></div>
     <div class="t50-move-bar"><div class="t50-move-fill"></div></div>
     <div class="t50-move-bytes"></div>
     <div class="t50-move-err hidden">
       <div class="t50-move-err-text"></div>
-      <div class="t50-move-err-hint">可再次执行，已存在文件自动跳过</div>
-      <button class="btn primary t50-move-close" type="button">关闭</button>
+      <div class="t50-move-err-hint">${esc(edTr("可再次执行，已存在文件自动跳过"))}</div>
+      <button class="btn primary t50-move-close" type="button">${esc(edTr("关闭"))}</button>
     </div>`;
   mask.appendChild(box);
   document.body.appendChild(mask);
@@ -841,7 +983,7 @@ function _edMoveHandle(job) {
              && !st.ended) {
     st.ended = true;
     st.dom.err.classList.remove("hidden");
-    st.dom.errText.textContent = job.error || "移动失败";
+    st.dom.errText.textContent = job.error || edTr("移动失败");
   }
 }
 
@@ -863,13 +1005,13 @@ function edWatchMove(jobId, onDone, onClose) {
 
 function edSave() {
   // T50：保存按钮状态机——点击即锁；瞬时/失败/need_login 恢复；搬运
-  // 作业保持锁定到终态（错误弹层"关闭"后恢复，允许重试）。
+  // 作业保持锁定到终态（错误弹层edTr("关闭")后恢复，允许重试）。
   const btn = document.querySelector('.editor-head button.primary');
   const oldText = btn ? btn.textContent : "";
   const unlock = () => {
     if (btn) { btn.disabled = false; btn.textContent = oldText; }
   };
-  if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+  if (btn) { btn.disabled = true; btn.textContent = edTr("保存中…"); }
   const fields = {
     title: document.getElementById("ed2-title").value,
     folder: edFolderValue(),
@@ -882,27 +1024,27 @@ function edSave() {
   api().editor_save(TASK_ID, fields).then((r) => {
     if (r && r.need_login) {
       unlock();
-      return alert("该操作需要 Telegram 登录，请在主窗口登录后重试");
+      return alert(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       unlock();
-      return alert("保存失败：" + ((r && r.error) || ""));
+      return alert(edTr("保存失败：") + ((r && r.error) || ""));
     }
     if (r.job_id) {
       edWatchMove(r.job_id,
         async () => {
           unlock();
           await edLoad();
-          alert("已保存");
+          alert(edTr("已保存"));
         },
         unlock);
       return;
     }
     unlock();
-    alert("已保存");
+    alert(edTr("已保存"));
   }).catch((e) => {
     unlock();
-    alert("保存失败：" + (e && e.message || e));
+    alert(edTr("保存失败：") + (e && e.message || e));
   });
 }
 
@@ -914,17 +1056,17 @@ async function edAppendScan(btn) {
     const r = await api().scan_append(TASK_ID, { incremental: true });
     if (r && r.need_login) {
       unlock();
-      return alert("该操作需要 Telegram 登录，请在主窗口登录后重试");
+      return alert(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       unlock();
-      return alert("追加扫描失败：" + ((r && r.error) || ""));
+      return alert(edTr("追加扫描失败：") + ((r && r.error) || ""));
     }
     unlock();
-    alert("已开始后台追加扫描");
+    alert(edTr("已开始后台追加扫描"));
   } catch (e) {
     unlock();
-    alert("追加扫描失败：" + (e && e.message || e));
+    alert(edTr("追加扫描失败：") + (e && e.message || e));
   }
 }
 
@@ -1117,3 +1259,16 @@ window.addEventListener("resize", edSyncFilterThumb);
 window.addEventListener("load", function () {
   requestAnimationFrame(edSyncFilterThumb);
 });
+
+// Keep the classic script and its existing inline handlers. The selector is
+// shown only after the shared module is available.
+const edOrderControl = document.getElementById("ed2-order");
+if (edOrderControl) {
+  import("./views/editor-order-control.js").then(({ editorOrder, labelEditorOrder }) => {
+    labelEditorOrder(edOrderControl, window.edEditorLanguage);
+    edOrderRows = (rows) => editorOrder(rows, edOrderControl.value, window.edEditorLanguage);
+    edOrderControl.addEventListener("change", edRender);
+    edOrderControl.disabled = false;
+    edOrderControl.hidden = false;
+  }).catch(() => { /* Original-order editor stays usable. */ });
+}

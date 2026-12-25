@@ -2124,6 +2124,34 @@ async def parallel_download(client, item, target, ctl, state=None):
 
 
 async def simple_download(client, item, target, ctl, state=None):
+    # Known small Telegram documents can use sequential, durable 512-KiB
+    # chunks. Unknown media/size stays on the original streaming path.
+    task = getattr((state or {}).get("session"), "task", None)
+    msg = item.get("msg")
+    document = getattr(getattr(msg, "media", None), "document", None)
+    media_id = getattr(document, "id", None)
+    media_size = getattr(document, "size", None)
+    size = item.get("size")
+    chunk = 512 * 1024
+    if (isinstance(task, dict) and task.get("id") and task.get("channel")
+            and type(media_id) is int and media_id > 0
+            and type(media_size) is int and type(size) is int
+            and media_size == size and chunk < size <= 4 * 1024 * 1024):
+        from dataclasses import replace
+        def identity(task, mid, source, target_name):
+            result = _resume_identity(task, mid, source, target_name)
+            result["document_id"] = media_id
+            result["method"] = "small-verified-v1"
+            return result
+
+        def prepare(work, ranges, key, file_size):
+            return prepare_resume_state(work, ranges, key, file_size, part_size=chunk)
+
+        return await transfer_engine.parallel_download(
+            client, item, target, ctl, state,
+            policy=replace(_transfer_policy(), part_size=chunk, concurrency=1),
+            hooks=replace(_transfer_hooks(), resume_identity=identity,
+                          prepare_resume=prepare), verify_parts=True)
     return await transfer_engine.simple_download(
         client, item, target, ctl, state, policy=_transfer_policy(),
         hooks=_transfer_hooks())
@@ -2260,7 +2288,7 @@ async def refresh_record(client, sess, item):
         src_comment=SRC_COMMENT, flood_error=FloodWaitError)
 
 
-async def download_one(client, item, target, ctl, state=None):
+async def download_one(client, item, target, ctl, state=None, *, deliver_verified=None):
     policy = download_orchestration.DownloadPolicy(
         default_source=SRC_CHANNEL,
         refresh_max=FILE_REFRESH_MAX,
@@ -2290,6 +2318,7 @@ async def download_one(client, item, target, ctl, state=None):
         skip_error=SkipFile,
         flood_error=FloodWaitError,
         reference_error=FileReferenceExpiredError,
+        deliver_verified=deliver_verified,
     )
     return await download_orchestration.download_one(
         client, item, target, ctl, state, policy=policy, hooks=hooks)
@@ -2558,10 +2587,14 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
         marker_payload=_resume_marker_payload)
 
 
-def reconcile_task(task):
+def reconcile_task(task, *, promote_local=True):
+    # A local spool file is not proof of publication on the selected SMB share.
+    if task.get("smb_destination") is not None:
+        promote_local = False
     return reconcile_service.reconcile_task(
         task, part_size=PART, done_statuses=DONE_STATUSES,
-        active_statuses=RECONCILE_ACTIVE, promotable_statuses=RECONCILE_PROMOTABLE,
+        active_statuses=RECONCILE_ACTIVE,
+        promotable_statuses=RECONCILE_PROMOTABLE if promote_local else (),
         reconcile_artifacts=_reconcile_artifacts)
 
 
@@ -2831,6 +2864,8 @@ def apply_item_rename(task, ti, new_name=None):
 
 
 def apply_pending_rename(task, ti):
+    if isinstance(task, dict) and "smb_destination" in task:
+        return False
     return file_service.apply_pending_rename(
         task, ti, apply_item_rename=apply_item_rename)
 
@@ -3305,7 +3340,14 @@ SESSION_TOMBSTONES = {}
 SESSION_TOMBSTONE_TTL = 3.0
 
 
-def _application_dependencies():
+def _application_dependencies(*, deliver_verified=None):
+    # Bind one trusted session delivery without changing other application instances.
+    from functools import partial
+    download = (download_one if deliver_verified is None else
+                partial(download_one, deliver_verified=deliver_verified))
+    # A local spool is not proof of publication on its remote destination.
+    reconcile = (reconcile_task if deliver_verified is None else
+                 partial(reconcile_task, promote_local=False))
     return application_service.ApplicationDependencies(
         load_config=load_config,
         yield_config=_slow_yield_cfg,
@@ -3316,7 +3358,7 @@ def _application_dependencies():
         key_watch=KeyWatch,
         human=human,
         close_session=_close_session,
-        reconcile_task=reconcile_task,
+        reconcile_task=reconcile,
         record_key=_rec_key,
         pull_records=pull_records,
         describe_exception=describe_exception,
@@ -3324,7 +3366,7 @@ def _application_dependencies():
         item_control=ItemCtl,
         client_view=_ClientView,
         refresh_record=refresh_record,
-        download_one=download_one,
+        download_one=download,
         yield_manager=SlowYieldManager,
         task_counts=task_counts,
         paint=paint,
@@ -3346,6 +3388,7 @@ def _application_dependencies():
         moving_tasks=MOVING_TASKS,
         tombstones=SESSION_TOMBSTONES,
         tombstone_ttl=SESSION_TOMBSTONE_TTL,
+        requires_remote_delivery=deliver_verified is not None,
     )
 
 
@@ -3402,10 +3445,62 @@ async def _close_session(task_id, phase, detail, error=""):
 
 
 async def run_download_session(client, task, sess, *, gui=None,
-                               lazy_statuses=None):
+                               lazy_statuses=None, delivery_resolver=None):
+    deliver = None
+    try:
+        task_id = task["id"]
+        if not isinstance(task_id, str) or not task_id or task_id != sess.task_id:
+            raise ValueError("session/task mismatch")
+        if task.get("smb_destination") is not None:
+            if getattr(sess, "task", None) is not task:
+                raise ValueError("session/task mismatch")
+            from tvd_smb_task_delivery import is_local_folder
+            params = task.get("params")
+            if (any(key in task for key in (
+                    "scan_token", "scan_task_id", "scan_group_info"))
+                    or (isinstance(params, dict)
+                        and any(key in params for key in (
+                            "scan_token", "scan_task_id", "scan_base_title",
+                            "scan_date")))):
+                raise ValueError("scan_destination_not_allowed")
+            folder = pathlib.Path(task["folder"]).expanduser()
+            resolved = folder.resolve()
+            if (not folder.is_absolute() or resolved.name != task_id
+                    or resolved.parent.name != "smb-spool"
+                    or not is_local_folder(folder)):
+                raise ValueError("spool_identity_mismatch")
+            root = pathlib.Path(
+                get_download_root(load_config())
+            ).expanduser().resolve()
+            try:
+                folder.resolve().relative_to(root)
+                inside_download_root = True
+            except ValueError:
+                inside_download_root = False
+            if inside_download_root:
+                raise ValueError("spool_inside_download_root")
+            prebound = getattr(sess, "smb_delivery", None)
+            if prebound is not None:
+                if not callable(prebound):
+                    raise TypeError("invalid delivery")
+                deliver = prebound
+            elif delivery_resolver is not None:
+                deliver = delivery_resolver(task_id)
+            if not callable(deliver):
+                raise ValueError("missing verified delivery")
+        elif delivery_resolver is not None:
+            # This callable is injected at trusted startup, not supplied by RPC
+            # or imported tasks. Only enrolled tasks may resolve a delivery.
+            deliver = delivery_resolver(task_id)
+            if deliver is not None and not callable(deliver):
+                raise TypeError("invalid delivery")
+    except (KeyError, OSError, ValueError, TypeError, ImportError):
+        error = "Selected SMB destination is unavailable."
+        await _close_session(sess.task_id, "error", error, error)
+        return {"status": "error", "error": error, "counters": {}}
     return await application_service.run_download_session(
         client, task, sess, gui=gui, lazy_statuses=lazy_statuses,
-        deps=_application_dependencies())
+        deps=_application_dependencies(deliver_verified=deliver))
 
 
 def _tui_phase_cb():
