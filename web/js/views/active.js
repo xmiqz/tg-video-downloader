@@ -1275,6 +1275,11 @@ export function normalizeStageDiskInfo(info) {
     scope: "task", available: unknown ? null : a, free: metric("free"), total: metric("total"), used: metric("used"),
     writable: a && typeof info.writable === "boolean" ? info.writable : null,
     writeBps: metric("write_bps"), simulated: a && info.simulated === true,
+    ...(unknown && info.storage_kind === "smb" ? {
+      storageKind: "smb", profileState: info.profile_state === "verified" ? "verified" : "unavailable",
+      label: typeof info.label === "string" ? info.label.slice(0, 40) : "",
+      subdir: typeof info.subdir === "string" ? info.subdir.slice(0, 240) : "",
+    } : {}),
   };
 }
 

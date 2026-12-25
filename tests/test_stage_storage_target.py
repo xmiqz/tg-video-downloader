@@ -58,4 +58,24 @@ def test_smb_stage_never_reports_local_spool_capacity(tmp_path, monkeypatch):
         monkeypatch.setattr(gui.core, "load_task", lambda key: {
             "id": key, "folder": str(spool), "smb_destination": destination,
         })
-        assert app.disk_space("smb-task") == {"ok": False, "scope": "task", "capacity_unknown": True}
+        assert app.disk_space("smb-task") == {
+            "ok": False, "scope": "task", "capacity_unknown": True,
+            "storage_kind": "smb", "profile_state": "unavailable"}
+
+
+def test_smb_stage_reports_verified_alias_and_relative_dir_not_spool(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    app = object.__new__(Api)
+    app.runtime_mode = "desktop"
+    destination = {"kind": "smb", "id": "saved", "subdir": "media/channel"}
+    app._desktop_smb_profiles = SimpleNamespace(summary=lambda: [
+        {"name": "NAS label", "id": "saved", "status": "verified"},
+        {"name": "Other", "id": "other", "status": "verified"}])
+    monkeypatch.setattr(gui.core, "load_task", lambda key: {
+        "id": key, "folder": str(tmp_path), "smb_destination": destination})
+    monkeypatch.setattr(app, "_validate_smb_destination", lambda d: d)
+    monkeypatch.setattr(gui.shutil, "disk_usage", lambda *_: (_ for _ in ()).throw(AssertionError("local disk")))
+    assert app.disk_space("smb-task") == {
+        "ok": False, "scope": "task", "capacity_unknown": True,
+        "storage_kind": "smb", "profile_state": "verified",
+        "label": "NAS label", "subdir": "media/channel"}

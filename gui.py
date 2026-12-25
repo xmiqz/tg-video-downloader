@@ -2821,7 +2821,23 @@ class Api:
                 # SMB task folders are private local spools, not the remote share.
                 # Until the verified remote destination exposes capacity, report unknown.
                 if "smb_destination" in task:
-                    return {"ok": False, "scope": scope, "capacity_unknown": True}
+                    result = {"ok": False, "scope": scope, "capacity_unknown": True,
+                              "storage_kind": "smb", "profile_state": "unavailable"}
+                    profiles = getattr(self, "_desktop_smb_profiles", None)
+                    if profiles is None or self.runtime_mode != "desktop":
+                        return result
+                    try:
+                        destination = self._validate_smb_destination(task["smb_destination"])
+                        row = next((r for r in profiles.summary()
+                                    if r.get("id") == destination["id"]
+                                    and r.get("status") == "verified"), None)
+                        if row is not None:
+                            # No UNC, secret, local spool, or live availability inference.
+                            result.update(profile_state="verified", label=row["name"],
+                                          subdir=destination["subdir"])
+                    except (OSError, ValueError, TypeError, KeyError):
+                        pass
+                    return result
                 root, error = self._resolve_runtime_folder(task["folder"], create=False)
                 if error or root is None or not root.is_dir():
                     return {"ok": False, "scope": scope}

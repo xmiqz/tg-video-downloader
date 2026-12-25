@@ -1230,6 +1230,7 @@ export async function boot() {
   let booting = false;
   let guestPollId = null;
   let guestPollBusy = false;
+  let guestRecoveryOnly = false;
 
   function guestBarShow(text) {
     if (!guestBar) return;
@@ -1242,6 +1243,8 @@ export async function boot() {
     if (guestBar) guestBar.hidden = true;
     guestBarBootOff();
     guestPollStop();
+    guestRecoveryOnly = false;
+    bootErrShow("");
   }
   function guestBarBootOn() {
     if (!guestBar) return;
@@ -1282,9 +1285,9 @@ export async function boot() {
     try {
       const st = await api.login_state();
       if (st && st.logged_in && st.guest !== true) {
-        guestPollStop();
         guestBarHide();
-      } else if (st && st.guest !== true && st.logged_in !== true) {
+        meSync();
+      } else if (!guestRecoveryOnly && st && st.guest !== true && st.logged_in !== true) {
         guestPollStop();
         guestBarHide();
         if (win.__t8router.current !== "/login") {
@@ -1300,6 +1303,7 @@ export async function boot() {
   //（afterLogin → hideGuestBar）。sync 为保底同步（按 login_state 裁决）。
   win.__t8guest = {
     show: function (text) {
+      guestRecoveryOnly = false;
       guestBarBootOff();
       guestBarShow(text);
       bootErrShow("");
@@ -1315,7 +1319,7 @@ export async function boot() {
       try {
         const st = await api.login_state();
         if (st && st.logged_in && st.guest !== true) guestBarHide();
-        else {
+        else if (!guestRecoveryOnly) {
           guestBarShow("未登录 · 点此登录");
           guestPollStart();
         }
@@ -1519,8 +1523,11 @@ export async function boot() {
       return;
     }
     // 网络错/超时/busy：留在壳内，条转可点重试（错误仅非阻断小字）
+    guestBarBootOff();
+    guestRecoveryOnly = true;
     guestBarShow("未登录 · 点此重试");
     bootErrShow((r && (r.warning || r.error)) || "连接 Telegram 失败");
+    guestPollStart();
   }
   bootAuth();
 }

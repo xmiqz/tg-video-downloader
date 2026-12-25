@@ -1782,6 +1782,16 @@ function queueMax() {
       }
       return;
     }
+    if (d.storageKind === "smb") {
+      appendNodeLine(heading, "xian-stage-storage-state", tr(d.profileState === "verified" ? "已保存" : "连接不可用"));
+      appendNodeLine(chip, "xian-stage-node-sub", d.label || "SMB");
+      if (d.profileState === "verified") {
+        const folder = appendNodeLine(chip, "xian-stage-node-sub xian-stage-smb-folder", d.subdir || tr("共享根目录"));
+        folder.title = d.subdir || tr("共享根目录");
+      }
+      appendNodeLine(chip, "xian-stage-node-sub", tr("容量暂不可用"));
+      return;
+    }
     const number = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
     const cap = n => !number(n) ? "—" : n === 0 ? "0 B" : formatDiskFree(n);
     const status = d.available === false ? "不可用" : d.writable === true ? "可写" : d.writable === false ? "不可写" : d.available === true ? "在线 · 写权限未知" : "状态未知";

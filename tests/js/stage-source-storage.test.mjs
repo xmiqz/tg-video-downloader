@@ -78,3 +78,15 @@ test('connection warnings only use classified current errors, not DC differences
   assert.equal(activeText('连接异常','en'),'Connection issue');
   assert.equal(activeText('连接异常','ja'),'接続異常');
 });
+
+test("SMB destination presents saved profile and relative folder without inventing realtime capacity", () => {
+  const disk=normalizeStageDiskInfo({ok:false,scope:"task",capacity_unknown:true,storage_kind:"smb",
+    profile_state:"verified",label:"NAS label",subdir:"media/channel",free:99,writable:true});
+  assert.equal(disk.storageKind,"smb");
+  assert.equal(disk.profileState,"verified");
+  assert.equal(disk.label,"NAS label");
+  assert.equal(disk.subdir,"media/channel");
+  assert.equal(disk.available,null);
+  assert.equal(disk.free,null);
+  assert.equal(disk.writable,null);
+});
