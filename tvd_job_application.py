@@ -229,19 +229,13 @@ def _validate_smb_task(task, deps):
     normalized = validator(destination)
     if not isinstance(normalized, dict) or normalized != destination:
         raise ValueError(_SMB_DESTINATION_ERROR)
-    params = task.get("params")
-    if (any(key in task for key in ("scan_token", "scan_task_id",
-                                     "scan_group_info"))
-            or (isinstance(params, dict)
-                and any(key in params for key in (
-                    "scan_token", "scan_task_id", "scan_base_title",
-                    "scan_date")))):
-        raise ValueError("scan_destination_not_allowed")
     _task_spool(task, deps)
     store = _smb_store(deps)
+    from tvd_smb_task_delivery import _scan_origin, resolve_delivery
+    if _scan_origin(task) and store is None:
+        raise ValueError("scan_destination_not_allowed")
     if store is not None:
-        from tvd_smb_task_delivery import resolve_delivery
-        deliver = resolve_delivery(store, task)
+        deliver = resolve_delivery(store, task, source_loader=getattr(deps, "load_task", None))
         if not callable(deliver):
             raise ValueError(_SMB_DESTINATION_ERROR)
     return normalized
@@ -267,7 +261,7 @@ def _attach_smb_delivery(task, deps, sess):
         return
     try:
         from tvd_smb_task_delivery import resolve_delivery
-        deliver = resolve_delivery(store, task)
+        deliver = resolve_delivery(store, task, source_loader=getattr(deps, "load_task", None))
     except (OSError, ValueError, TypeError, ImportError):
         return
     if callable(deliver):
@@ -881,12 +875,10 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         if source_task is None or source_task.get("id") != scan.get("scan_task_id"):
             return {"ok": False, "error": "扫新来源任务不存在",
                     "skipped_in_task": 0}
-        if "smb_destination" in source_task:
-            return {
-                "ok": False,
-                "error": "SMB source tasks cannot be used for scan-new batches.",
-                "skipped_in_task": 0,
-            }
+        inherits_smb = "smb_destination" in source_task
+        if inherits_smb and not scan.get("scan_token"):
+            return {"ok": False, "error": "扫新令牌已失效或属于其它逻辑库，请重新扫新",
+                    "skipped_in_task": 0}
         info = deps.scan_group_info(source_task)
         token_error = deps.validate_scan_token(
             scan.get("scan_token"), info)
@@ -895,6 +887,16 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                     "skipped_in_task": 0}
         if scan.get("scan_token"):
             scan["_token_verified"] = True
+        if inherits_smb:
+            # The destination is taken exclusively from the persisted source,
+            # after the group token is verified. No caller override is allowed.
+            try:
+                smb_destination = _validate_smb_task(source_task, deps)
+                if not isinstance(smb_destination, dict):
+                    raise ValueError(_SMB_DESTINATION_ERROR)
+                smb_renames = _smb_item_renames(keys, deps.default_source)
+            except (OSError, ValueError, TypeError, KeyError, ImportError):
+                return {"ok":False,"error":_SMB_DESTINATION_ERROR,"skipped_in_task":0}
         before = len(todo)
         todo = [rec for rec in todo
                 if (rec.get("src", deps.default_source), rec["msg"].id)
@@ -909,6 +911,13 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         params_in = dict(scan.get("params") or {})
         scan_date = str(params_in.get("scan_date")
                         or time.strftime("%Y-%m-%d"))
+        if inherits_smb:
+            # Persist the server-selected source/group, not caller-supplied
+            # metadata. On restart the source will be checked again.
+            scan_date = time.strftime("%Y-%m-%d")
+            params_in.update({"scan_task_id":source_task["id"],
+                              "scan_base_title":info["base_title"],
+                              "scan_date":scan_date})
         channel = info["channel"]
         title = info["base_title"] + " · 扫新 " + scan_date
         folder = info["folder"]
@@ -979,6 +988,12 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         for task in tasks:
             if max_mid > 0:
                 task["last_msg_id"] = max_mid
+    if scan and smb_destination is not None:
+        try:
+            for task in tasks:
+                _preflight_smb_task(task, deps)
+        except (OSError, ValueError, TypeError, ImportError):
+            return {"ok":False,"error":_SMB_DESTINATION_ERROR}
     result = create_task_group(
         tasks, create_task=deps.create_task, delete_task=deps.delete_task)
     if not result["ok"]:

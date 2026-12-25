@@ -2119,7 +2119,7 @@ class Api:
                 if profiles is None or self.runtime_mode != "desktop":
                     raise ValueError("SMB profile store unavailable")
                 from tvd_smb_task_delivery import resolve_delivery
-                selected = resolve_delivery(profiles, task)
+                selected = resolve_delivery(profiles, task, source_loader=core.load_task)
                 if selected is None:
                     raise ValueError("Invalid SMB destination")
                 return selected

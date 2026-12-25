@@ -750,3 +750,69 @@ def test_pending_rename_is_local_only_and_smb_keeps_spool_original(tmp_path):
     assert core.apply_pending_rename(task, item) is False
     assert item["name"] == "fixture-one.mp4"
     assert (tmp_path / "fixture-one.mp4").is_file()
+
+def test_scan_existing_smb_inherits_same_destination_and_deduplicates(runtime,monkeypatch):
+    _, local_root=runtime
+    store, profile=_verified_store()
+    captured=[]
+    api=_api(store,captured,monkeypatch)
+    dest={"kind":"smb","id":profile.target_id,"subdir":"batch"}
+    created=_create_smb_task(api,local_root,dest)
+    assert created["ok"],created
+    source=core.load_task(created["task_id"])
+    pre=api.scan_prefill(source["id"])
+    assert pre["ok"],pre
+    api._preview={(CHANNEL,101):_record(),(CHANNEL,102):_record(102,"fixture-two.mp4")}
+    scan={"scan_task_id":source["id"],"scan_token":pre["token"],"params":pre["params"]}
+    result=api.start_download("fixture-channel",pre["title"],
+        [{"src":CHANNEL,"mid":101},{"src":CHANNEL,"mid":102}],1,
+        folder=pre["folder"],scan=scan)
+    assert result["ok"],result
+    assert result["skipped_in_task"]==1
+    child=core.load_task(result["task_id"])
+    assert child["smb_destination"]==source["smb_destination"]==dest
+    assert child["folder"]!=source["folder"]
+    assert child["params"]["scan_task_id"]==source["id"]
+    assert "scan_token" not in child["params"]
+    # Simulate restart and deliver bytes through the same scoped route to an
+    # isolated filesystem fixture; no live SMB server or Telegram is contacted.
+    reloaded=core.load_task(child["id"])
+    route=resolve_delivery(store,reloaded,source_loader=core.load_task)
+    item=reloaded["items"][0]
+    spool=Path(reloaded["folder"])/item["name"]
+    payload=b"synthetic inherited scan payload"
+    spool.write_bytes(payload)
+    remote=local_root/"inherited-remote"
+    remote.mkdir()
+    def synthetic_deliver(current_profile,credentials,subdir,source_path,final_name,cancelled):
+        assert current_profile.target_id==profile.target_id
+        assert subdir=="batch"
+        with Path(source_path).open("rb") as handle:
+            return deliver_staged_file(DiskDirectory(remote),handle,final_name,cancelled=cancelled) is DeliveryStatus.DELIVERED
+    monkeypatch.setattr(direct_delivery,"deliver",synthetic_deliver)
+    assert route(spool,item,{"session":FakeSession(child["id"])})
+    final=remote/item["name"]
+    assert hashlib.sha256(final.read_bytes()).digest()==hashlib.sha256(payload).digest()
+    assert not list(remote.glob(".tvd-delivery-*"))
+    assert core.scan_group_info(source)["watermark_id"]==102
+    assert core.load_task(source["id"])["items"]==source["items"]
+    tampered=copy.deepcopy(child)
+    tampered["smb_destination"]["subdir"]="other"
+    with pytest.raises(ValueError,match="scan_destination_not_allowed"):
+        resolve_delivery(store,tampered,source_loader=core.load_task)
+    with pytest.raises(ValueError,match="scan_destination_not_allowed"):
+        resolve_delivery(store,child,source_loader=lambda _id:None)
+
+
+def test_smb_scan_requires_live_source_group_token(runtime,monkeypatch):
+    _, local_root=runtime
+    store, profile=_verified_store()
+    captured=[]
+    api=_api(store,captured,monkeypatch)
+    result=_create_smb_task(api,local_root,{"kind":"smb","id":profile.target_id,"subdir":""})
+    assert result["ok"]
+    api._preview={(CHANNEL,102):_record(102,"fixture-two.mp4")}
+    no_token=api.start_download("fixture-channel","scan",[{"src":CHANNEL,"mid":102}],1,
+        scan={"scan_task_id":result["task_id"],"params":{}})
+    assert no_token["ok"] is False
+    assert len(captured)==1

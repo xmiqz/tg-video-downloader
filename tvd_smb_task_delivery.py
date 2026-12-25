@@ -165,6 +165,37 @@ def _scan_origin(task):
     )
 
 
+def validate_scan_origin(store, task, source_loader=None):
+    """Accept only a persisted scan batch inherited from the same SMB source.
+
+    Generic delivery callers still reject scan-origin metadata. The trusted
+    application supplies its own task loader; client-provided paths, tokens,
+    credentials and destination overrides never authorize delivery.
+    """
+    if not _scan_origin(task):
+        return
+    params = task.get("params")
+    if (not callable(source_loader) or not isinstance(params, Mapping)
+            or any(key in task for key in _SCAN_KEYS)
+            or any(key in params for key in ("scan", "scan_token", "scan_group_info"))):
+        raise ValueError("scan_destination_not_allowed")
+    source_id = params.get("scan_task_id")
+    if (type(source_id) is not str or _TASK_ID.fullmatch(source_id) is None
+            or source_id == task.get("id")):
+        raise ValueError("scan_destination_not_allowed")
+    source = source_loader(source_id)
+    if (not isinstance(source, Mapping) or source.get("id") != source_id
+            or source.get("channel") != task.get("channel")
+            or "smb_destination" not in source):
+        raise ValueError("scan_destination_not_allowed")
+    # Both definitions must identify the currently verified identical saved
+    # profile and canonical subdirectory. Never trust the local spool path.
+    inherited = validate_destination(store, source["smb_destination"])
+    current = validate_destination(store, task.get("smb_destination"))
+    if inherited != current or current != task.get("smb_destination"):
+        raise ValueError("scan_destination_not_allowed")
+
+
 def _task_registration(task):
     if not isinstance(task, Mapping):
         raise ValueError("invalid_task")
@@ -283,18 +314,17 @@ def _session_cancel(store, expected_profile, state, cancelled, task_id):
     return requested
 
 
-def resolve_delivery(store, task):
+def resolve_delivery(store, task, *, source_loader=None):
     """Return a per-item delivery callback, or None for a trusted local task.
 
     The top-level field absent means local only after the task ID, local spool,
     and members validate. A present but malformed destination always fails
-    closed. Scan-origin batches may not acquire an SMB destination.
+    closed. Scan-origin batches need trusted persisted source validation.
     """
     task_id, folder, registered = _task_registration(task)
     if "smb_destination" not in task:
         return None
-    if _scan_origin(task):
-        raise ValueError("scan_destination_not_allowed")
+    validate_scan_origin(store, task, source_loader)
     destination = validate_destination(store, task.get("smb_destination"))
     expected_profile = _verified_profile(store, destination["id"])
 

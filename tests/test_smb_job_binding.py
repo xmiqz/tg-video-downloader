@@ -609,7 +609,7 @@ def test_scan_rejects_smb_destination_before_any_job(tmp_path):
     assert not deps.created and not deps.opened
 
 
-def test_scan_rejects_an_smb_source_task_before_reading_its_spool(tmp_path):
+def test_scan_rejects_smb_source_without_token_before_reading_its_spool(tmp_path):
     deps = deps_for(tmp_path)
     deps.preview = lambda: {("channel", 1): record()}
     source = {
@@ -626,7 +626,7 @@ def test_scan_rejects_an_smb_source_task_before_reading_its_spool(tmp_path):
         scan={"scan_task_id": "source-task", "scan_token": ""})
 
     assert result["ok"] is False
-    assert "SMB source tasks" in result["error"]
+    assert "扫新令牌已失效" in result["error"]
     deps.scan_group_info.assert_not_called()
     assert not deps.created and not deps.opened
 
