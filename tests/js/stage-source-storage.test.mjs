@@ -62,3 +62,19 @@ test("stage capacity is unknown for SMB, never inherited from a local spool or d
   assert.equal(fallback.available, false);
   assert.equal(fallback.free, null);
 });
+
+test('connection warnings only use classified current errors, not DC differences, stale errors or storage failures', async () => {
+  const {stageConnectionWarnings} = await import('../../web/js/views/active.js');
+  const healthy={task_id:'t',phase:'downloading',items:[{status:'下载中',acct:'main',file_dc:1,error_code:'network_timeout'},{status:'失败',error_code:'storage_unavailable'},{status:'完成',error_code:'network_stalled'}]};
+  assert.deepEqual(stageConnectionWarnings([healthy]),[]);
+  assert.deepEqual(buildStageScene([healthy],'t','',[{id:'main',state:'ready',session_dc:5}]).connectionWarnings,[]);
+  const timeout={...healthy,health:{code:'network_timeout',action:'auto_retry',message:'private diagnostic data'},items:[{status:'重试中',error_code:'network_timeout'},{status:'失败',error_code:'network_stalled'}]};
+  assert.deepEqual(stageConnectionWarnings([timeout]),['网络连接超时或断开','传输停滞']);
+  assert.deepEqual(stageConnectionWarnings([{...timeout,phase:'done'}]),[]);
+  assert.deepEqual(stageConnectionWarnings([{...healthy,phase:'flood_wait'}]),['Telegram 请求限流']);
+  assert.deepEqual(stageConnectionWarnings([{...healthy,health:{code:'breaker_exhausted',action:'manual_retry'}}]),['自动重试已达上限']);
+  assert.deepEqual(stageConnectionWarnings([{...healthy,health:{code:'unknown',action:'auto_retry'}}]),[]);
+  const {activeText} = await import('../../web/js/active-locale.js');
+  assert.equal(activeText('连接异常','en'),'Connection issue');
+  assert.equal(activeText('连接异常','ja'),'接続異常');
+});

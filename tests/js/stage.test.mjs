@@ -604,3 +604,21 @@ test("stable task snapshot retains the same rail button and changed rate updates
   assert.ok(list.children.some(btn=>btn.getAttribute("data-phase")==="flood_wait"));
   api.destroy();
 });
+
+test('relay stage hides unmeasured writes and normal connection notice; true anomalies appear and clear', () => {
+  const {host,api}=stageFixture({relay:true,relayEffects:false});
+  const normal=scene({sourceRows:[{id:'main',name:'Main',sessionDc:5,fileDcs:[1],scopes:['频道'],taskCount:1,liveCount:1}], disk:{scope:'task',available:true,writable:true,writeBps:null},connectionWarnings:[]});
+  api.update(normal);
+  assert.equal(host.querySelector('.xian-stage-connection-warning'),null);
+  assert.equal(host.querySelector('details'),null);
+  assert.equal(host.querySelector('.xian-stage-write-speed'),null);
+  api.update({...normal,connectionWarnings:['网络连接超时或断开'],disk:{...normal.disk,writeBps:0}});
+  const warning=host.querySelector('.xian-stage-connection-warning');
+  assert.equal(warning.children[0].textContent,'连接异常');
+  assert.equal(warning.children[1].textContent,'网络连接超时或断开');
+  assert.equal(host.querySelector('.xian-stage-write-speed').textContent,'写入 0 B/s');
+  api.update(normal);
+  assert.equal(host.querySelector('.xian-stage-connection-warning'),null);
+  assert.equal(host.querySelector('.xian-stage-write-speed'),null);
+  api.destroy();
+});

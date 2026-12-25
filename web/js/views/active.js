@@ -259,6 +259,34 @@ export function stageSourceRows(states, accounts) {
 
 // S12 舞台场景（T66）：active_states 快照 + acct_hint → stage.update 单帧输入。
 // 纯函数零 DOM；只读快照字段，不查询、不推算后端进度。
+const CONNECTION_WARNINGS = Object.freeze({
+  network_timeout: "网络连接超时或断开",
+  network_stalled: "传输停滞",
+  telegram_unstable: "Telegram 服务暂不稳定",
+  breaker_exhausted: "自动重试已达上限",
+  flood_wait: "Telegram 请求限流",
+});
+
+// The absence of a DC or a mismatch between DCs is not an error. Only
+// current, explicitly classified network/Telegram failures are shown.
+export function stageConnectionWarnings(states) {
+  const warnings = new Set();
+  const add = code => {
+    if (typeof code === "string" && Object.hasOwn(CONNECTION_WARNINGS, code)) warnings.add(CONNECTION_WARNINGS[code]);
+  };
+  for (const task of Array.isArray(states) ? states : []) {
+    if (!task || task.phase === "done" || task.phase === "aborted") continue;
+    if (task.health && ["auto_retry", "manual_retry"].includes(task.health.action)) add(task.health.code);
+    if (task.phase === "flood_wait") add("flood_wait");
+    for (const item of Array.isArray(task.items) ? task.items : []) {
+      const state = stageItemState(item?.status);
+      if (["retrying", "failed", "floodwait"].includes(state)) add(item?.error_code);
+      if (state === "floodwait") add("flood_wait");
+    }
+  }
+  return [...warnings];
+}
+
 export function buildStageScene(states, focusId, hint, acctList) {
   const arr = Array.isArray(states) ? states : [];
   const oc = overviewAggregate(arr);
@@ -325,6 +353,7 @@ export function buildStageScene(states, focusId, hint, acctList) {
   const stageAccounts = stageAccountsOf(acctList, collectUsedAccounts(arr), collectAccountBusy(arr));
   return {
     sourceRows: stageSourceRows(arr, stageAccounts),
+    connectionWarnings: stageConnectionWarnings(arr),
     phase: phase,
     itemStatus: itemStatus,
     pct: oc.pct,

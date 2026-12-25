@@ -33,7 +33,7 @@ import { actionToastText } from "./action-toast-locale.js";
 // ============================================================
 
 import {
-  el, append, createCard, createProgress, createSegmented, createToaster,
+  el, append, createCard, createProgress, createSegmented, createToaster, createOverlay,
 } from "../ui/index.js";
 
 // T64b 命名区共用模块（与任务编辑页同源文案/档位语义）
@@ -334,6 +334,19 @@ export function smbDestinationFrom(id, subdir) {
   return { kind: "smb", id: id, subdir: normalized };
 }
 
+export function validateCustomSmbSelection(id, subdir, profiles) {
+  const rows = Array.isArray(profiles) ? profiles : [];
+  if (!rows.length) return { destination: null, error: "newSaveNoProfiles" };
+  if (!rows.some(row => row?.id === id && row.status === "verified") ||
+      typeof id !== "string" || !/^smb-[a-f0-9]{64}$/.test(id)) {
+    return { destination: null, error: "newSaveInvalidDestination" };
+  }
+  if (normalizeSmbSubdir(subdir == null ? "" : String(subdir)) === null) {
+    return { destination: null, error: "newSaveInvalidSubdir" };
+  }
+  return { destination: smbDestinationFrom(id, subdir), error: "" };
+}
+
 export function attachSmbRenamesToKeys(keys, renames, destination) {
   const sourceKeys = Array.isArray(keys) ? keys : [];
   if (!destination || destination.kind !== "smb") return sourceKeys;
@@ -413,6 +426,9 @@ let refs = null;
 let opts = { mode: "all", scope: "channel", sort: "date" }; // app.js:140
 let previewData = { items: [], channel: "", title: "", meta: {}, job_id: "" };
 let selected = new Set();
+let submittedJob = "";
+let submittedKeys = new Set();
+let returnAfterStartScroll = null;
 let renameEdits = {};        // 2.3 智能重命名：行内编辑的拟用新名（key → 名；空=保持原名）
 let renameOff = new Set();   // 2.3：显式取消勾选的 key（使用并展示原文件名）
 let nameMode = "off";        // T64b 命名档位：off|rename|wide（默认不改名）
@@ -440,6 +456,8 @@ let customProfiles = [];
 let customSaveEpoch = 0;
 let customReturnScroll = null;
 let startBusy = false;
+let customFolderMode = null;
+let customFolderOverlay = null;
 
 // ============================================================
 // mount / onEnter / onLeave（T8 契约 §1）
@@ -484,6 +502,13 @@ export function onEnter() {
     loadAcctAlts();     // T52 小号清单补拉（幂等；失败静默=只显 主号|自动）
     if (window.__TVG_LAST_STATE_SNAPSHOT) {
       restoreSearchSnapshot(window.__TVG_LAST_STATE_SNAPSHOT);
+    }
+    if (returnAfterStartScroll && returnAfterStartScroll.jobId === String(previewData.job_id || "")) {
+      const saved = returnAfterStartScroll;
+      returnAfterStartScroll = null;
+      refs.list.scrollTop = saved.list;
+      for (const target of saved.ancestors) target.node.scrollTop = target.top;
+      document.scrollingElement?.scrollTo?.({top:saved.page});
     }
   }
 }
@@ -572,6 +597,7 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  closeCustomFolderBrowser();
   // ①静默取消在途搜索作业（app.js:1071-1076 尽力调用，防后台空跑）
   cancelSearchJobQuietly();
   if (languageOff) {
@@ -738,8 +764,13 @@ function buildDom() {
     el("i", { text: "2", "aria-hidden": "true" }),
     el("span", { text: t("skydiveUi21"), "data-i18n": "skydiveUi21" }),
   ]);
+  const step3Line = el("span", { class: "nw-step-line", "aria-hidden": "true", hidden: true });
+  const step3 = el("div", { class: "nw-step", hidden: true }, [
+    el("i", { text: "3", "aria-hidden": "true" }),
+    el("span", { text: t("newCustomSave"), "data-i18n": "newCustomSave" }),
+  ]);
   root.append(el("div", { class: "nw-steps", role: "group", "aria-label": t("skydiveUi22"), "data-i18n-aria": "skydiveUi22" }, [
-    step1, el("span", { class: "nw-step-line", "aria-hidden": "true" }), step2,
+    step1, el("span", { class: "nw-step-line", "aria-hidden": "true" }), step2, step3Line, step3,
   ]));
   // 步骤条态切换（app.js:722-725：active=当前、done=已过）
 
@@ -958,35 +989,46 @@ function buildDom() {
     onclick: function () { doStart(); },
   }, ["开始下载 (", selCount, ")"]);
 
-  const customPanelTitle = el("strong", {
-    class: "nw-save-title", tabindex: "-1", text: t("newSaveTitle", activeLanguage()),
+  const startStatus = el("p", { class: "nw-save-note nw-start-status", role: "status", "aria-live": "polite" });
+  const customPanelTitle = el("h3", {
+    class: "u-card-title nw-save-title", tabindex: "-1", text: t("newSaveTitle", activeLanguage()),
   });
-  const customLocalMode = el("button", {
-    class: "u-btn u-btn--ghost", type: "button",
-    text: t("newSaveLocal", activeLanguage()), "aria-pressed": "true",
-    onclick: function () { setCustomSaveMode("local"); },
+  const customSaveSeg = createSegmented([
+    { value: "local", label: t("newSaveLocal", activeLanguage()), labelKey: "newSaveLocal" },
+    { value: "smb", label: t("newSaveSmb", activeLanguage()), labelKey: "newSaveSmb" },
+  ], {
+    value: "local", ariaLabel: t("newSaveTitle", activeLanguage()), ariaKey: "newSaveTitle",
+    onChange: function (mode) { setCustomSaveMode(mode); },
   });
-  const customSmbMode = el("button", {
-    class: "u-btn u-btn--ghost", type: "button",
-    text: t("newSaveSmb", activeLanguage()), "aria-pressed": "false",
-    onclick: function () { setCustomSaveMode("smb"); },
-  });
+  customSaveSeg.el.classList.add("nw-save-types");
+  const customLocalMode = customSaveSeg.el.querySelector('[data-value="local"]');
+  const customSmbMode = customSaveSeg.el.querySelector('[data-value="smb"]');
   const customSavePathLabel = el("label", {
     for: "nw-custom-save-path", text: t("newSaveLocalLabel", activeLanguage()),
   });
   const customSavePath = el("input", {
-    id: "nw-custom-save-path", class: "u-input", type: "text",
+    id: "nw-custom-save-path", class: "u-input nw-input", type: "text",
     autocomplete: "off", maxlength: "2048",
   });
   const browseSave = el("button", {
     class: "u-btn u-btn--ghost", type: "button", hidden: true,
     text: t("newSaveBrowse", activeLanguage()),
     onclick: async function () {
-      if (browseSave.disabled || !refs) return;
+      if (browseSave.disabled || !refs || startBusy) return;
+      if (customFolderMode === "headless") {
+        openCustomFolderBrowser(browseSave);
+        return;
+      }
       browseSave.disabled = true;
       try {
         const reply = await window.pywebview.api.choose_folder();
-        if (reply?.ok && reply.path) customSavePath.value = reply.path;
+        if (reply?.unsupported_in_headless) {
+          customFolderMode = "headless";
+          browseSave.disabled = false;
+          openCustomFolderBrowser(browseSave);
+          return;
+        }
+        if (reply?.ok && reply.path && !customPanel.hidden) customSavePath.value = reply.path;
         if (reply?.ok === false && !reply.cancelled) {
           refs.saveNote.textContent = t("newSavePickerFailed", activeLanguage());
         }
@@ -1018,19 +1060,18 @@ function buildDom() {
     customSavePathLabel,
     el("div", { class: "nw-save-path-row" }, [customSavePath, browseSave]),
     localSaveHelp,
-    localSaveConfirm,
   ]);
   const smbChoiceLabel = el("label", {
     for: "nw-save-smb-select", text: t("newSaveProfile", activeLanguage()),
   });
   const smbChoice = el("select", {
-    id: "nw-save-smb-select", class: "u-input", disabled: true,
+    id: "nw-save-smb-select", class: "u-input nw-input", disabled: true,
   });
   const smbSubfolderLabel = el("label", {
     for: "nw-save-smb-folder", text: t("newSaveSubdir", activeLanguage()),
   });
   const smbSubfolder = el("input", {
-    id: "nw-save-smb-folder", class: "u-input", maxlength: "240",
+    id: "nw-save-smb-folder", class: "u-input nw-input", maxlength: "240",
     autocomplete: "off", disabled: true,
     placeholder: t("newSaveSubdirPlaceholder", activeLanguage()),
   });
@@ -1038,17 +1079,17 @@ function buildDom() {
     text: t("newSaveSmbHelp", activeLanguage()),
   });
   const smbSaveConfirm = el("button", {
-    class: "u-btn u-btn--primary", type: "button",
+    class: "u-btn u-btn--primary", type: "button", hidden: true,
     text: t("newSaveStartAction", activeLanguage()),
     onclick: function () {
-      const destination = smbDestinationFrom(smbChoice.value, smbSubfolder.value);
-      if (!destination) {
-        refs.saveNote.textContent =
-          t("newSaveInvalidDestination", activeLanguage());
-        smbSubfolder.focus();
+      const selection = validateCustomSmbSelection(smbChoice.value, smbSubfolder.value, customProfiles);
+      if (selection.error) {
+        refs.saveNote.textContent = t(selection.error, activeLanguage());
+        if (selection.error === "newSaveInvalidSubdir") smbSubfolder.focus();
+        else if (!smbChoice.disabled) smbChoice.focus();
         return;
       }
-      void doStart("", destination);
+      void doStart("", selection.destination);
     },
   });
   const smbList = el("div", {
@@ -1056,7 +1097,7 @@ function buildDom() {
   }, [
     smbChoiceLabel, smbChoice,
     smbSubfolderLabel, smbSubfolder,
-    smbHelp, smbSaveConfirm,
+    smbHelp,
   ]);
   const saveNote = el("p", {
     class: "nw-save-note", role: "status", "aria-live": "polite",
@@ -1070,21 +1111,23 @@ function buildDom() {
     class: "nw-wiz nw-custom-save", id: "nw-custom-save", hidden: true,
     "aria-label": t("newCustomSave", activeLanguage()),
   }, [
-    el("div", { class: "nw-save-head" }, [
-      customPanelTitle,
-      el("div", { class: "nw-save-types" }, [customLocalMode, customSmbMode]),
+    el("div", { class: "u-card nw-save-card" }, [
+      el("div", { class: "u-card-head nw-save-head" }, [customPanelTitle]),
+      customSaveSeg.el,
+      localSave,
+      smbList,
+      saveNote,
+      el("div", { class: "nw-actions nw-actions--between nw-save-footer" }, [
+        customBack, localSaveConfirm, smbSaveConfirm,
+      ]),
     ]),
-    localSave,
-    smbList,
-    saveNote,
-    el("div", { class: "nw-actions" }, [customBack]),
   ]);
   const customSave = el("button", {
     class: "u-btn u-btn--ghost", type: "button",
     text: t("newCustomSave", activeLanguage()), disabled: true,
-    "aria-controls": "nw-custom-save",
+    "aria-controls": "nw-custom-save", "aria-expanded": "false",
     onclick: async function () {
-      if (!selected.size || scanFlow || startBtn.disabled) return;
+      if (!selected.size || scanFlow || startBusy) return;
       const openEpoch = ++customSaveEpoch;
       customReturnScroll = {
         page: document.scrollingElement?.scrollTop || 0,
@@ -1093,14 +1136,15 @@ function buildDom() {
       };
       gotoStep(3);
       customPanelTitle.focus({ preventScroll: true });
-      document.scrollingElement?.scrollTo({ top: 0 });
+      document.scrollingElement?.scrollTo?.({ top: 0 });
       for (const target of customReturnScroll.ancestors) target.node.scrollTop = 0;
       setCustomSaveMode("local");
       try {
         if (!(await ensureApi())) return;
         const settings = await window.pywebview.api.get_settings();
         if (openEpoch !== customSaveEpoch || customPanel.hidden) return;
-        browseSave.hidden = settings?.mode !== "desktop";
+        customFolderMode = ["desktop", "headless"].includes(settings?.mode) ? settings.mode : null;
+        browseSave.hidden = customFolderMode === null;
         if (!customSavePath.value && settings?.download_root) {
           customSavePath.value = String(settings.download_root);
         }
@@ -1132,6 +1176,7 @@ function buildDom() {
     ]),
     namingBar.el,
     list,
+    startStatus,
     el("div", { class: "nw-actions nw-actions--between" }, [
       backBtn,
       el("div", { class: "nw-start-box nw-save-actions" }, [customSave, startBtn]),
@@ -1141,7 +1186,7 @@ function buildDom() {
   root.append(wiz1, wiz2, customPanel);
 
   refs = {
-    root: root, step1: step1, step2: step2, wiz1: wiz1, wiz2: wiz2,
+    root: root, step1: step1, step2: step2, step3: step3, step3Line: step3Line, wiz1: wiz1, wiz2: wiz2,
     channel: channel, keywords: keywords, limit: limit, parallel: parallel,
     minMb: minMb, maxMb: maxMb, dateFrom: dateFrom, dateTo: dateTo,
     minDuration: minDuration, maxDuration: maxDuration,
@@ -1154,10 +1199,10 @@ function buildDom() {
     progWrap: progWrap, prog: prog, cancelBtn: cancelBtn,
     phaseBox: phaseBox, countsBox: countsBox, pnoteBox: pnoteBox,
     vsearch: vsearch, selAllBtn: selAllBtn, clearBtn: clearBtn,
-    list: list, backBtn: backBtn, startBtn: startBtn, selCount: selCount,
+    list: list, backBtn: backBtn, startBtn: startBtn, selCount: selCount, startStatus: startStatus,
     customSave: customSave, customPanel: customPanel, customBack: customBack,
     customPanelTitle: customPanelTitle,
-    customLocalMode: customLocalMode, customSmbMode: customSmbMode,
+    customLocalMode: customLocalMode, customSmbMode: customSmbMode, customSaveSeg: customSaveSeg,
     customSavePathLabel: customSavePathLabel, customSavePath: customSavePath, browseSave: browseSave,
     localSaveHelp: localSaveHelp, localSaveConfirm: localSaveConfirm,
     smbChoiceLabel: smbChoiceLabel, smbChoice: smbChoice,
@@ -1172,11 +1217,17 @@ function buildDom() {
 
 function setCustomSaveMode(mode) {
   if (!refs) return;
+  if (startBusy) {
+    const current = refs.smbList.hidden ? "local" : "smb";
+    if (refs.customSaveSeg.get() !== current) refs.customSaveSeg.set(current);
+    return;
+  }
   const smb = mode === "smb";
   refs.localSave.hidden = smb;
   refs.smbList.hidden = !smb;
-  refs.customLocalMode.setAttribute("aria-pressed", String(!smb));
-  refs.customSmbMode.setAttribute("aria-pressed", String(smb));
+  refs.localSaveConfirm.hidden = smb;
+  refs.smbSaveConfirm.hidden = !smb;
+  if (refs.customSaveSeg.get() !== mode) refs.customSaveSeg.set(mode);
   refs.saveNote.textContent = "";
   if (smb) renderCustomProfiles();
 }
@@ -1195,9 +1246,8 @@ function renderCustomProfiles() {
         value: row.id, text: String(row.name || row.id),
       });
     }));
-    if (rows.some(function (row) { return row.id === previous; })) {
-      refs.smbChoice.value = previous;
-    }
+    const nextId = rows.some(function (row) { return row.id === previous; }) ? previous : rows[0].id;
+    refs.smbChoice.value = nextId;
   }
   refs.smbChoice.disabled = !rows.length;
   refs.smbSubfolder.disabled = !rows.length;
@@ -1228,6 +1278,69 @@ function updateCustomSaveCopy() {
   renderCustomProfiles();
 }
 
+// The editor's server-side picker and this wizard share browse_folders and
+// the same strict rules: only returned directories and an explicitly writable path.
+export function customFolderChoice(reply) {
+  if (!reply || reply.ok !== true || typeof reply.path !== "string" || !reply.path) return null;
+  return reply.writable === true ? customLocalSavePath(reply.path) : null;
+}
+
+function closeCustomFolderBrowser() {
+  if (!customFolderOverlay) return;
+  customFolderOverlay.close("cancel");
+  customFolderOverlay.destroy();
+  customFolderOverlay = null;
+}
+
+function openCustomFolderBrowser(trigger) {
+  if (!refs || refs.customPanel.hidden || startBusy || customFolderOverlay?.isOpen()) return;
+  closeCustomFolderBrowser();
+  const epoch = customSaveEpoch;
+  const T = key => t(key, activeLanguage());
+  const roots = el("div", { class: "nw-folder-roots" });
+  const up = el("button", { class: "u-btn u-btn--ghost", type: "button", text: T("newFolderUp"), disabled: true });
+  const pathField = el("input", { class: "u-input nw-input", type: "text", readonly: true, "aria-label": T("newFolderCurrent") });
+  const list = el("div", { class: "nw-folder-list" });
+  const status = el("p", { class: "nw-save-note", role: "status" });
+  const content = el("div", { class: "nw-folder-browser" }, [
+    el("p", { class: "u-card-sub", text: T("newFolderAllowed") }), roots,
+    el("div", { class: "nw-save-path-row" }, [up, pathField]), list, status,
+  ]);
+  let gen = 0, parent = "", choice = null;
+  const ov = createOverlay({ title: T("newSaveBrowse"), ariaLabel: T("newSaveBrowse"), content,
+    actions: [{ key:"cancel", label:T("newFolderCancel") },{ key:"choose", label:T("newFolderChoose"), primary:true }],
+    onAction(key) {
+      if (key !== "choose") return;
+      if (!choice || epoch !== customSaveEpoch || refs.customPanel.hidden) return false;
+      refs.customSavePath.value = choice;
+    }, onClose() { ++gen; choice = null; },
+  });
+  customFolderOverlay = ov;
+  const choose = ov.el.querySelector('[data-action="choose"]');
+  const setChoice = value => { choice = value; choose.disabled = !value; };
+  async function browse(path) {
+    const ticket = ++gen; parent = ""; up.disabled = true; setChoice(null);
+    list.replaceChildren(); list.setAttribute("aria-busy", "true"); status.textContent = T("newFolderLoading");
+    const stillCurrent = () => ticket === gen && ov.isOpen() && epoch === customSaveEpoch;
+    try {
+      const reply = await window.pywebview.api.browse_folders(path || "");
+      if (!stillCurrent()) return;
+      if (!reply?.ok) { status.textContent = T("newFolderReadFailed"); return; }
+      const rootRows = Array.isArray(reply.roots) ? reply.roots : [];
+      roots.replaceChildren(...rootRows.filter(row => typeof row?.path === "string").map(row => el("button", {class:"u-btn u-btn--ghost",type:"button",text:String(row.name || row.path),onclick:()=>void browse(row.path)})));
+      pathField.value = String(reply.path || ""); parent = typeof reply.parent === "string" ? reply.parent : ""; up.disabled = !parent;
+      const dirs = (Array.isArray(reply.dirs) ? reply.dirs : []).filter(row => typeof row?.path === "string" && typeof row?.name === "string");
+      list.replaceChildren(...dirs.map(row => el("button", {class:"u-btn u-btn--ghost nw-folder-row",type:"button",text:"📁  "+row.name,onclick:()=>void browse(row.path)})));
+      if (!dirs.length) list.append(el("p",{ class:"u-card-sub",text:T("newFolderEmpty") }));
+      setChoice(customFolderChoice(reply)); status.textContent = T(choice ? "newFolderWritable" : "newFolderReadonly");
+    } catch { if (stillCurrent()) status.textContent = T("newFolderReadFailed"); }
+    finally { if (stillCurrent()) list.removeAttribute("aria-busy"); }
+  }
+  up.addEventListener("click", () => { if (parent) void browse(parent); });
+  document.body.append(ov.el);setChoice(null);ov.open(trigger);
+  void browse(refs.customSavePath.value.trim());
+}
+
 function saveScrollAncestors(node) {
   const result = [];
   for (let p = node.parentElement; p && p !== document.scrollingElement; p = p.parentElement) {
@@ -1246,12 +1359,14 @@ function closeCustomSaveStep(restoreScroll) {
     if (saved) {
       refs.list.scrollTop = saved.list;
       for (const target of saved.ancestors) target.node.scrollTop = target.top;
-      document.scrollingElement?.scrollTo({ top: saved.page });
+      document.scrollingElement?.scrollTo?.({ top: saved.page });
     }
   }
 }
 
 function resetCustomSaveSelection() {
+  closeCustomFolderBrowser();
+  customFolderMode = null;
   ++customSaveEpoch;
   customReturnScroll = null;
   customProfiles = [];
@@ -1266,8 +1381,9 @@ function resetCustomSaveSelection() {
   refs.smbSaveConfirm.disabled = true;
   refs.localSave.hidden = false;
   refs.smbList.hidden = true;
-  refs.customLocalMode.setAttribute("aria-pressed", "true");
-  refs.customSmbMode.setAttribute("aria-pressed", "false");
+  refs.localSaveConfirm.hidden = false;
+  refs.smbSaveConfirm.hidden = true;
+  refs.customSaveSeg.set("local");
   refs.saveNote.textContent = "";
 }
 
@@ -1279,9 +1395,19 @@ function gotoStep(n) {
   refs.wiz1.hidden = n !== 1;
   refs.wiz2.hidden = n !== 2;
   refs.customPanel.hidden = n !== 3;
+  refs.root.dataset.step = String(n);
   refs.step1.classList.toggle("is-active", n === 1);
-  refs.step1.classList.toggle("is-done", n > 1);   // app.js:724 i < n-1
-  refs.step2.classList.toggle("is-active", n >= 2);
+  refs.step1.classList.toggle("is-done", n > 1);
+  refs.step2.classList.toggle("is-active", n === 2);
+  refs.step2.classList.toggle("is-done", n === 3);
+  refs.step3.hidden = n !== 3;
+  refs.step3Line.hidden = n !== 3;
+  refs.step3.classList.toggle("is-active", n === 3);
+  for (const [i, step] of [refs.step1, refs.step2, refs.step3].entries()) {
+    if (i + 1 === n) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  }
+  refs.customSave.setAttribute("aria-expanded", String(n === 3));
 }
 
 function toggleAdv() {
@@ -1417,13 +1543,32 @@ function rnEffective(k, it) {
   return effectiveName(renameEdits, k, it);
 }
 
+function submittedForCurrent(key) {
+  return submittedJob === String(previewData.job_id || "") && submittedKeys.has(key);
+}
+
+// Only acknowledge the dispatched selection after the backend creates a task.
+// Do not mark it completed, and never consume a failed or unconfirmed request.
+export function settledStartSelection(selectedKeys, dispatchedKeys, result) {
+  const remaining = new Set(selectedKeys || []);
+  const acknowledged = new Set();
+  if (result?.ok === true && typeof result.task_id === "string" && result.task_id) {
+    for (const row of dispatchedKeys || []) {
+      const key = keyOf(row.src, row.mid);
+      remaining.delete(key);
+      acknowledged.add(key);
+    }
+  }
+  return { remaining, acknowledged };
+}
+
 function buildRow(it) {
   const k = keyOf(it.src, it.mid);
   const on = selected.has(k);
   const eff = rnEffective(k, it);
   const useRn = participates(nameMode, renameOff, k, eff);
   const nameWrap = el("div", { class: "nw-name" });
-  if (it.in_task) nameWrap.append(el("span", {
+  if (it.in_task || submittedForCurrent(k)) nameWrap.append(el("span", {
     class: "nw-intask", text: t("qaUi2_47"), "data-i18n": "qaUi2_47",
   }));
   if (it.match_in && it.match_in !== "self") {
@@ -1538,7 +1683,7 @@ function buildRow(it) {
     }) : null,
   ]) : null;
   const row = el("div", {
-    class: "nw-row" + (it.in_task ? " is-in-task" : "") + (on ? " is-sel" : ""),
+    class: "nw-row" + ((it.in_task || submittedForCurrent(k)) ? " is-in-task" : "") + (on ? " is-sel" : ""),
     dataset: { key: k },
     role: "checkbox",
     "aria-checked": on ? "true" : "false",
@@ -1585,10 +1730,11 @@ function onRenameInput(k, v) {
 
 function setSelCount(n) {
   refs.selCount.textContent = String(n);      // app.js:837
-  refs.customSave.disabled = !n || !!scanFlow;
-  if (!n || scanFlow) {
-    refs.customPanel.hidden = true;
-    refs.customSave.setAttribute("aria-expanded", "false");
+  refs.customSave.disabled = !n || !!scanFlow || startBusy;
+  if ((!n || scanFlow) && !refs.customPanel.hidden && !startBusy) {
+    // A fresh snapshot can invalidate every selected key while the save page
+    // is open. Never hide the only visible wizard step; return to results.
+    closeCustomSaveStep(true);
   }
 }
 
@@ -1695,6 +1841,7 @@ function toggleVideo(k) {
 function selectAll(v) {
   const q = refs.vsearch.value.trim().toLowerCase();
   const patch = selectAllPatch(previewData.items, q, v).filter(function (k) {
+    if (submittedForCurrent(k)) return false;
     if (!scanFlow) return true;
     const it = previewData.items.find(function (x) { return keyOf(x.src, x.mid) === k; });
     return !(it && it.in_task);
@@ -1976,8 +2123,12 @@ async function loadAcctAlts() {
 async function doStart(saveFolder = "", destination = null) {
   if (!refs || startBusy) return;
   startBusy = true;
+  const usingCustom = !refs.customPanel.hidden;
+  const feedback = usingCustom ? refs.saveNote : refs.startStatus;
+  const feedbackButton = usingCustom ? (destination ? refs.smbSaveConfirm : refs.localSaveConfirm) : refs.startBtn;
   function rejectStart(message) {
     startBusy = false;
+    feedback.textContent = message;
     toast("warn", message);
   }
   if (scanFlow && (saveFolder || destination)) {
@@ -2043,34 +2194,43 @@ async function doStart(saveFolder = "", destination = null) {
   refs.customSave.disabled = true;
   refs.customLocalMode.disabled = true;
   refs.customSmbMode.disabled = true;
+  refs.customSaveSeg.el.inert = true;
   refs.browseSave.disabled = true;
   refs.localSaveConfirm.disabled = true;
   refs.smbSaveConfirm.disabled = true;
   refs.customBack.disabled = true;
-  btn.textContent = t("qaUi2_70");
+  const creating = t(destination ? "newStartValidating" : "newStartCreating", activeLanguage());
+  feedback.textContent = creating;
+  feedbackButton.textContent = creating;
+  feedbackButton.setAttribute("aria-busy", "true");
   function restoreBtn() {
     startBusy = false;
     btn.disabled = false;
     refs.customSave.disabled = !selected.size || !!scanFlow;
     refs.customLocalMode.disabled = false;
     refs.customSmbMode.disabled = false;
+    refs.customSaveSeg.el.inert = false;
     refs.browseSave.disabled = false;
     refs.localSaveConfirm.disabled = false;
     refs.smbSaveConfirm.disabled = !customProfiles.length;
     refs.customBack.disabled = false;
+    feedbackButton.removeAttribute("aria-busy");
+    refs.localSaveConfirm.textContent = t("newSaveStartAction", activeLanguage());
+    refs.smbSaveConfirm.textContent = t("newSaveStartAction", activeLanguage());
     btn.textContent = "";
     btn.append("开始下载 (", refs.selCount, ")");
   }
+  const isSmbDestination = !!destination && destination.kind === "smb";
   let r = null;
   try {
     const ready = await ensureApi();            // 布尔就绪，非桥对象（见 ensureApi 不变量）
     if (!ready) throw new Error("bridge not ready");
     if (!startBatchIsCurrent(batch, previewData, scanFlow)) {
       restoreBtn();
-      toast("warn", t("newSaveBatchChanged", activeLanguage()));
+      feedback.textContent = t("newSaveBatchChanged", activeLanguage());
+      toast("warn", feedback.textContent);
       return;
     }
-    const isSmbDestination = !!destination && destination.kind === "smb";
     const startKeys = attachSmbRenamesToKeys(
       keys, renames, isSmbDestination ? destination : null);
     const args = buildStartDownloadArguments({
@@ -2090,17 +2250,33 @@ async function doStart(saveFolder = "", destination = null) {
   } catch (e) {
     restoreBtn();
     releaseLockedScan(batch);
-    toast("error", t("newSaveStartFailed", activeLanguage()));
+    feedback.textContent = t("newStartUnconfirmed", activeLanguage());
+    toast("error", feedback.textContent);
     return;
   }
   if (!r || !r.ok) {
     restoreBtn();
-    toast("error", (r && r.error) || "开始下载失败"); // app.js:867 alert 承接
+    feedback.textContent = (r && r.error) || t("newSaveStartFailed", activeLanguage());
+    toast("error", feedback.textContent);
     releaseLockedScan(batch);
     return;
   }
   restoreBtn(); // 成功路径同样恢复（TR12-1 G4 揪出：keep-alive 返回视图后按钮需可再点）
-  closeCustomSaveStep(false);
+  if (!lockedScan && startBatchIsCurrent(batch, previewData, scanFlow)) {
+    const saved = customReturnScroll || {page:document.scrollingElement?.scrollTop || 0,list:refs.list.scrollTop,ancestors:saveScrollAncestors(refs.wiz2)};
+    returnAfterStartScroll = {...saved, jobId: String(previewData.job_id || "")};
+    const applied = settledStartSelection(selected, keys, r);
+    if (submittedJob !== returnAfterStartScroll.jobId) {
+      submittedJob = returnAfterStartScroll.jobId;
+      submittedKeys = new Set();
+    }
+    for (const key of applied.acknowledged) submittedKeys.add(key);
+    selected = applied.remaining;
+    closeCustomSaveStep(true);
+    renderPreview();
+    refs.startStatus.textContent = t("newStartCreated", activeLanguage());
+    toast("success", refs.startStatus.textContent);
+  } else closeCustomSaveStep(false);
   if (lockedScan) {
     const skipped = Number((r && r.skipped_in_task) || 0);
     toast("success", t("scanNewTaskCreated") + (skipped

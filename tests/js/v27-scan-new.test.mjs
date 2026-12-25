@@ -73,7 +73,7 @@ test("in_task rows are not selected by default but stay clickable", () => {
   assert.equal(countInTask(items, { in_task_count: 0 }), 0);
 
   const js = read("web/js/views/new.js");
-  assert.match(js, /class: "nw-row" \+ \(it\.in_task \? " is-in-task" : ""\)/);
+  assert.match(js, /class: "nw-row" \+ \(\(it\.in_task \|\| submittedForCurrent\(k\)\) \? " is-in-task" : ""\)/);
   assert.match(js, /text: t\("qaUi2_47"\)/);
   assert.equal(t("qaUi2_47", "zh-CN"), "已在任务");
   assert.equal(t("qaUi2_47", "en"), "Already in task");
@@ -124,7 +124,8 @@ test("start_download keeps scan in the ninth slot and reserves SMB for tenth", (
   const failedBranch = doStart.slice(
     doStart.indexOf("if (!r || !r.ok) {"),
     doStart.indexOf("restoreBtn(); // 成功路径"));
-  assert.match(failedBranch, /toast\("error", \(r && r\.error\) \|\| "开始下载失败"\)/);
+  assert.match(failedBranch, /feedback\.textContent = \(r && r\.error\) \|\| t\("newSaveStartFailed", activeLanguage\(\)\)/);
+  assert.match(failedBranch, /toast\("error", feedback\.textContent\)/);
   assert.match(failedBranch, /releaseLockedScan\(batch\)/,
     "start_download 失败时只能释放点击时锁定批次的 token");
 });

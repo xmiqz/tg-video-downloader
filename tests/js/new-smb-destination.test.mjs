@@ -212,3 +212,70 @@ test("every custom-save locale key resolves in Chinese, English and Japanese", (
     }
   }
 });
+
+test("custom save wizard has a third step, returns to results when selection disappears, and shares the busy gate", () => {
+  function fixtureNode() {
+    return {hidden:false, dataset:{}, attrs:{}, classes:new Set(),
+      classList:{toggle(k,v){if(v)this.owner.classes.add(k);else this.owner.classes.delete(k);}},
+      setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}};
+  }
+  const refs=Object.fromEntries(['root','wiz1','wiz2','customPanel','step1','step2','step3','step3Line','customSave','selCount'].map(k=>[k,fixtureNode()]));
+  for(const n of Object.values(refs))n.classList.owner=n;
+  const gotoSource=SOURCE.slice(SOURCE.indexOf('function gotoStep(n)'),SOURCE.indexOf('function toggleAdv()'));
+  const countSource=SOURCE.slice(SOURCE.indexOf('function setSelCount(n)'),SOURCE.indexOf('function renderEmpty(state)'));
+  const run=new Function('refs',gotoSource+countSource+`
+let startBusy=false,scanFlow=null;function closeCustomSaveStep(){gotoStep(2)};return {gotoStep,setSelCount,setBusy(v){startBusy=v;}}`)(refs);
+  run.gotoStep(3);
+  assert.equal(refs.wiz2.hidden,true);assert.equal(refs.customPanel.hidden,false);
+  assert.equal(refs.step3.hidden,false);assert.equal(refs.step3.attrs['aria-current'],'step');
+  assert.equal(refs.customSave.attrs['aria-expanded'],'true');
+  run.setSelCount(2);assert.equal(refs.customPanel.hidden,false);
+  run.setSelCount(0);assert.equal(refs.wiz2.hidden,false);assert.equal(refs.customPanel.hidden,true);
+  assert.equal(refs.customSave.attrs['aria-expanded'],'false');
+  run.gotoStep(3);run.setBusy(true);run.setSelCount(2);assert.equal(refs.customSave.disabled,true);
+  run.setSelCount(0);assert.equal(refs.customPanel.hidden,false,'do not interrupt in-flight submission');
+  assert.match(SOURCE,/if \(!selected\.size \|\| scanFlow \|\| startBusy\) return/);
+});
+
+test('custom save validates an explicit verified connection separately from its subfolder', async () => {
+  const {validateCustomSmbSelection} = await import('../../web/js/views/new.js');
+  const profiles=[{id:TARGET_ID,status:'verified'}];
+  assert.deepEqual(validateCustomSmbSelection(TARGET_ID,'',profiles),{destination:{kind:'smb',id:TARGET_ID,subdir:''},error:''});
+  assert.equal(validateCustomSmbSelection(TARGET_ID,'../outside',profiles).error,'newSaveInvalidSubdir');
+  assert.equal(validateCustomSmbSelection('', '',profiles).error,'newSaveInvalidDestination');
+  assert.equal(validateCustomSmbSelection(TARGET_ID,'',[]).error,'newSaveNoProfiles');
+  assert.equal(validateCustomSmbSelection(TARGET_ID,'',[{id:TARGET_ID,status:'saved'}]).error,'newSaveInvalidDestination');
+  assert.match(SOURCE,/const nextId = rows\.some[\s\S]*?refs\.smbChoice\.value = nextId/);
+});
+
+test('custom folder chooser accepts only a readable, writable local path from the editor browse contract', async () => {
+  const {customFolderChoice}=await import('../../web/js/views/new.js');
+  assert.equal(customFolderChoice({ok:true,path:'/allowed/folder',writable:true}),'/allowed/folder');
+  for(const row of [{ok:false,path:'/allowed',writable:true},{ok:true,path:'/allowed',writable:false},{ok:true,path:'//network/share',writable:true},{ok:true,path:'',writable:true},null])assert.equal(customFolderChoice(row),null);
+  assert.match(SOURCE,/window\.pywebview\.api\.browse_folders\(path \|\| ""\)/);
+  assert.match(SOURCE,/ticket === gen && ov\.isOpen\(\) && epoch === customSaveEpoch/);
+  assert.match(SOURCE,/const customSaveSeg = createSegmented\(/);
+  assert.match(SOURCE,/class: "u-card nw-save-card"/);
+  assert.match(SOURCE,/localSaveConfirm\.hidden = smb/);
+  assert.match(SOURCE,/smbSaveConfirm\.hidden = !smb/);
+});
+
+test("successful task acknowledgement clears just dispatched selections; failure preserves them", async () => {
+  const {settledStartSelection} = await import("../../web/js/views/new.js");
+  const selected = new Set(["channel|1","channel|2","comments|3"]);
+  const sent = [{src:"channel",mid:1},{src:"comments",mid:3}];
+  const ok = settledStartSelection(selected,sent,{ok:true,task_id:"actual-job"});
+  assert.deepEqual([...ok.remaining],["channel|2"]);
+  assert.deepEqual([...ok.acknowledged],["channel|1","comments|3"]);
+  assert.deepEqual([...settledStartSelection(selected,sent,{ok:false}).remaining],[...selected]);
+  assert.deepEqual([...settledStartSelection(selected,sent,{ok:true}).acknowledged],[]);
+  assert.match(SOURCE,/feedbackButton.setAttribute\("aria-busy", "true"\)/);
+  assert.match(SOURCE,/feedbackButton.removeAttribute\("aria-busy"\)/);
+  assert.ok(SOURCE.includes("returnAfterStartScroll = {...saved, jobId:"));
+});
+
+test("SMB mode remains in scope after the start RPC resolves", () => {
+  const body=SOURCE.slice(SOURCE.indexOf("async function doStart("));
+  assert.ok(body.indexOf("const isSmbDestination") < body.indexOf("let r = null;"));
+  assert.ok(body.indexOf("let r = null;") < body.indexOf('navigate("/active")'));
+});

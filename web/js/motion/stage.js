@@ -696,6 +696,7 @@ export function createStage(host, opts) {
   let sceneAccounts = [];
   let accountsKey = "";
   let sceneSources = [];
+  let sceneConnectionWarnings = [];
   let sceneStorage = null;
   let diskKey = "";
   let diskSub = "保存位置";
@@ -1034,7 +1035,8 @@ export function createStage(host, opts) {
       busy = result.busy;
       const accounts = Array.isArray(s.accounts) ? s.accounts : [];
       const sourceRows = Array.isArray(s.sourceRows) ? s.sourceRows : [];
-      const nextAccountsKey = JSON.stringify([accounts, sourceRows]);
+      const connectionWarnings = Array.isArray(s.connectionWarnings) ? s.connectionWarnings : [];
+      const nextAccountsKey = JSON.stringify([accounts, sourceRows, connectionWarnings]);
       const nextDisk = s.disk || null;
       const nextDiskKey = JSON.stringify(nextDisk);
       if (nextAccountsKey !== accountsKey || nextDiskKey !== diskKey) {
@@ -1042,6 +1044,7 @@ export function createStage(host, opts) {
         diskKey = nextDiskKey;
         sceneAccounts = accounts;
         sceneSources = sourceRows;
+        sceneConnectionWarnings = connectionWarnings;
         sceneStorage = nextDisk;
         const free = formatDiskFree(nextDisk?.free);
         const total = formatDiskFree(nextDisk?.total);
@@ -1769,13 +1772,14 @@ function queueMax() {
         }
         chip.appendChild(row);
       }
-      const diagnostics = doc.createElement("details");
-      diagnostics.className = "xian-stage-telemetry-note";
-      const summary = doc.createElement("summary");
-      summary.textContent = tr("连接诊断");
-      diagnostics.appendChild(summary);
-      appendNodeLine(diagnostics, "xian-stage-node-sub", tr("文件 DC 来自文件元数据，不代表实际下载端点。实际 CDN、IP、地区：未知。"));
-      chip.appendChild(diagnostics);
+      if (sceneConnectionWarnings.length) {
+        const diagnostics = doc.createElement("div");
+        diagnostics.className = "xian-stage-telemetry-note xian-stage-connection-warning";
+        diagnostics.setAttribute("role", "status");
+        appendNodeLine(diagnostics, "xian-stage-node-sub", tr("连接异常"));
+        appendNodeLine(diagnostics, "xian-stage-node-sub", sceneConnectionWarnings.map(key => tr(key)).join(" · "));
+        chip.appendChild(diagnostics);
+      }
       return;
     }
     const number = n => typeof n === "number" && Number.isFinite(n) && n >= 0;
@@ -1792,7 +1796,9 @@ function queueMax() {
       chip.appendChild(bar);
     }
     appendNodeLine(chip, "xian-stage-node-sub", tr("可用") + " " + cap(d.free));
-    appendNodeLine(chip, "xian-stage-node-sub", tr("写入") + " " + (number(d.writeBps) ? (d.writeBps === 0 ? "0 B/s" : formatStageSpeed(d.writeBps)) : tr("未采集")));
+    if (number(d.writeBps)) {
+      appendNodeLine(chip, "xian-stage-node-sub xian-stage-write-speed", tr("写入") + " " + (d.writeBps === 0 ? "0 B/s" : formatStageSpeed(d.writeBps)));
+    }
     if (d.simulated === true) {
       chip.setAttribute("data-storage-route-demo", "true");
       appendNodeLine(chip, "xian-stage-node-sub xian-stage-telemetry-note", "存储数据 / 路径 · 演示");

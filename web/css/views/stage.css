@@ -1219,6 +1219,8 @@ button.xian-stage-agg-more:is(:hover,:focus-visible) {
 .xian-stage-storage-meter::-webkit-progress-bar { background: color-mix(in srgb, var(--color-text) 16%, transparent); }
 .xian-stage-storage-meter::-webkit-progress-value { background: var(--color-primary); }
 .ac-stage-host[data-xian-relay="on"] .xian-stage-telemetry-note { color: var(--color-text-muted); }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-connection-warning { display: grid; gap: 2px; }
+.ac-stage-host[data-xian-relay="on"] .xian-stage-connection-warning .xian-stage-node-sub { color: var(--color-warning, var(--color-text)); }
 .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item,
 .ac-stage-host[data-xian-relay="on"] .xian-stage-card { box-shadow: none; }
 .ac-stage-host[data-xian-relay="on"] .xian-stage-task-item { border-radius: 9px; }
