@@ -1914,10 +1914,19 @@ class Api:
             or value != value.strip()
             or any(ord(char) < 32 or ord(char) == 127 for char in value)
             or value.startswith(("\\\\", "//"))
-            or re.fullmatch(r"[A-Za-z]:[\\/].+", value) is None
         ):
             raise ValueError("folder_required")
-        raw_parts = re.split(r"[\\/]+", value[2:].strip("\\/"))
+        windows = os.name == "nt"
+        if windows:
+            if re.fullmatch(r"[A-Za-z]:[\\/].+", value) is None:
+                raise ValueError("folder_required")
+            raw_parts = re.split(r"[\\/]+", value[2:].strip("\\/"))
+        else:
+            if not value.startswith("/") or "\\" in value:
+                raise ValueError("folder_required")
+            raw_parts = re.split(r"/+", value[1:].strip("/"))
+            if raw_parts[0] in {"dev", "proc", "sys"}:
+                raise ValueError("folder_required")
         if not raw_parts or any(
             part in {"", ".", ".."} for part in raw_parts
         ):
@@ -1926,7 +1935,7 @@ class Api:
         path = pathlib.Path(value)
         if (
             not path.is_absolute()
-            or not re.fullmatch(r"[A-Za-z]:", path.drive)
+            or (windows and not re.fullmatch(r"[A-Za-z]:", path.drive))
             or ".." in path.parts
             or any(not _safe_component(part) for part in path.parts[1:])
         ):
@@ -1940,6 +1949,8 @@ class Api:
         for part in path.parts[1:]:
             if not missing:
                 current = current / part
+                if current.is_symlink():
+                    raise ValueError("folder_unavailable")
                 if current.exists():
                     if not is_local_folder(current):
                         raise ValueError("folder_unavailable")

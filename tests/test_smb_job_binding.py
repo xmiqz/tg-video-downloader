@@ -385,6 +385,22 @@ def test_real_api_rejects_unsafe_custom_folders_without_touching_them(
         "C:/fixture/trailing.",
         "C:/fixture/trailing .",
     )
+    if sys.platform != "win32":
+        unsafe += (
+            "/",
+            "/fixture/./escape",
+            "/fixture/../escape",
+            "/fixture/NUL",
+            "/fixture/file.mp4:stream",
+            "/fixture/trailing.",
+            "/fixture/trailing .",
+            "/fixture/line\nbreak",
+            r"/fixture/a\b",
+            "/dev",
+            "/dev/new",
+            "/proc/new",
+            "/sys/new",
+        )
 
     original_exists = pathlib.Path.exists
     original_resolve = pathlib.Path.resolve
@@ -425,6 +441,38 @@ def test_real_api_preserves_multi_level_custom_folder(tmp_path, monkeypatch):
                         lambda self: self in existing)
 
     assert api._validate_custom_download_folder(str(target)) == str(target)
+
+
+def test_real_api_accepts_existing_native_local_folder(tmp_path, monkeypatch):
+    api = object.__new__(gui.Api)
+    api.cfg = {}
+    api.allowed_roots = ()
+    api.runtime_mode = "desktop"
+    destination = tmp_path.resolve() / "existing"
+    destination.mkdir()
+    monkeypatch.setattr(task_delivery, "_windows_drive_type",
+                        lambda _drive: 3)
+    assert api._validate_custom_download_folder(str(destination)) == str(destination)
+    api.runtime_mode = "headless"
+    with pytest.raises(ValueError, match="desktop_only"):
+        api._validate_custom_download_folder(str(destination))
+
+
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="POSIX symlink creation needs no Windows privilege")
+def test_real_api_rejects_posix_symlink_folders(tmp_path):
+    api = object.__new__(gui.Api)
+    api.runtime_mode = "desktop"
+    root = tmp_path.resolve()
+    original = root / "real"
+    original.mkdir()
+    linked = root / "linked"
+    linked.symlink_to(original, target_is_directory=True)
+    dangling = root / "dangling"
+    dangling.symlink_to(root / "missing", target_is_directory=True)
+    for target in (linked, linked / "new", dangling, dangling / "new"):
+        with pytest.raises(ValueError, match="folder_unavailable"):
+            api._validate_custom_download_folder(str(target))
 
 
 def test_restart_resume_revalidates_before_reconcile_and_open(tmp_path, monkeypatch):
