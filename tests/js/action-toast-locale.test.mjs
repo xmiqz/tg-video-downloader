@@ -25,4 +25,3 @@ test("SMB scan source restriction is clear in all three interface languages",()=
  assert.match(tr(error,"ja"),/対応していません/);
  assert.equal(tr("other raw diagnostic","zh-CN"),"other raw diagnostic");
 });
-

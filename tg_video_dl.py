@@ -2496,6 +2496,32 @@ def scan_group_key(channel, base_title, folder):
             str(folder or "").strip())
 
 
+def scan_task_group_key(task, base_title):
+    """Logical task identity; SMB spools are per-task and are not destinations.
+
+    This grouping is informational only. The actual destination must still be
+    verified through the desktop profile store before any delivery is allowed.
+    """
+    channel = task.get("channel")
+    folder = task.get("folder")
+    key = scan_group_key(channel, base_title, folder)
+    if "smb_destination" not in task:
+        return key
+    destination = task.get("smb_destination")
+    if (type(destination) is not dict or set(destination) != {"kind", "id", "subdir"}
+            or destination.get("kind") != "smb"
+            or type(destination.get("id")) is not str
+            or re.fullmatch(r"smb-[a-f0-9]{64}", destination["id"]) is None):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    try:
+        subdir = model_types.normalize_smb_subdir(destination.get("subdir"))
+    except (TypeError, ValueError):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    if subdir != destination.get("subdir"):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    return (*key[:2], "smb", destination["id"], subdir)
+
+
 def scan_group_info(task, tasks=None):
     """读取任务所属逻辑库并汇总水位、日期、已存在键。
 
@@ -2509,15 +2535,14 @@ def scan_group_info(task, tasks=None):
     channel = str(task.get("channel") or "").strip()
     folder = str(task.get("folder") or "").strip()
     params = dict(params or {})
-    key = scan_group_key(channel, base_title, folder)
+    key = scan_task_group_key(task, base_title)
 
     group = []
     for candidate in tasks:
         cand_params = candidate.get("params") or {}
         cand_base = (str(cand_params.get("scan_base_title") or "").strip()
                      or scan_base_title(candidate.get("channel_title")))
-        if scan_group_key(candidate.get("channel"), cand_base,
-                          candidate.get("folder")) == key:
+        if scan_task_group_key(candidate, cand_base) == key:
             group.append(candidate)
 
     watermark_id = 0

@@ -495,3 +495,24 @@ def test_start_download_rejects_all_existing_and_keeps_legacy_contract(
         "x", "y", [{"src": core.SRC_CHANNEL, "mid": 900}], 1,
         folder=str(tmp_path))
     assert error_result["ok"] is True, error_result
+
+def test_smb_scan_group_uses_verified_destination_identity_not_spool_path():
+    dest = {"kind": "smb", "id": "smb-" + "a" * 64, "subdir": "video/season"}
+    def task(i, mid, destination=None):
+        row = {"id": i, "channel": "fixture", "channel_title": "合集", "folder": "spool/" + i,
+               "items": [{"src": core.SRC_CHANNEL, "msg": mid, "name": "fixture.mp4", "size": 1}]}
+        if destination is not None:
+            row["smb_destination"] = destination
+        return row
+    main = task("main", 10, dest)
+    sibling = task("sibling", 20, dict(dest))
+    other_subdir = task("other-dir", 99, {**dest, "subdir": "other"})
+    other_profile = task("other-profile", 100, {**dest, "id": "smb-" + "b" * 64})
+    local = task("local", 999)
+    invalid = task("invalid", 1000, {**dest, "subdir": "../outside"})
+    info = core.scan_group_info(main, [main, sibling, other_subdir, other_profile, local, invalid])
+    assert info["group_size"] == 2
+    assert info["watermark_id"] == 20
+    assert info["item_keys"] == {(core.SRC_CHANNEL,10), (core.SRC_CHANNEL,20)}
+    assert info["folder"] == main["folder"]
+    assert core.scan_group_info(invalid,[main,invalid])["group_size"] == 1
