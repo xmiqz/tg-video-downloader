@@ -124,7 +124,7 @@ test("start_download keeps scan in the ninth slot and reserves SMB for tenth", (
   const failedBranch = doStart.slice(
     doStart.indexOf("if (!r || !r.ok) {"),
     doStart.indexOf("restoreBtn(); // 成功路径"));
-  assert.match(failedBranch, /feedback\.textContent = \(r && r\.error\) \|\| t\("newSaveStartFailed", activeLanguage\(\)\)/);
+  assert.match(failedBranch, /feedback\.textContent = actionToastText\(\(r && r\.error\) \|\| t\("newSaveStartFailed", activeLanguage\(\)\)\)/);
   assert.match(failedBranch, /toast\("error", feedback\.textContent\)/);
   assert.match(failedBranch, /releaseLockedScan\(batch\)/,
     "start_download 失败时只能释放点击时锁定批次的 token");

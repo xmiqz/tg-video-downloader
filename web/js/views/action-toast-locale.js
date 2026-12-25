@@ -17,8 +17,18 @@ const M = Object.freeze({
  "没有可导出的任务":["No exportable tasks","エクスポート可能なタスクがありません"], "没有选择任务":["No tasks selected","タスクが選択されていません"], "任务库为空，或尚未加载完成":["The task library is empty or still loading","タスク一覧が空であるか、読み込み中です"], "请先勾选要导出的任务":["Select the tasks to export first","エクスポートするタスクを選択してください"], "导出失败":["Export failed","エクスポートに失敗しました"], "桥接未就绪（请刷新页面）":["The local service is not ready. Refresh the page.","ローカルサービスの準備ができていません。再読み込みしてください。"], "未知错误":["Unknown error","不明なエラー"], "任务包无法解析":["Could not parse the task bundle","タスクパッケージを解析できませんでした"], "不是有效的 JSON 文件":["Not a valid JSON file","有効な JSON ファイルではありません"], "导入失败":["Import failed","インポートに失敗しました"], "部分导入":["Partial import","一部インポート"], "导入完成":["Import completed","インポートが完了しました"], "任务包超过 1 MiB 请求上限；请分批导出或使用停机数据目录迁移。":["The task bundle exceeds 1 MiB. Export in batches or migrate the data folder while stopped.","タスクパッケージは 1 MiB を超えています。分割エクスポートするか、停止中にデータフォルダーを移行してください。"],
  "切换壁纸失败":["Could not change the wallpaper","壁紙を変更できませんでした"], "删除失败":["Delete failed","削除に失敗しました"], "保存设置失败":["Could not save settings","設定を保存できませんでした"], "上传失败":["Upload failed","アップロードに失敗しました"], "路径已复制":["Path copied","パスをコピーしました"], "复制路径失败":["Could not copy the path","パスをコピーできませんでした"], "选择目录失败":["Could not choose the folder","フォルダーを選択できませんでした"], "保存下载目录失败":["Could not save the download folder","ダウンロードフォルダーを保存できませんでした"], "退出登录失败":["Sign-out failed","ログアウトに失敗しました"], "小号已提升为主号":["Secondary account promoted to primary","サブアカウントをメインに切り替えました"]
 });
+// Exact app-owned SMB error strings also need Chinese and Japanese display.
+// Do not translate arbitrary server responses or expose additional details.
+const SMB_ERRORS=Object.freeze({
+ "SMB source tasks cannot be used for scan-new batches.":["当前版本暂不支持对 SMB 保存的任务执行扫新下载。","Incremental downloads from SMB tasks are not supported in this version.","このバージョンでは SMB 保存タスクの新着ダウンロードに対応していません。"],
+ "SMB destination is not available for scan-new batches.":["追加扫描暂不支持自定义 SMB 保存位置。","Custom SMB destinations are not supported for incremental scans.","新着スキャンでは SMB の保存先を指定できません。"],
+ "SMB destination is unavailable.":["SMB 保存位置不可用，请检查已保存的连接。","SMB destination is unavailable. Check the saved connection.","SMB 保存先を利用できません。保存済みの接続を確認してください。"],
+ "Local folder and SMB destination cannot be combined.":["不能同时选择本机目录和 SMB 保存位置。","Select either a local directory or an SMB destination.","ローカルフォルダーと SMB 保存先は同時に指定できません。"],
+});
 export function actionToastText(value, language=activeLanguage()) {
- if (typeof value !== "string" || language === "zh" || !(language === "en" || language === "ja")) return value;
+ if (typeof value !== "string") return value;
+ if (Object.hasOwn(SMB_ERRORS,value)) return SMB_ERRORS[value][language==="ja"?2:language==="en"?1:0];
+ if (language === "zh" || !(language === "en" || language === "ja")) return value;
  const col = language === "en" ? 0 : 1;
  if (Object.hasOwn(M,value)) return M[value][col];
  for (const key of Object.keys(M)) if(key.endsWith("：") && value.startsWith(key)) return M[key][col] + value.slice(key.length);

@@ -2262,7 +2262,7 @@ async function doStart(saveFolder = "", destination = null) {
   }
   if (!r || !r.ok) {
     restoreBtn();
-    feedback.textContent = (r && r.error) || t("newSaveStartFailed", activeLanguage());
+    feedback.textContent = actionToastText((r && r.error) || t("newSaveStartFailed", activeLanguage()));
     toast("error", feedback.textContent);
     releaseLockedScan(batch);
     return;

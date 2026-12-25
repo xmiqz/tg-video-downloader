@@ -17,3 +17,12 @@ test('four actual views route toast text via existing i18n-aware helper; importe
  }
  const s=await readFile(new URL('../../web/js/views/settings.js', import.meta.url),'utf8');assert.match(s,/panelText\("stTpPartial", \[r.count\]\)/);assert.match(s,/panelText\("stTpImported", \[r.count\]\)/);
 });
+
+test("SMB scan source restriction is clear in all three interface languages",()=>{
+ const error="SMB source tasks cannot be used for scan-new batches.";
+ assert.match(tr(error,"zh-CN"),/暂不支持.*扫新/);
+ assert.match(tr(error,"en"),/not supported/);
+ assert.match(tr(error,"ja"),/対応していません/);
+ assert.equal(tr("other raw diagnostic","zh-CN"),"other raw diagnostic");
+});
+
