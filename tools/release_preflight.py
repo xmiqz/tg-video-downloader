@@ -66,6 +66,32 @@ def release_target_branch(tag: str) -> str:
     return f"release/{rc.group(1)}.{rc.group(2)}" if rc else "main"
 
 
+def verify_windows_release_runtime(
+    target: str, python_version: Sequence[int], machine: str,
+    openssl_version: str, openssl_number: int,
+) -> None:
+    """Check the pinned interpreter/architecture and actual OpenSSL 3 patch."""
+    expected = {"windows-x64": "amd64", "windows-arm64": "arm64"}.get(target)
+    if expected is None or machine.lower() != expected:
+        raise PreflightError("wrong Windows release architecture")
+    if tuple(python_version[:3]) != (3, 14, 11):
+        raise PreflightError("wrong Windows release Python version")
+    # OpenSSL 3 encodes the patch in 0xMNN00PP0L. CPython's legacy five
+    # fields put PP at index 3; [major, minor, fix] drops the actual patch.
+    # Validate the stable version text and integer from the loaded library.
+    version = re.fullmatch(r"OpenSSL (\d+)\.(\d+)\.(\d+) .+", openssl_version)
+    if version is None:
+        raise PreflightError("invalid or prerelease OpenSSL runtime")
+    numeric = ((openssl_number >> 28) & 0xF,
+               (openssl_number >> 20) & 0xFF,
+               (openssl_number >> 4) & 0xFF)
+    textual = tuple(map(int, version.groups()))
+    if numeric != textual or (openssl_number & 0x000FF000):
+        raise PreflightError("inconsistent OpenSSL runtime version")
+    if numeric < (3, 5, 10):
+        raise PreflightError("OpenSSL runtime is below 3.5.10")
+
+
 def _truthy(value) -> bool:
     return str(value or "").strip().lower() == "true"
 

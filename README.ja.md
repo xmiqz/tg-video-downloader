@@ -8,7 +8,7 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
 
-[安定版](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.1) · [コンテナイメージ](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [変更履歴](CHANGELOG.md)
+[安定版](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.2) · [コンテナイメージ](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [変更履歴](CHANGELOG.md)
 
 </div>
 
@@ -55,7 +55,7 @@
 | --- | --- |
 | `latest` / `stable` | 安定版の追跡タグ |
 | `rc` | リリース候補の追跡タグ |
-| `v3.1.0-rc.1` | 3.1 固定のプレリリース |
+| `v3.1.0-rc.2` | 3.1 固定のプレリリース |
 | `v3.0.2` | 3.0.2 固定の安定版 |
 
 ~~~sh
@@ -92,7 +92,7 @@ Windows ではネイティブ接続画面で対象を確認し認証情報を入
 - **3.1.1**：Docker/Web の SMB 直接接続、重複整理、メディア処理。
 - **3.2**：エージェント向け CLI/TUI の完全操作、端末の三言語化、ネイティブクライアントと NAS アプリパッケージ。
 
-後続バージョンの機能は現行 RC には含まれません。RC は安定版を置き換えません。
+3.1 の現行リリース候補は v3.1.0-rc.2 です。以前の rc.1 はデスクトップ向けパッケージの作成を完了していません。後続バージョンの機能は現行 RC には含まれません。RC は安定版を置き換えません。
 
 ## フィードバックと開発
 

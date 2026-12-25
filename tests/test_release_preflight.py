@@ -185,6 +185,33 @@ def test_annotated_tag_resolves_to_tagged_commit(tmp_path):
         rp.verify_same_commit("v2.5.2", tagged, head)
 
 
+@pytest.mark.parametrize("target,machine", [("windows-x64", "AMD64"),
+                                             ("windows-arm64", "ARM64")])
+@pytest.mark.parametrize("text,number", [
+    ("OpenSSL 3.5.10 1 Dec 2026", 0x305000A0),
+    ("OpenSSL 3.5.11 1 Jan 2027", 0x305000B0),
+    ("OpenSSL 3.6.0 1 Jan 2027", 0x30600000),
+])
+def test_windows_release_runtime_accepts_actual_patch(target, machine, text, number):
+    rp.verify_windows_release_runtime(target, (3, 14, 11), machine, text, number)
+
+
+@pytest.mark.parametrize("target,python_version,machine,text,number", [
+    ("windows-x64", (3, 14, 11), "AMD64", "OpenSSL 3.5.9 1 Nov 2026", 0x30500090),
+    ("windows-x64", (3, 14, 11), "AMD64", "OpenSSL 3.5.10 1 Dec 2026", 0x30500090),
+    ("windows-x64", (3, 14, 11), "AMD64", "OpenSSL 3.5.10-dev 1 Dec 2026", 0x305000A0),
+    ("windows-x64", (3, 14, 11), "AMD64", "OpenSSL 3.5.10 1 Dec 2026", 0x305010A0),
+    ("windows-x64", (3, 14, 10), "AMD64", "OpenSSL 3.5.10 1 Dec 2026", 0x305000A0),
+    ("windows-arm64", (3, 14, 11), "AMD64", "OpenSSL 3.5.10 1 Dec 2026", 0x305000A0),
+    ("linux-x64", (3, 14, 11), "AMD64", "OpenSSL 3.5.10 1 Dec 2026", 0x305000A0),
+])
+def test_windows_release_runtime_rejects_mismatch_or_old_patch(
+    target, python_version, machine, text, number,
+):
+    with pytest.raises(rp.PreflightError):
+        rp.verify_windows_release_runtime(target, python_version, machine, text, number)
+
+
 def test_rc_branch_policy_preserves_stable_main():
     assert rp.release_target_branch("v3.1.0-rc.1") == "release/3.1"
     assert rp.release_target_branch("v3.2.1-rc.12") == "release/3.2"

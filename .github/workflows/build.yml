@@ -165,7 +165,7 @@ jobs:
         env:
           EXPECTED_TARGET: ${{ matrix.target }}
         run: |
-          python -c "import os, platform, ssl, sys; assert sys.version_info[:3] == (3, 14, 11), sys.version; expected = {'windows-x64': 'amd64', 'windows-arm64': 'arm64'}[os.environ['EXPECTED_TARGET']]; assert platform.machine().lower() == expected, platform.machine(); assert ssl.OPENSSL_VERSION_INFO[:3] >= (3, 5, 10), ssl.OPENSSL_VERSION; print(platform.machine(), ssl.OPENSSL_VERSION)"
+          python -c "import os, platform, ssl, sys; from tools.release_preflight import verify_windows_release_runtime; verify_windows_release_runtime(os.environ['EXPECTED_TARGET'], sys.version_info, platform.machine(), ssl.OPENSSL_VERSION, ssl.OPENSSL_VERSION_NUMBER); print(platform.machine(), ssl.OPENSSL_VERSION, hex(ssl.OPENSSL_VERSION_NUMBER))"
 
       - name: Setup Python (non-Windows)
         if: runner.os != 'Windows'
