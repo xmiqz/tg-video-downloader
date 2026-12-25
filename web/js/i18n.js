@@ -214,6 +214,8 @@ const STRINGS = Object.freeze({
   editor: ["编辑任务", "Edit task", "タスクを編集"],
   account: ["账号与登录", "Account and sign-in", "アカウントとログイン"],
   telegramAccount: ["Telegram 账号", "Telegram account", "Telegram アカウント"],
+  navAccountOnline: ["在线", "Online", "オンライン"],
+  navAccountStandby: ["待连接", "Standby", "接続待ち"],
   signedOut: ["未登录", "Not signed in", "未ログイン"],
   // Three separate sign-out scopes: Telegram account, browser session, and
   // the native client window. Never reuse one label for all three.

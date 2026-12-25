@@ -1742,6 +1742,7 @@ async function refreshAccounts() {
     if (r && r.ok && Array.isArray(r.accounts)) {
       accounts = normAccounts(r.accounts);
       acctSource = "rpc";
+      window.__t8me?.updateAccounts?.(r);
     } else {
       accounts = [];
       acctSource = "none";
@@ -2393,6 +2394,7 @@ async function doLogout(btn) {
     }
     // stage=logged_out：清光回登录（app.js:656-689 的新壳等价收口）
     loginMode = "anonymous";
+    window.__t8me?.reset?.();
     accounts = [];
     acctSource = "none";
     meCache = null;

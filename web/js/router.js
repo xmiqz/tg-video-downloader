@@ -513,6 +513,26 @@ function drawerLink(it) {
 // data-nav=login（委托开登录弹层）。Telegram 账号断开只放在设置页各自
 // 账号行；壳层不再提供重复的登出动作。T19b：双实例共用类钩子（抽屉脚
 // 同款承接，id 会撞重复故一律类选择器）。
+// Account-list is the authoritative cached account snapshot, not the primary
+// me() profile. Do not expose a full phone in navigation or invent online state.
+export function navAccountRows(reply) {
+  if (!reply || !reply.ok || !Array.isArray(reply.accounts)) return null;
+  if (reply.guest) return [];
+  const seen=new Set(), rows=[];
+  for (const a of reply.accounts) {
+    if (!a || !a.id || seen.has(a.id) || !["ready","has_session","standby"].includes(a.state)) continue;
+    seen.add(a.id);
+    const me=a.me || {};
+    const profile=loginView.accountIdentity({
+      name:me.name || me.first_name || me.username || "",
+      username:me.username, phone:me.phone || a.phone,
+    });
+    rows.push({id:a.id,name:profile.name,avatar:profile.avatar,
+      identifier:profile.identifier,state:a.state==="ready"?"online":"standby"});
+  }
+  return rows.sort((a,b)=>Number(b.id==="main")-Number(a.id==="main"));
+}
+
 function meBoxHtml() {
   return '<div class="sh-me" data-nav="login" role="button" tabindex="0" ' +
     'aria-label="账号与登录" data-i18n-aria="account">' +
@@ -569,7 +589,7 @@ function buildShellDom() {
     '<nav class="sh-side-nav sh-drawer-nav" aria-label="下载导航" data-i18n-aria="downloadNav">' + sideNav + "</nav>" +
     recentTaskSection() +
     '<section class="sh-side-foot sh-drawer-account" aria-label="Telegram 账号" data-i18n-aria="telegramAccount">' +
-    '<p class="sh-drawer-caption" data-i18n="telegramAccount">Telegram 账号</p>' + meBoxHtml() + '</section></div>' +
+    '<p class="sh-drawer-caption" data-i18n="telegramAccount">Telegram 账号</p>' + meBoxHtml() + '<div class="sh-me-alternates" aria-live="polite" hidden></div></section></div>' +
     '<nav class="sh-side-actions sh-drawer-foot" aria-label="快捷操作" data-i18n-aria="shortNav">' + actions + '</nav>' +
     "</aside>" +
     // 主内容（视图宿主）；guest-bar/boot-err 置顶（对齐 2.1 .main 首子：
@@ -803,6 +823,7 @@ export async function boot() {
   updateShellLanguage();
   function refreshLocale() {
     updateShellLanguage();
+    if (win.__t8me?.renderAlternates) win.__t8me.renderAlternates();
     for (const view of Object.values(views)) {
       if (typeof view.onLanguageChange === "function") {
         try { view.onLanguageChange(); } catch (e) { console.warn("Could not update view labels", e); }
@@ -1305,38 +1326,90 @@ export async function boot() {
   //    showMeError 调 set 三串、doGuest 调 reset）。壳层只负责账号入口，
   //    不承载 Telegram 登出；断开动作在设置页主号/小号各自行内完成。
   //    T19b：侧栏+抽屉双实例统一类钩子同刷。
+  let meGeneration=0;
+  let alternateRows=[];
   function meSet(name, user, avatar) {
-    root.querySelectorAll(".sh-me-name").forEach(el => el.removeAttribute("data-i18n"));
-    doc.querySelectorAll(".sh-me-name").forEach(function (n) {
-      n.textContent = name || "已登录";
-    });
-    doc.querySelectorAll(".sh-me-user").forEach(function (n) {
-      n.textContent = user || "";
-    });
-    doc.querySelectorAll(".sh-me-avatar").forEach(function (n) {
-      n.textContent = avatar && avatar !== "·" ? avatar : "";
-    });
+    const primary=root.querySelector('.sh-me[data-nav="login"]');
+    if(!primary)return;
+    const n=primary.querySelector(".sh-me-name");
+    n.removeAttribute("data-i18n");
+    n.textContent=name || t("qaUi2_23");
+    primary.querySelector(".sh-me-user").textContent=user || "";
+    primary.querySelector(".sh-me-avatar").textContent=avatar && avatar!=="·"?avatar:"";
+  }
+  function renderAlternates() {
+    const host=root.querySelector(".sh-me-alternates");
+    if(!host)return;
+    host.replaceChildren();
+    host.hidden=!alternateRows.length;
+    for(const a of alternateRows) {
+      const button=doc.createElement("button");
+      button.type="button";
+      button.className="sh-me sh-me-alt";
+      button.dataset.nav="settings";
+      button.setAttribute("aria-label",a.name+" · "+t(a.state==="online"?"navAccountOnline":"navAccountStandby"));
+      const avatar=doc.createElement("div");
+      avatar.className="sh-me-avatar";
+      avatar.setAttribute("aria-hidden","true");
+      avatar.textContent=a.avatar;
+      const meta=doc.createElement("div");
+      meta.className="sh-me-meta";
+      const label=doc.createElement("div");
+      label.className="sh-me-name";
+      label.textContent=a.name;
+      const sub=doc.createElement("div");
+      sub.className="sh-me-user";
+      const state=doc.createElement("span");
+      state.textContent=t(a.state==="online"?"navAccountOnline":"navAccountStandby");
+      state.dataset.i18n=a.state==="online"?"navAccountOnline":"navAccountStandby";
+      sub.append(state);
+      if(a.identifier)sub.append(" · "+a.identifier);
+      meta.append(label,sub);
+      button.append(avatar,meta);
+      host.append(button);
+    }
   }
   function meReset() {
+    ++meGeneration;
+    alternateRows=[];
+    renderAlternates();
     meSet(t("signedOut"), "", "");
-    root.querySelectorAll(".sh-me-name").forEach(el => el.setAttribute("data-i18n", "signedOut"));
+    const n=root.querySelector('.sh-me[data-nav="login"] .sh-me-name');
+    if(n)n.setAttribute("data-i18n","signedOut");
   }
-  // 启动已登录路径补拉资料镜像（bootAuth 就绪两支/登录弹层关闭时调用；
-  // 失败静默保默认形态；同步异常兜住不外抛）
-  function meSync() {
+  function applyAccountSnapshot(reply) {
+    const rows=navAccountRows(reply);
+    if(rows===null)return false;
+    if(reply.guest){meReset();return true;}
+    const main=rows.find(a=>a.id==="main");
+    alternateRows=rows.filter(a=>a.id!=="main");
+    renderAlternates();
+    if(main)meSet(main.name,main.identifier,main.avatar);
+    return !!main;
+  }
+  function updateAccounts(reply) {
+    if(navAccountRows(reply)===null)return;
+    ++meGeneration;
+    applyAccountSnapshot(reply);
+  }
+  async function meSync() {
+    const ticket=++meGeneration;
+    const api=win.pywebview && win.pywebview.api;
+    if(!api)return;
     try {
-      const api = win.pywebview && win.pywebview.api;
-      if (!api) return;
-      Promise.resolve(api.me()).then(function (m) {
-        if (m && m.ok) {
-          meSet(m.name || "已登录",
-                m.username ? "@" + m.username : (m.phone || ""),
-                (m.name || "?").slice(0, 1));
-        }
-      }).catch(function () { /* 静默：保持「未登录」默认形态 */ });
-    } catch (e) { /* api.me 同步抛（代理缺失等）静默 */ }
+      const reply=await api.account_list();
+      if(ticket!==meGeneration)return;
+      if(applyAccountSnapshot(reply))return;
+    } catch(e) { /* cached snapshot not available; primary fallback below */ }
+    if(ticket!==meGeneration)return;
+    try {
+      const m=await api.me();
+      if(ticket!==meGeneration || !m || !m.ok)return;
+      const safe=loginView.accountIdentity(m);
+      meSet(safe.name,safe.identifier,safe.avatar);
+    } catch(e) { /* retain existing display */ }
   }
-  win.__t8me = { set: meSet, reset: meReset, sync: meSync };
+  win.__t8me={set:meSet,reset:meReset,sync:meSync,updateAccounts,renderAlternates};
 
   doc.querySelectorAll(".sh-me").forEach(function (meBoxEl) {
     // role=button 键盘可达（Enter/Space 等价点击开登录弹层）

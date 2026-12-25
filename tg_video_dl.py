@@ -96,9 +96,10 @@ if getattr(sys, "frozen", False):
 else:
     APP_DIR = pathlib.Path(__file__).resolve().parent
 
-# 所有用户数据集中在程序平级的数据目录里（便携化）
-DATA_DIR_NAME = "TG视频下载器数据"
-DATA_DIR = APP_DIR / DATA_DIR_NAME
+# Existing portable directory wins on every start, regardless of current locale.
+# A new directory is localized exactly once, until it becomes an existing root.
+DATA_DIR, PORTABLE_DATA_AMBIGUOUS = config_service.portable_data_directory(APP_DIR)
+DATA_DIR_NAME = DATA_DIR.name
 CONFIG_PATH = DATA_DIR / "tg_config.json"
 SESSION_PATH = str(DATA_DIR / "tg_session")
 DEFAULT_DOWNLOAD_ROOT = DATA_DIR / "downloads"
@@ -350,10 +351,8 @@ def setup_credentials():
         cfg["api_hash"] = BUILTIN_API_HASH
         cfg["builtin_api"] = True
         print("（使用内置登录凭证，无需自行申请 API）")
-    if not cfg.get("phone"):
-        cfg["phone"] = input(
-            "手机号（含国家区号，不要加 +，例如 8613800000000）："
-        ).strip()
+    # A valid existing Telegram session does not require a stored phone number.
+    # The account service asks for login details only after authorization fails.
     save_config(cfg)
     return cfg
 
@@ -4762,6 +4761,8 @@ async def new_task_flow(client, args=None, pool=None):
 async def run():
     args = sys.argv[1:]
     setup_console_utf8()
+    if PORTABLE_DATA_AMBIGUOUS:
+        print("发现多个已有数据目录；沿用原有优先目录，不自动合并。")
     ensure_dirs_and_migrate()
 
     # T51：账号池（唯一调度内核）；T55：登录入口回路——主菜单
@@ -4772,7 +4773,13 @@ async def run():
     try:
         while True:
             cfg = setup_credentials()
+            had_phone = bool(cfg.get("phone"))
             client = await pool.login_main_tui(cfg)
+            if not had_phone and cfg.get("phone"):
+                # Only retain the explicitly entered login phone after success.
+                latest = load_config()
+                latest["phone"] = cfg["phone"]
+                save_config(latest)
             if args:
                 # 命令行参数模式：直接新建任务（兼容旧用法，一次即退）
                 await new_task_flow(client, args, pool=pool)

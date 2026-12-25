@@ -266,6 +266,18 @@ class AccountPool:
                 "name": me.first_name or "", "username": me.username or "",
                 "phone": me.phone or ""}
             return client
+        # The authenticated-session branch above always wins, even if the
+        # companion GUI omitted the phone from its portable config.
+        if not cfg.get("phone"):
+            try:
+                phone = self._deps.ask("手机号（含国家区号）").strip()
+                reason = self._deps.validate_phone(phone)
+                if reason:
+                    raise ValueError("手机号不合法，请核对国家区号和号码")
+                cfg["phone"] = phone
+            except BaseException:
+                await client.disconnect()
+                raise
         try:
             await send_code(client)
             await client.start(phone=lambda: cfg["phone"],

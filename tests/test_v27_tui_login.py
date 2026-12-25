@@ -84,3 +84,32 @@ def test_login_main_tui_connect_failure_propagates():
     assert client.calls == ["connect"]
     assert pool.clients[core.ACCT_MAIN] is None
     assert core.ACCT_MAIN not in pool.state
+
+def test_existing_gui_session_without_phone_never_prompts(monkeypatch):
+    client = FakeMainClient(authorized=True)
+    pool, cfg = _make_pool(client)
+    cfg.pop("phone")
+    monkeypatch.setattr(core, "ask", lambda *_: (_ for _ in ()).throw(AssertionError("prompted")))
+    assert asyncio.run(pool.login_main_tui(cfg)) is client
+    assert client.calls == ["connect", "is_user_authorized", "get_me"]
+    assert "phone" not in cfg
+
+
+def test_missing_phone_only_prompted_after_unauthorized(monkeypatch):
+    client = FakeMainClient(authorized=False)
+    pool, cfg = _make_pool(client)
+    cfg.pop("phone")
+    def ask_phone(_):
+        assert client.calls == ["connect", "is_user_authorized"]
+        return "8613800000000"
+    monkeypatch.setattr(core, "ask", ask_phone)
+    assert asyncio.run(pool.login_main_tui(cfg)) is client
+    assert client.calls == ["connect", "is_user_authorized", "send_code_request", "start", "get_me"]
+
+
+def test_config_setup_never_prompts_before_session_check(monkeypatch):
+    cfg = {"api_id": 1, "api_hash": "fixture"}
+    monkeypatch.setattr(core, "load_config", lambda: dict(cfg))
+    monkeypatch.setattr(core, "save_config", lambda value: None)
+    monkeypatch.setattr("builtins.input", lambda *_: (_ for _ in ()).throw(AssertionError("prompted")))
+    assert core.setup_credentials() == cfg

@@ -7,6 +7,53 @@ import taskport
 from tvd_storage import _read_task_payload
 
 
+PORTABLE_DATA_NAMES = {
+    "zh": "TG视频下载器数据",
+    "en": "TG Video Downloader Data",
+    "ja": "TG動画ダウンローダーデータ",
+}
+
+
+def portable_data_language(language=None):
+    """Use the host locale only to name a completely new portable data root."""
+    if language is None:
+        import locale
+        try:
+            language = locale.getlocale()[0]
+        except (ValueError, TypeError):
+            language = None
+    key = str(language or "").lower().replace("-", "_")
+    if key.startswith(("zh", "chinese")):
+        return "zh"
+    if key.startswith(("ja", "japanese")):
+        return "ja"
+    return "en"
+
+
+def portable_data_directory(app_dir, language=None):
+    """Find a single existing portable root without reading or moving data.
+
+    A populated previous location always wins over an empty new-language
+    folder; if more than one contains data, use a fixed historical precedence
+    independent of locale, and do not merge, rename, or overwrite anything.
+    The first element is the directory, the second indicates ambiguity.
+    """
+    app_dir = pathlib.Path(app_dir)
+    paths = [app_dir / name for name in PORTABLE_DATA_NAMES.values()]
+    existing = [path for path in paths if path.is_dir()]
+    def has_data(path):
+        return any((path / name).exists() for name in (
+            "tg_config.json", "tg_session.session", "tg_session_alt1.session",
+            "tasks", "downloads",
+        ))
+    populated = [path for path in existing if has_data(path)]
+    if populated:
+        return populated[0], len(populated) > 1
+    if existing:
+        return existing[0], len(existing) > 1
+    return app_dir / PORTABLE_DATA_NAMES[portable_data_language(language)], False
+
+
 def load_config(*, config_path):
     if config_path.exists():
         try:
