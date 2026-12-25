@@ -398,6 +398,7 @@ class Api:
         if smb_selections is not None and delivery_resolver is not None:
             raise ValueError("SMB selection and direct resolver cannot coexist")
         self._smb_selections = smb_selections
+        self._smb_browse_lock = threading.Lock()
         self._delivery_resolver = smb_selections.resolve if smb_selections is not None else delivery_resolver
         self.client = None
         self.cfg = {}
@@ -2563,6 +2564,20 @@ class Api:
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    def browse_smb_folders(self, target_id, subdir=""):
+        """Desktop only: browse an explicitly saved verified profile, read-only."""
+        profiles = getattr(self, "_desktop_smb_profiles", None)
+        if profiles is None or self.runtime_mode != "desktop":
+            return {"ok": False, "error": "Could not browse the saved SMB location."}
+        lock = getattr(self, "_smb_browse_lock", None)
+        if lock is None or not lock.acquire(blocking=False):
+            return {"ok": False, "error": "Could not browse the saved SMB location."}
+        try:
+            from tvd_smb_directory_browser import browse_saved_directory
+            return browse_saved_directory(profiles, target_id, subdir)
+        finally:
+            lock.release()
 
     def browse_folders(self, path=""):
         """List server directories without escaping the configured roots.

@@ -125,6 +125,7 @@ RPC_METHODS = frozenset({
     "tasks_exportable", "export_tasks", "import_tasks",
 })
 
+_DESKTOP_SMB_METHODS = frozenset({"browse_smb_folders"})
 _T45_TEST_METHODS = frozenset({"t45_demo_job"})
 
 AUTH_TIMEOUT_SECS = 10.0
@@ -706,6 +707,9 @@ def create_app(config, *, engine, api, token="", auth=None,
     else:
         effective_methods = RPC_METHODS
 
+    if config.desktop_mode and config.loopback:
+        effective_methods = effective_methods | _DESKTOP_SMB_METHODS
+
     shared = {"hub": None}
 
     def _effective_cookie_secure(request):
@@ -1001,6 +1005,11 @@ def create_app(config, *, engine, api, token="", auth=None,
         if method.startswith("_") or method not in effective_methods:
             return _json_error(f"未知方法：{method}", 400)
 
+        if method in _DESKTOP_SMB_METHODS:
+            if not _smb_desktop_authorized(request, config, token):
+                return _json_error("SMB directory browser unavailable", 401)
+            if len(params) != 2 or any(type(value) is not str for value in params):
+                return _json_error("Invalid SMB directory request", 400)
         handler = getattr(api, method)
         try:
             result = await asyncio.to_thread(handler, *params)

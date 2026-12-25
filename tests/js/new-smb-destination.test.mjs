@@ -281,3 +281,14 @@ test("SMB mode remains in scope after the start RPC resolves", () => {
   assert.ok(body.indexOf("const isSmbDestination") < body.indexOf("let r = null;"));
   assert.ok(body.indexOf("let r = null;") < body.indexOf('navigate("/active")'));
 });
+
+test("verified SMB chooser supports root, nested path and refuses stale or unsafe responses", async()=>{
+ const {customSmbFolderChoice}=await import("../../web/js/views/new.js");
+ const ok={ok:true,id:TARGET_ID,selectable:true,path:""};
+ assert.deepEqual(customSmbFolderChoice(ok,TARGET_ID),{kind:"smb",id:TARGET_ID,subdir:""});
+ assert.deepEqual(customSmbFolderChoice({...ok,path:"folder/sub"},TARGET_ID),{kind:"smb",id:TARGET_ID,subdir:"folder/sub"});
+ for(const value of [{...ok,id:"other"},{...ok,selectable:false},{...ok,path:"../outside"},{...ok,path:"/absolute"},{...ok,path:null}])assert.equal(customSmbFolderChoice(value,TARGET_ID),null);
+ assert.match(SOURCE,/browse_smb_folders\(profile.id, path \|\| ""\)/);
+ assert.match(SOURCE,/refs.smbSubfolder.value = choice.subdir/);
+ assert.match(SOURCE,/parent !== null/);
+});

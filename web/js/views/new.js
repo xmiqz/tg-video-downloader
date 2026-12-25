@@ -1075,6 +1075,15 @@ function buildDom() {
     autocomplete: "off", disabled: true,
     placeholder: t("newSaveSubdirPlaceholder", activeLanguage()),
   });
+  const browseSmb = el("button", {
+    class: "u-btn u-btn--ghost", type: "button", disabled: true,
+    text: t("newSaveBrowse", activeLanguage()),
+    onclick: function () { openCustomFolderBrowser(browseSmb, "smb"); },
+  });
+  smbChoice.addEventListener("change", function () {
+    closeCustomFolderBrowser();
+    smbSubfolder.value = "";
+  });
   const smbHelp = el("small", {
     text: t("newSaveSmbHelp", activeLanguage()),
   });
@@ -1096,7 +1105,8 @@ function buildDom() {
     class: "nw-save-smb-list", hidden: true,
   }, [
     smbChoiceLabel, smbChoice,
-    smbSubfolderLabel, smbSubfolder,
+    smbSubfolderLabel,
+    el("div", { class: "nw-save-path-row" }, [smbSubfolder, browseSmb]),
     smbHelp,
   ]);
   const saveNote = el("p", {
@@ -1212,7 +1222,7 @@ function buildDom() {
     customSavePathLabel: customSavePathLabel, customSavePath: customSavePath, browseSave: browseSave,
     localSaveHelp: localSaveHelp, localSaveConfirm: localSaveConfirm,
     smbChoiceLabel: smbChoiceLabel, smbChoice: smbChoice,
-    smbSubfolderLabel: smbSubfolderLabel, smbSubfolder: smbSubfolder,
+    smbSubfolderLabel: smbSubfolderLabel, smbSubfolder: smbSubfolder, browseSmb: browseSmb,
     smbHelp: smbHelp, smbSaveConfirm: smbSaveConfirm,
     localSave: localSave, smbList: smbList, saveNote: saveNote,
     acctSegHost: acctSegHost,
@@ -1229,6 +1239,7 @@ function setCustomSaveMode(mode) {
     return;
   }
   const smb = mode === "smb";
+  if (refs.smbList.hidden === smb) closeCustomFolderBrowser();
   refs.localSave.hidden = smb;
   refs.smbList.hidden = !smb;
   refs.localSaveConfirm.hidden = smb;
@@ -1257,6 +1268,7 @@ function renderCustomProfiles() {
   }
   refs.smbChoice.disabled = !rows.length;
   refs.smbSubfolder.disabled = !rows.length;
+  refs.browseSmb.disabled = !rows.length || customFolderMode !== "desktop";
   refs.smbSaveConfirm.disabled = !rows.length;
   if (!refs.smbList.hidden && !rows.length) {
     refs.saveNote.textContent = t("newSaveNoProfiles", activeLanguage());
@@ -1279,6 +1291,7 @@ function updateCustomSaveCopy() {
   refs.smbChoiceLabel.textContent = t("newSaveProfile", language);
   refs.smbSubfolderLabel.textContent = t("newSaveSubdir", language);
   refs.smbSubfolder.placeholder = t("newSaveSubdirPlaceholder", language);
+  refs.browseSmb.textContent = t("newSaveBrowse", language);
   refs.smbHelp.textContent = t("newSaveSmbHelp", language);
   refs.smbSaveConfirm.textContent = t("newSaveStartAction", language);
   renderCustomProfiles();
@@ -1298,8 +1311,18 @@ function closeCustomFolderBrowser() {
   customFolderOverlay = null;
 }
 
-function openCustomFolderBrowser(trigger) {
+export function customSmbFolderChoice(reply, id) {
+  if (!reply || reply.ok !== true || reply.selectable !== true || reply.id !== id ||
+      typeof reply.path !== "string") return null;
+  const chosen = smbDestinationFrom(id, reply.path);
+  return chosen && chosen.subdir === reply.path ? chosen : null;
+}
+
+function openCustomFolderBrowser(trigger, mode = "local") {
   if (!refs || refs.customPanel.hidden || startBusy || customFolderOverlay?.isOpen()) return;
+  const smb = mode === "smb";
+  const profile = smb ? customProfiles.find(row => row.id === refs.smbChoice.value && row.status === "verified") : null;
+  if (smb && (!profile || customFolderMode !== "desktop")) return;
   closeCustomFolderBrowser();
   const epoch = customSaveEpoch;
   const T = key => t(key, activeLanguage());
@@ -1309,42 +1332,58 @@ function openCustomFolderBrowser(trigger) {
   const list = el("div", { class: "nw-folder-list" });
   const status = el("p", { class: "nw-save-note", role: "status" });
   const content = el("div", { class: "nw-folder-browser" }, [
-    el("p", { class: "u-card-sub", text: T("newFolderAllowed") }), roots,
+    el("p", { class: "u-card-sub", text: T(smb ? "newSmbFolderAllowed" : "newFolderAllowed") }), roots,
     el("div", { class: "nw-save-path-row" }, [up, pathField]), list, status,
   ]);
-  let gen = 0, parent = "", choice = null;
+  let gen = 0, parent = null, choice = null;
   const ov = createOverlay({ title: T("newSaveBrowse"), ariaLabel: T("newSaveBrowse"), content,
     actions: [{ key:"cancel", label:T("newFolderCancel") },{ key:"choose", label:T("newFolderChoose"), primary:true }],
     onAction(key) {
       if (key !== "choose") return;
       if (!choice || epoch !== customSaveEpoch || refs.customPanel.hidden) return false;
-      refs.customSavePath.value = choice;
+      if (smb) {
+        if (refs.smbChoice.value !== profile.id || refs.smbList.hidden) return false;
+        refs.smbSubfolder.value = choice.subdir;
+      } else {
+        refs.customSavePath.value = choice;
+      }
     }, onClose() { ++gen; choice = null; },
   });
   customFolderOverlay = ov;
   const choose = ov.el.querySelector('[data-action="choose"]');
   const setChoice = value => { choice = value; choose.disabled = !value; };
   async function browse(path) {
-    const ticket = ++gen; parent = ""; up.disabled = true; setChoice(null);
+    const ticket = ++gen; parent = null; up.disabled = true; setChoice(null);
     list.replaceChildren(); list.setAttribute("aria-busy", "true"); status.textContent = T("newFolderLoading");
     const stillCurrent = () => ticket === gen && ov.isOpen() && epoch === customSaveEpoch;
     try {
-      const reply = await window.pywebview.api.browse_folders(path || "");
+      const reply = smb
+        ? await window.pywebview.api.browse_smb_folders(profile.id, path || "")
+        : await window.pywebview.api.browse_folders(path || "");
       if (!stillCurrent()) return;
       if (!reply?.ok) { status.textContent = T("newFolderReadFailed"); return; }
-      const rootRows = Array.isArray(reply.roots) ? reply.roots : [];
+      if (smb && (reply.id !== profile.id || refs.smbChoice.value !== profile.id)) {
+        status.textContent = T("newFolderReadFailed"); return;
+      }
+      const rootRows = smb ? [{ name: profile.name || T("newSmbFolderRoot"), path: "" }]
+        : (Array.isArray(reply.roots) ? reply.roots : []);
       roots.replaceChildren(...rootRows.filter(row => typeof row?.path === "string").map(row => el("button", {class:"u-btn u-btn--ghost",type:"button",text:String(row.name || row.path),onclick:()=>void browse(row.path)})));
-      pathField.value = String(reply.path || ""); parent = typeof reply.parent === "string" ? reply.parent : ""; up.disabled = !parent;
+      pathField.value = smb ? "/" + String(reply.path || "") : String(reply.path || "");
+      parent = typeof reply.parent === "string" && (smb || reply.parent) ? reply.parent : null;
+      up.disabled = parent === null;
       const dirs = (Array.isArray(reply.dirs) ? reply.dirs : []).filter(row => typeof row?.path === "string" && typeof row?.name === "string");
       list.replaceChildren(...dirs.map(row => el("button", {class:"u-btn u-btn--ghost nw-folder-row",type:"button",text:"📁  "+row.name,onclick:()=>void browse(row.path)})));
       if (!dirs.length) list.append(el("p",{ class:"u-card-sub",text:T("newFolderEmpty") }));
-      setChoice(customFolderChoice(reply)); status.textContent = T(choice ? "newFolderWritable" : "newFolderReadonly");
+      setChoice(smb ? customSmbFolderChoice(reply, profile.id) : customFolderChoice(reply));
+      status.textContent = T(smb ? (reply.truncated ? "newSmbFolderTruncated" : "newSmbFolderSelectable")
+        : (choice ? "newFolderWritable" : "newFolderReadonly"));
     } catch { if (stillCurrent()) status.textContent = T("newFolderReadFailed"); }
     finally { if (stillCurrent()) list.removeAttribute("aria-busy"); }
   }
-  up.addEventListener("click", () => { if (parent) void browse(parent); });
+  up.addEventListener("click", () => { if (parent !== null) void browse(parent); });
   document.body.append(ov.el);setChoice(null);ov.open(trigger);
-  void browse(refs.customSavePath.value.trim());
+  if (smb) void browse(normalizeSmbSubdir(refs.smbSubfolder.value) ?? "");
+  else void browse(refs.customSavePath.value.trim());
 }
 
 function saveScrollAncestors(node) {
@@ -1384,6 +1423,7 @@ function resetCustomSaveSelection() {
   refs.smbChoice.value = "";
   refs.smbSubfolder.value = "";
   refs.smbSubfolder.disabled = true;
+  refs.browseSmb.disabled = true;
   refs.smbSaveConfirm.disabled = true;
   refs.localSave.hidden = false;
   refs.smbList.hidden = true;
