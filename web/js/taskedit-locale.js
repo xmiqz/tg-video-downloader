@@ -210,6 +210,9 @@
     "Current directory",
     "現在のフォルダー"
   ],
+  "确认操作": ["Confirm action", "操作の確認"],
+  "确定": ["Confirm", "確認"],
+  "提示": ["Notice", "お知らせ"],
   "取消": [
     "Cancel",
     "キャンセル"

@@ -2331,3 +2331,7 @@ body.liquid .sheet { position: fixed; }
   #ed2-order-direction { flex: 0 0 44px; min-inline-size: 44px; min-block-size: 44px; padding: 0; font-size: 18px; }
   .ed-row td.c-act { flex-wrap: nowrap; }
 }
+
+/* The standalone editor uses the shared directory-picker overlay. */
+.ed-shared-confirm .u-overlay-body { white-space: pre-line; overflow-wrap: anywhere; }
+.ed-shared-confirm .u-overlay-actions { justify-content: flex-end; }

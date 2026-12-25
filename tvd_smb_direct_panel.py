@@ -58,16 +58,19 @@ class DirectCredentialsPanel(ttk.Frame):
             self, textvariable=self.target_text, wraplength=self.winfo_fpixels("360p"),
             justify="left",
         ).grid(row=1, column=1, sticky="ew", pady=(7, 2))
-        ttk.Label(
-            self,
-            text=(
-                self._text("模式：普通 SMB 3.1.1 直连 · TCP 445 · 不使用 TLS 证书字段。\n"
-                "网页选择不能授权连接。请在当前原生窗口确认上面的目标后继续。"
-                "普通 SMB 协商不能像固定证书指纹那样独立证明服务器身份。")
-            ),
-            wraplength=self.winfo_fpixels("360p"),
-            justify="left",
-        ).grid(row=2, columnspan=2, sticky="w", pady=(0, 8))
+        # Explicit native trust remains required before any negotiation, even
+        # though the confirmation is presented inline rather than as a large button.
+        trust = ttk.Frame(self)
+        trust.grid(row=2, columnspan=2, sticky="ew", pady=(0, 8))
+        title = {"zh-CN": "确认这是受信任的共享",
+                 "en": "I trust this share",
+                 "ja": "この共有先を信頼します"}.get(language, "I trust this share")
+        self.trust_checked = tk.BooleanVar(self, False)
+        self.confirm = ttk.Checkbutton(
+            trust, text=title, variable=self.trust_checked,
+            command=self.confirm_target,
+        )
+        self.confirm.pack(anchor="w")
 
         try:
             prior = store.profiles()
@@ -116,16 +119,13 @@ class DirectCredentialsPanel(ttk.Frame):
 
         buttons = ttk.Frame(self)
         buttons.grid(row=9, columnspan=2, sticky="ew", pady=(7, 0))
-        self.close_button = ttk.Button(buttons, text=self._text("关闭"), command=parent.quit)
-        self.confirm = ttk.Button(
-            buttons, text=self._text("确认目标并协商"), command=self.confirm_target
-        )
-        self.confirm.pack(fill="x", pady=(0, 6))
+        cancel = {"zh-CN": "取消", "en": "Cancel", "ja": "キャンセル"}.get(language, "Cancel")
+        self.close_button = ttk.Button(buttons, text=cancel, command=parent.quit)
         self.connect = ttk.Button(
             buttons, style="TVD.Primary.TButton", text=self._text("连接并验证写入"), command=self.submit
         )
-        self.connect.pack(fill="x", pady=(0, 6))
-        self.close_button.pack(fill="x")
+        self.connect.pack(side="right")
+        self.close_button.pack(side="right", padx=(0, 8))
 
         # Preserve the reference dialog's anonymous field without weakening
         # the signed, encrypted SMB3.1.1 transport; guest is unavailable here.

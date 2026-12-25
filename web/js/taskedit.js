@@ -5,6 +5,57 @@
 const edTr = (...args) => typeof window.edTr === "function" ? window.edTr(...args) : args[0].replace(/\{(\d+)\}/g,(m,i)=>String(args[Number(i)+1] ?? m));
 const api = () => window.pywebview.api;
 
+// All editor confirmations and notices use the same overlay lifecycle as the
+// directory picker. Serialize them so focus and backdrop never fight each other.
+let edDialogTail=Promise.resolve();
+let edConfirmActive=false;
+function edQueueDialog(message, {confirm=false,danger=false}={}) {
+  const show=async()=>{
+    try {
+      const {createOverlay}=await import("./ui/overlay.js");
+      return await new Promise(resolve=>{
+        let accepted=false;
+        const title=edTr(confirm?"确认操作":"提示");
+        const ov=createOverlay({
+          title, ariaLabel:title, content:String(message),
+          actions:confirm?[
+            {key:"cancel",label:edTr("取消")},
+            {key:"ok",label:edTr("确定"),primary:!danger,danger:!!danger}
+          ]:[{key:"ok",label:edTr("确定"),primary:true}],
+          onAction(key){accepted=key==="ok";},
+          onClose(reason){
+            const result=reason==="action" && accepted;
+            const delay=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:440;
+            setTimeout(()=>{ov.destroy(); resolve(result);},delay);
+          }
+        });
+        ov.el.classList.add("ed-shared-confirm");
+        document.body.append(ov.el);
+        ov.open();
+      });
+    } catch (e) {
+      // Never authorize a destructive action if the trusted confirmation fails.
+      if (!confirm) {
+        const note=document.createElement("p");
+        note.setAttribute("role","alert");
+        note.textContent=String(message);
+        document.body.prepend(note);
+      }
+      return false;
+    }
+  };
+  const task=edDialogTail.then(show);
+  edDialogTail=task.catch(()=>false);
+  return task;
+}
+async function edConfirmAction(message,danger=false) {
+  if(edConfirmActive)return false;
+  edConfirmActive=true;
+  try{return await edQueueDialog(message,{confirm:true,danger});}
+  finally{edConfirmActive=false;}
+}
+function edNotice(message){return edQueueDialog(message);}
+
 const TASK_ID = new URLSearchParams(location.search).get("id");
 
 const state = {
@@ -83,9 +134,9 @@ async function edCopyFolder() {
       document.execCommand("copy");
       ta.remove();
     }
-    alert(edTr("路径已复制"));
+    edNotice(edTr("路径已复制"));
   } catch (e) {
-    alert(edTr("复制路径失败：") + (e && e.message || e));
+    edNotice(edTr("复制路径失败：") + (e && e.message || e));
   }
 }
 
@@ -93,9 +144,9 @@ function edOpenFolder() {
   const path = edFolderValue();
   if (!path) return;
   api().open_folder(path).then((r) => {
-    if (!r || !r.ok) alert(edTr("打开目录失败：") + ((r && r.error) || edTr("目录不存在或无法打开")));
+    if (!r || !r.ok) edNotice(edTr("打开目录失败：") + ((r && r.error) || edTr("目录不存在或无法打开")));
   }).catch((e) => {
-    alert(edTr("打开目录失败：") + (e && e.message || e));
+    edNotice(edTr("打开目录失败：") + (e && e.message || e));
   });
 }
 
@@ -359,26 +410,26 @@ function edOneStatus(k, status) {
   api().editor_set_status(TASK_ID, [keyObj(k)], status)
     .then((r) => {
       if (!r || !r.ok)
-        return alert(edTr("标记失败：") + ((r && r.error) || ""));
+        return edNotice(edTr("标记失败：") + ((r && r.error) || ""));
       const ti = state.items.find((it) => keyOf(it) === k);
       if (ti) ti.status = status;
       edRender();
     })
-    .catch((e) => alert(edTr("标记失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("标记失败：") + (e && e.message || e)));
 }
 
-function edOneRemove(k) {
-  if (!confirm(edTr("从任务清单移除该条目？不会删除本地视频文件。"))) return;
+async function edOneRemove(k) {
+  if (!await edConfirmAction(edTr("从任务清单移除该条目？不会删除本地视频文件。"), true)) return;
   api().editor_remove(TASK_ID, [keyObj(k)])
     .then((r) => {
       if (!r || !r.ok)
-        return alert(edTr("移除失败：") + ((r && r.error) || ""));
+        return edNotice(edTr("移除失败：") + ((r && r.error) || ""));
       state.items = state.items.filter((it) => keyOf(it) !== k);
       state.selected.delete(k);
       state.expanded.delete(k);
       edRender();
     })
-    .catch((e) => alert(edTr("移除失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("移除失败：") + (e && e.message || e)));
 }
 
 // window.open(url, "_blank", "noopener") returns null BY SPEC, so using its
@@ -409,12 +460,12 @@ function edOpenFile(k) {
       // them. Let the browser play/save the item from a same-origin URL.
       if (r && r.headless && r.url) {
         const w = openExternal(r.url);
-        if (!w) alert(edTr("播放页被浏览器拦截，请允许本站弹出窗口后重试"));
+        if (!w) edNotice(edTr("播放页被浏览器拦截，请允许本站弹出窗口后重试"));
         return;
       }
-      if (!r || !r.ok) alert(edTr("打开失败：") + ((r && r.error) || ""));
+      if (!r || !r.ok) edNotice(edTr("打开失败：") + ((r && r.error) || ""));
     })
-    .catch((e) => alert(edTr("打开失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("打开失败：") + (e && e.message || e)));
 }
 
 // ---------- 批量操作 ----------
@@ -427,31 +478,31 @@ function edBulkStatus(status) {
   api().editor_set_status(TASK_ID, selectedKeys(), status)
     .then((r) => {
       if (!r || !r.ok)
-        return alert(edTr("批量标记失败：") + ((r && r.error) || ""));
+        return edNotice(edTr("批量标记失败：") + ((r && r.error) || ""));
       const keys = new Set(state.selected);
       for (const ti of state.items)
         if (keys.has(keyOf(ti))) ti.status = status;
       state.selected.clear();
       edRender();
     })
-    .catch((e) => alert(edTr("批量标记失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("批量标记失败：") + (e && e.message || e)));
 }
 
-function edBulkRemove() {
-  if (!confirm(`${edTr("从任务清单移除选中的 {0} 个条目？\n不会删除本地视频文件。",state.selected.size)}`))
-    return;
-  api().editor_remove(TASK_ID, selectedKeys())
+async function edBulkRemove() {
+  const confirmedKeys=selectedKeys();
+  if (!confirmedKeys.length || !await edConfirmAction(edTr("从任务清单移除选中的 {0} 个条目？\n不会删除本地视频文件。",confirmedKeys.length),true)) return;
+  api().editor_remove(TASK_ID, confirmedKeys)
     .then((r) => {
       if (!r || !r.ok)
-        return alert(edTr("批量移除失败：") + ((r && r.error) || ""));
-      const keys = new Set(state.selected);
+        return edNotice(edTr("批量移除失败：") + ((r && r.error) || ""));
+      const keys = new Set(confirmedKeys.map(k=>k.src+":"+k.mid));
       state.items = state.items.filter((it) => !keys.has(keyOf(it)));
-      state.selected.clear();
+      for (const removed of keys) state.selected.delete(removed);
       for (const k of [...state.expanded])
         if (keys.has(k)) state.expanded.delete(k);
       edRender();
     })
-    .catch((e) => alert(edTr("批量移除失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("批量移除失败：") + (e && e.message || e)));
 }
 
 // ---------- 任务设置 ----------
@@ -594,7 +645,7 @@ async function edRenameApply(btn) {
     const name = rnEff(k, ti);
     if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
   }
-  if (!renames.length) return alert(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
+  if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
   if (rnApplyBusy) return;
   rnApplyBusy = true;
   const old = btn.textContent;
@@ -605,11 +656,11 @@ async function edRenameApply(btn) {
     r = await api().edit_task(TASK_ID, { renames: renames });
   } catch (e) {
     btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-    return alert(edTr("改名失败：") + (e && e.message || e));
+    return edNotice(edTr("改名失败：") + (e && e.message || e));
   }
   btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-  if (!r || !r.ok) return alert(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
-  alert(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
+  if (!r || !r.ok) return edNotice(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
+  await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
     `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
     ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
   await _edRnReload();
@@ -623,8 +674,8 @@ async function edRenameRestore(btn) {
     const eff = rnEff(k, ti);
     if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
   }
-  if (!keys.length) return alert(edTr("请先勾选要还原命名的条目"));
-  if (!confirm(`${edTr("还原选中 {0} 条为原始命名？",keys.length)}`)) return;
+  if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
+  if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
   if (rnRestoreBusy) return;
   rnRestoreBusy = true;
   const old = btn.textContent;
@@ -635,11 +686,11 @@ async function edRenameRestore(btn) {
     r = await api().edit_task(TASK_ID, { restore: keys });
   } catch (e) {
     btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-    return alert(edTr("还原命名失败：") + (e && e.message || e));
+    return edNotice(edTr("还原命名失败：") + (e && e.message || e));
   }
   btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-  if (!r || !r.ok) return alert(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
-  alert(`${edTr("已还原 {0} 条",r.restored)}` +
+  if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
+  await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
     (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
     ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
   await _edRnReload();
@@ -673,11 +724,11 @@ function edChooseFolder() {
       return;
     }
     if (!r || !r.ok)
-      return alert(edTr("选择目录失败：") + ((r && r.error) || ""));
+      return edNotice(edTr("选择目录失败：") + ((r && r.error) || ""));
     if (r.path) edSetFolderPath(r.path);
   }).catch((e) => {
     settle();
-    alert(edTr("选择目录失败：") + (e && e.message || e));
+    edNotice(edTr("选择目录失败：") + (e && e.message || e));
   });
 }
 
@@ -1024,27 +1075,27 @@ function edSave() {
   api().editor_save(TASK_ID, fields).then((r) => {
     if (r && r.need_login) {
       unlock();
-      return alert(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
+      return edNotice(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       unlock();
-      return alert(edTr("保存失败：") + ((r && r.error) || ""));
+      return edNotice(edTr("保存失败：") + ((r && r.error) || ""));
     }
     if (r.job_id) {
       edWatchMove(r.job_id,
         async () => {
           unlock();
           await edLoad();
-          alert(edTr("已保存"));
+          edNotice(edTr("已保存"));
         },
         unlock);
       return;
     }
     unlock();
-    alert(edTr("已保存"));
+    edNotice(edTr("已保存"));
   }).catch((e) => {
     unlock();
-    alert(edTr("保存失败：") + (e && e.message || e));
+    edNotice(edTr("保存失败：") + (e && e.message || e));
   });
 }
 
@@ -1056,17 +1107,17 @@ async function edAppendScan(btn) {
     const r = await api().scan_append(TASK_ID, { incremental: true });
     if (r && r.need_login) {
       unlock();
-      return alert(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
+      return edNotice(edTr("该操作需要 Telegram 登录，请在主窗口登录后重试"));
     }
     if (!r || !r.ok) {
       unlock();
-      return alert(edTr("追加扫描失败：") + ((r && r.error) || ""));
+      return edNotice(edTr("追加扫描失败：") + ((r && r.error) || ""));
     }
     unlock();
-    alert(edTr("已开始后台追加扫描"));
+    edNotice(edTr("已开始后台追加扫描"));
   } catch (e) {
     unlock();
-    alert(edTr("追加扫描失败：") + (e && e.message || e));
+    edNotice(edTr("追加扫描失败：") + (e && e.message || e));
   }
 }
 
