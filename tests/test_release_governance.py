@@ -186,8 +186,30 @@ def test_release_job_checkout_is_pinned_to_built_source():
     assert pinned in release, (
         "release job 的 checkout 必须锁定到六平台构建的同一提交，"
         "否则 Release Notes 与发布脚本可能来自另一个提交")
-    assert release.index(pinned) < release.index("Download all artifacts"), (
+    assert release.index(pinned) < release.index("Download release binary artifacts"), (
         "checkout 必须发生在读取 release-notes 与处理资产之前")
+
+
+def test_release_download_selects_only_the_six_platform_artifacts():
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(_read(BUILD))
+    jobs = workflow["jobs"]
+    steps = jobs["release"]["steps"]
+    download = next(step for step in steps if step.get("uses") == "actions/download-artifact@v4")
+    pattern = download["with"]["pattern"]
+    assert pattern == "{windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64}"
+    declared = {item["target"] for item in jobs["build"]["strategy"]["matrix"]["include"]}
+    assert set(pattern[1:-1].split(",")) == declared
+    assert download["with"]["path"] == "artifacts"
+    audit = next(step for step in jobs["preflight"]["steps"]
+                 if step.get("name") == "Keep release dependency scan evidence")
+    assert audit["with"]["name"].startswith("release-dependency-security-")
+    assert audit["with"]["if-no-files-found"] == "error"
+    assert audit["with"]["path"].endswith("/dependency-security.json")
+    assert "release-dependency-security-" not in pattern
+    release_step = next(step for step in steps if step.get("name") == "Create or update release (tag)")
+    assert "diff -u" in release_step["run"]
+    assert "gh release view" in release_step["run"] and "gh release create" in release_step["run"]
 
 
 def test_release_upload_verifies_asset_digests():

@@ -271,10 +271,12 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.source_sha }}
 
-      - name: Download all artifacts
+      - name: Download release binary artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          # The separate security audit artifact stays in Actions.
+          pattern: '{windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64}'
 
       - name: List assets
         run: find artifacts -type f -print
