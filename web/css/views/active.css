@@ -1665,7 +1665,6 @@ html body .ac-stream .ac-card:is(:hover,:focus-within,.is-selected,.is-sel) {
     padding-inline: 4px;
   }
   .vw-active .ac-bulk-count { font-size: 11px; padding-inline: 2px; }
-  .vw-active .ac-stream .ac-group-sort { max-inline-size: clamp(74px, 24vw, 104px); min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
   .vw-active .ac-stream .ac-stream-controls > .ac-gabort { font-size: 0; min-inline-size: 42px; }
   .vw-active .ac-stream .ac-stream-controls > .ac-gabort::before { content: attr(data-short-label); font-size: 11px; color: inherit; }
   .vw-active .ac-bulk > .u-btn {
@@ -1674,5 +1673,76 @@ html body .ac-stream .ac-card:is(:hover,:focus-within,.is-selected,.is-sel) {
     min-inline-size: 36px;
     min-block-size: 44px;
     font-size: 11px;
+  }
+}
+
+/* Keep controls beside the list they act on, below the stage at every width. */
+.ac-list-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-2);
+}
+.ac-list-select[hidden], .ac-group-checkbox[hidden] { display: none; }
+.ac-list-select-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ac-list-select-tools .u-btn { min-height: 44px; }
+.ac-list-select-tools { max-inline-size: 100%; min-inline-size: 0; }
+.ac-list-select-tools .ac-list-order {
+  flex: 0 1 auto;
+  max-inline-size: min(100%, 240px);
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-list-order option { background: var(--raw-solid, #212738); color: var(--color-text, #fff); }
+.ac-list-select .ac-sub { margin: 0; }
+.ac-bulk { margin: 0 0 var(--space-2); }
+
+/* Group controls: account, pause, abort and restore are one operation row.
+   The account control has its own horizontal scroller; no buttons are clipped or wrapped. */
+.vw-active .ac-stream .ac-stream-toolbar { min-inline-size: 0; }
+.vw-active .ac-stream .ac-stream-controls {
+  display: flex; flex-wrap: nowrap; min-inline-size: 0; max-inline-size: 100%;
+  width: 100%; gap: 4px; align-items: center;
+}
+.vw-active .ac-stream .ac-stream-controls .ac-acct {
+  flex: 0 1 auto; min-inline-size: 0; max-inline-size: 100%;
+}
+.vw-active .ac-stream .ac-stream-controls .u-seg {
+  min-inline-size: 0; max-inline-size: 100%; box-sizing: border-box;
+}
+.vw-active .ac-stream .ac-stream-controls .u-seg-scroll { min-inline-size: 0; }
+.vw-active .ac-stream .ac-stream-controls > .u-btn {
+  flex: 0 0 auto; white-space: nowrap;
+}
+@media (max-width: 1023.98px) {
+  .vw-active .ac-stream .ac-group-head {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-areas: "title toggle" "tools tools";
+  }
+  .vw-active .ac-stream .ac-stream-controls > .u-btn {
+    min-inline-size: 44px; min-block-size: 44px; padding-inline: 5px;
+  }
+  .vw-active .ac-stream .ac-stream-controls .u-seg-item {
+    min-inline-size: 44px; min-block-size: 44px; padding-inline: 5px;
+  }
+}
+
+@media (max-width: 639.98px) {
+  /* 390 CSS px yields about 312 px inside the actual shell and task card.
+     Keep short labels while retaining the full accessible operation name. */
+  .vw-active .ac-stream .ac-stream-controls { gap: 2px; }
+  .vw-active .ac-stream .ac-stream-controls .u-seg { padding: 1px; }
+  .vw-active .ac-stream .ac-stream-controls .u-seg-scroll { gap: 1px; }
+  .vw-active .ac-stream .ac-stream-controls .u-seg-item {
+    padding-inline: 2px; font-size: 11px;
+  }
+  .vw-active .ac-stream .ac-stream-controls > .ac-gresume[data-short-label]:not(.is-busy) {
+    font-size: 0; min-inline-size: 44px;
+  }
+  .vw-active .ac-stream .ac-stream-controls > .ac-gresume[data-short-label]:not(.is-busy)::before {
+    content: attr(data-short-label); font-size: 11px; color: inherit;
   }
 }

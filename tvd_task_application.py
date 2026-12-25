@@ -191,7 +191,7 @@ DETAIL_PAGE_SIZE = 80
 DETAIL_QUERY_MAX = 512
 
 
-def _task_detail_page(task, query, counts):
+def _task_detail_page(task, query, counts, active):
     # Filter the persisted order without retaining all matches in memory.
     scope = query.get("filter", "all")
     search = query.get("q", "")
@@ -226,7 +226,7 @@ def _task_detail_page(task, query, counts):
     if requested > last_page:
         rows = last_rows
     header = {k: task[k] for k in ("id", "channel", "channel_title", "created", "folder") if k in task}
-    return {"ok": True, "task": header | {"items": rows}, "counts": counts,
+    return {"ok": True, "task": header | {"items": rows, "active": active}, "counts": counts,
             "detail": {"page": page, "last_page": last_page, "total": total,
                        "filter": scope, "q": search}}
 
@@ -243,7 +243,8 @@ def get_task(task_id, detail_query=None, *, deps):
         return {"ok": True, "task": t, "counts": deps.task_counts(t)}
     if not isinstance(detail_query, dict) or set(detail_query) - {"page", "filter", "q"}:
         return {"ok": False, "error": "invalid_task_detail_query"}
-    return _task_detail_page(t, detail_query, deps.task_counts(t))
+    return _task_detail_page(t, detail_query, deps.task_counts(t),
+                             deps.active_session(task_id) is not None)
 
 
 def delete_task(task_id, *, deps):

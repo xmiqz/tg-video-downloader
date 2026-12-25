@@ -204,13 +204,15 @@ html.liquid .u-toast {
   padding: var(--space-5) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
   border-radius: var(--sheet-radius) var(--sheet-radius) 0 0; /* sheet 贴底：仅上圆角 */
   background: var(--sheet-bg);
+  color: var(--color-text);
   border: 1px solid var(--sheet-border);
   box-shadow: var(--sheet-shadow);
   /* translate3d keeps the slide on the compositor; translateY() alone lets
      the browser fall back to main-thread repaints on large panels, which is
      what made open/close feel uneven regardless of display refresh rate. */
   transform: translate3d(0, 100%, 0); /* sheet 全高滑入（自身高度位移语义；时长经 --sheet-transition 归零于 reduce） */
-  transition: var(--sheet-transition);
+  opacity: 0;
+  transition: var(--sheet-transition), opacity var(--dur-sm) var(--ease-standard);
   will-change: transform;
   backface-visibility: hidden;
   contain: paint;
@@ -227,7 +229,7 @@ html.liquid .u-toast {
   transform: translate3d(0, 12px, 0) scale(.84);
 }
 .u-overlay.is-open .u-overlay-mask { opacity: 1; }
-.u-overlay.is-open .u-overlay-panel { transform: translate3d(0, 0, 0); }
+.u-overlay.is-open .u-overlay-panel { opacity: 1; transform: translate3d(0, 0, 0); }
 .u-overlay[data-form="modal"].is-open .u-overlay-panel {
   transform: translate3d(0, 0, 0) scale(1);
 }
@@ -500,9 +502,9 @@ html.liquid .u-toast {
   box-shadow: var(--shadow-1), var(--glass-card-hi);
   pointer-events: none;
   opacity: 0;
-  transition: transform var(--dur-md) var(--ease-spring-li),
-    width var(--dur-md) var(--ease-spring-li),
-    height var(--dur-md) var(--ease-spring-li),
+  transition: transform var(--dur-md) var(--ease-standard),
+    width var(--dur-md) var(--ease-standard),
+    height var(--dur-md) var(--ease-standard),
     opacity var(--dur-sm) var(--ease-standard);
 }
 .u-seg-thumb.is-on { opacity: 1; }

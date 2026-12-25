@@ -493,11 +493,16 @@ function navLineIcon(name) {
     NAV_LINE_ICONS[name] + '</svg>';
 }
 
-function navLinkHtml(name, label, ico, shortLabel = name) {
-  return '<a class="sh-nav-item" data-nav="' + name + '" href="#" ' +
-    'data-i18n-aria="' + name + '" aria-label="' + label +
+export function navLinkHtml(name, label, ico, shortLabel = name, variant = "") {
+  const create = name === "new";
+  const ariaKey = create ? "newTaskShort" : name;
+  const textKey = create ? "newTaskShort" : shortLabel;
+  const text = create ? t(textKey, "zh-CN") : label;
+  const classes = "sh-nav-item" + (create ? " sh-new-task" : "") + (variant ? " " + variant : "");
+  return '<a class="' + classes + '" data-nav="' + name + '" href="#" ' +
+    'data-i18n-aria="' + ariaKey + '" aria-label="' + text +
     '"><span class="sh-nav-ico" aria-hidden="true">' + ico + '</span><span class="sh-nav-label" ' +
-    'data-i18n="' + shortLabel + '">' + label + "</span></a>";
+    'data-i18n="' + textKey + '">' + text + "</span></a>";
 }
 
 function drawerLink(it) {
@@ -535,8 +540,7 @@ function buildShellDom() {
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" data-i18n-aria="openNav" ' +
     'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' + navLineIcon("menu") + "</button>" +
     navLinkHtml("tasks", "任务库", navLineIcon("tasks"), "phoneTasks") +
-    '<a class="sh-bar-fab" data-nav="new" href="#" aria-label="新建下载" data-i18n-aria="new">' +
-    '<span class="sh-nav-ico" aria-hidden="true">' + navLineIcon("new") + "</span></a>" +
+    navLinkHtml("new", "", navLineIcon("new"), "newTaskShort", "sh-bar-fab") +
     navLinkHtml("active", "下载中", navLineIcon("active"), "phoneActive") +
     navLinkHtml("settings", "设置", navLineIcon("settings"));
   root.innerHTML =
@@ -938,10 +942,16 @@ export async function boot() {
   const railMenu = doc.getElementById("sh-rail-menu");
   const drawerClose = doc.getElementById("sh-drawer-close");
   let recentSelection = 0;
-  async function showRecentTask(taskId) {
+  async function showRecentTask(taskId, active = false) {
     const selection = ++recentSelection;
     closeDrawer();
     closeRail();
+    if (active) {
+      await router.navigate("/active");
+      const isCurrent = () => selection === recentSelection && router.current === "/active";
+      if (isCurrent()) activeView.requestRecentTaskJump(taskId, isCurrent);
+      return;
+    }
     await router.navigate("/tasks");
     const isCurrent = () => selection === recentSelection && router.current === "/tasks";
     if (isCurrent()) await tasksView.openSheet(taskId, isCurrent);
@@ -955,14 +965,20 @@ export async function boot() {
   });
   let sideRecentVisible = false;
   let lastSideRead = -Infinity;
+  // The task library already reads summaries; reuse them instead of polling chrome.
+  win.addEventListener("tg:task_summaries", ev => {
+    if (!Array.isArray(ev.detail)) return;
+    sideRecent.acceptSummaries(ev.detail);
+    lastSideRead = Date.now();
+  });
   let sideRecentDirty = false;
   let sideRecentRefreshTimer = null;
   // Refresh visible chrome after real job changes without polling task summaries.
-  function refreshSideRecent() {
+  function refreshSideRecent(reopened = false) {
     if (root.getAttribute("data-shell-form") !== "side" && !railIsOpen() && !drawerEl.classList.contains("open")) return;
     const now = Date.now();
-    if (!sideRecentDirty && sideRecentVisible && now - lastSideRead < 5000) return;
-    const preserve = sideRecentDirty;
+    if (!sideRecentDirty && sideRecentVisible && (!reopened || now - lastSideRead < 5000)) return;
+    const preserve = sideRecentDirty || Number.isFinite(lastSideRead);
     sideRecentDirty = false;
     sideRecentVisible = true;
     lastSideRead = now;
@@ -998,7 +1014,7 @@ export async function boot() {
     maskEl.classList.add("open");
     phoneMenu.setAttribute("aria-expanded", "true");
     drawerClose.focus({ preventScroll: true });
-    refreshSideRecent();
+    refreshSideRecent(true);
   }
   function closeDrawer() {
     if (!drawerEl.classList.contains("open")) return;
@@ -1024,7 +1040,7 @@ export async function boot() {
     railMenu.setAttribute("data-i18n-aria", "collapseNav");
     railMenu.setAttribute("aria-label", t("collapseNav"));
     maskEl.classList.add("open");
-    refreshSideRecent();
+    refreshSideRecent(true);
   }
   function closeRail({ breakpoint = false } = {}) {
     if (!railIsOpen()) return;

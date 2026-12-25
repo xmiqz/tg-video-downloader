@@ -690,6 +690,7 @@ export function createStage(host, opts) {
   let pagerEl = null;
   let railKeydownHandler = null;
   let railExpanded = false;
+  let taskRailRenderKey = null;
   let workbenchEl = null;
   let activeLayout = layout;
   let sceneAccounts = [];
@@ -1089,7 +1090,7 @@ export function createStage(host, opts) {
             ? " · " + formatStageSize(s.totalBytes, s.totalSize) : "");
       }
       const aggregated = aggregateItems(s.items);
-      renderCards(s.items, s.speed, s.operation);
+      renderCards(s.items, s.speed, s.operation, s.focusId);
       renderSlots(s);
       renderTaskList(s.tasks, s.focusId);
       renderBay(s, phaseCopy, aggregated);
@@ -1260,7 +1261,7 @@ function cardLimit(total) {
   const n = Math.max(0, Number(total) || 0);
   return n <= 8 ? 8 : 6;
 }
-  function renderCards(items, speed, operation) {
+  function renderCards(items, speed, operation, taskId) {
     if (!cardsLayer || !doc || typeof doc.createElement !== "function") return;
     const list = Array.isArray(items) ? items : [];
     const limit = cardLimit(list.length);
@@ -1335,7 +1336,7 @@ function cardLimit(total) {
     // 隐藏桶中的失败数（visible 已优先展示失败，故隐藏失败不重复进卡片）
     const hiddenFails = aggregated.failed;
     if (aggregateEl && doc && typeof doc.createElement === "function") {
-      renderAggregate(aggregateEl, aggregated, hiddenItems.length, hiddenFails);
+      renderAggregate(aggregateEl, aggregated, hiddenItems.length, hiddenFails, taskId);
     }
     if (cardsLayer.setAttribute) {
       cardsLayer.setAttribute("data-layout",
@@ -1367,7 +1368,7 @@ function cardLimit(total) {
       slotEl.appendChild(badge);
     }
   }
-  function renderAggregate(node, aggregated, hidden, hiddenFails) {
+  function renderAggregate(node, aggregated, hidden, hiddenFails, taskId) {
     if (!node) return;
     node.textContent = "";
     node.setAttribute("data-hidden", String(hidden));
@@ -1402,10 +1403,16 @@ function cardLimit(total) {
     }
     node.appendChild(dots);
     if (hidden > 0) {
-      const more = doc.createElement("span");
+      const navigates = !!taskId && typeof options.onTaskListJump === "function";
+      const more = doc.createElement(navigates ? "button" : "span");
       more.className = "xian-stage-agg-more";
+      if (navigates) {
+        more.setAttribute("type","button");
+        more.setAttribute("aria-label",tr("在下载列表查看此任务"));
+        more.onclick = () => options.onTaskListJump(String(taskId));
+      }
       const failText = hiddenFails > 0 ? activeCount("hiddenFailures", hiddenFails) : "";
-      more.textContent = activeCount("more", hidden) + failText + " ›";
+      more.textContent = activeCount("more", hidden) + failText + (navigates ? " ›" : "");
       node.appendChild(more);
     }
   }
@@ -1476,7 +1483,8 @@ function queueMax() {
     const multi = list.length > (routeMap ? 0 : 1);
     taskListLayer.hidden = !multi;
     if (!multi) {
-      taskListLayer.textContent = "";
+      if (taskRailRenderKey !== null) taskListLayer.textContent = "";
+      taskRailRenderKey = null;
       if (pagerEl) pagerEl.hidden = true;
       return;
     }
@@ -1489,6 +1497,28 @@ function queueMax() {
       const selected = ordered.find((t) => String(t.task_id) === focus);
       if (selected) shown[shown.length - 1] = selected;
     }
+    // All inputs consumed by the rail, including locale, selection, account
+    // names and live source rates. Avoid detaching focused controls on a
+    // polling frame which does not change the displayed model.
+    const railKey = JSON.stringify([
+      focus, inlineOpen, railExpanded, relayEffects, activeLocale(),
+      activeLayout.mobile, activeLayout.compact, activeLayout.tablet, QUEUE_MAX,
+      sceneAccounts.map(a => [a.id, a.name]),
+      ordered.map(t => {
+        const rate = Math.max(0, Number(t.transferSpeed) || 0);
+        const live = (t.items || []).filter(it => stageItemState(it && it.status) === "downloading");
+        return [t.task_id, t.title, t.channel_title, t.channel, t.phase,
+          t.task_total, t.task_finished, t.counts || {}, parseFloodWaitSeconds(t),
+          rate, relaySourcesFor(live, rate), live.map(it => String(it.acct || ""))];
+      })
+    ]);
+    if (railKey === taskRailRenderKey) return;
+    taskRailRenderKey = railKey;
+    const focused = doc.activeElement;
+    const focusedId = focused && focused.parentNode === taskListLayer
+      ? focused.getAttribute("data-task-id") : null;
+    const focusedMore = focused && focused.parentNode === taskListLayer &&
+      focused.classList?.contains("xian-stage-queue-more");
     taskListLayer.setAttribute("data-count", String(list.length));
     taskListLayer.textContent = "";
     if (relayEnabled) appendNodeLine(taskListLayer, "xian-stage-task-section", activeCount("downloads", list.length));
@@ -1511,6 +1541,7 @@ function queueMax() {
       item.setAttribute("type", "button");
       item.setAttribute("data-task-id", tid);
       item.setAttribute("data-phase", String(t.phase || "idle"));
+      if (relayEnabled) item.setAttribute("data-task-tone", copy.tone);
       if (relayEnabled) {
         item.setAttribute("aria-expanded", String(tid === focus && inlineOpen));
         if (tid === focus) item.setAttribute("aria-controls", "active-stage-files");
@@ -1555,7 +1586,7 @@ function queueMax() {
         item.appendChild(path);
         const meta = doc.createElement("span");
         meta.className = "xian-route-state";
-        meta.textContent = live ? formatStageSpeed(rate) : tr(copy.label) + (cd > 0 ? " " + cd + "s" : "");
+        meta.textContent = (live && !relayEnabled) ? formatStageSpeed(rate) : tr(copy.label) + (cd > 0 ? " " + cd + "s" : "");
         if (relayEnabled && activeLayout.mobile && list.length >= 3 && total > 0) {
           meta.textContent = finished + "/" + total + " · " + meta.textContent;
         }
@@ -1563,6 +1594,13 @@ function queueMax() {
           stageItemState(it && it.status) === "downloading").map((it) => String(it.acct || "")));
         const names = sceneAccounts.filter((acct) => ids.has(String(acct.id))).map((acct) => acct.name);
         if (names.length) item.setAttribute("title", title + " · " + names.join(" / "));
+        if (relayEnabled && live) {
+          const speed = doc.createElement("span");
+          speed.className = "xian-route-speed";
+          speed.textContent = " · " + formatStageSpeed(rate);
+          meta.appendChild(speed);
+          item.setAttribute("aria-label", title + " · " + copy.label + speed.textContent);
+        }
         item.appendChild(meta);
       }
       if (relayEnabled) {
@@ -1643,6 +1681,12 @@ function queueMax() {
       const selected = Array.from(taskListLayer.children).find((btn) => btn.getAttribute("data-task-id") === focus);
       if (selected && selected.after) selected.after(bayLayer);
     }
+    if (focusedId || focusedMore) {
+      const next = Array.from(taskListLayer.children).find(btn =>
+        focusedId ? btn.getAttribute("data-task-id") === focusedId :
+          btn.classList?.contains("xian-stage-queue-more"));
+      next?.focus?.({preventScroll:true});
+    }
     // 移动/紧凑舱内分页器：1 / N · 当前任务名 + 上一项/下一项；
     // 桌面（rail 可见）与单任务（<=1）均隐藏。
     const compactMode = activeLayout.compact || activeLayout.mobile;
@@ -1718,6 +1762,11 @@ function queueMax() {
           : a.taskCount + " 项 / " + a.liveCount + " 路");
         appendNodeLine(row, "xian-stage-node-sub", Number.isSafeInteger(a.sessionDc) && a.sessionDc > 0
           ? line + " · " + tr("会话 DC") + " " + a.sessionDc : line);
+        if (a.liveCount > 0) {
+          const values = Array.isArray(a.fileDcs) ? a.fileDcs.filter(v => Number.isSafeInteger(v) && v > 0).map(String) : [];
+          if (a.fileDcUnknown === true || !values.length) values.push(tr("未知"));
+          appendNodeLine(row, "xian-stage-node-sub", tr("文件 DC") + " " + values.join(" / "));
+        }
         chip.appendChild(row);
       }
       const diagnostics = doc.createElement("details");
@@ -1725,7 +1774,7 @@ function queueMax() {
       const summary = doc.createElement("summary");
       summary.textContent = tr("连接诊断");
       diagnostics.appendChild(summary);
-      appendNodeLine(diagnostics, "xian-stage-node-sub", tr("文件 DC、实际 CDN、地区与 IP 尚未采集；会话 DC 不代表下载端点。"));
+      appendNodeLine(diagnostics, "xian-stage-node-sub", tr("文件 DC 来自文件元数据，不代表实际下载端点。实际 CDN、IP、地区：未知。"));
       chip.appendChild(diagnostics);
       return;
     }

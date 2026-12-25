@@ -514,6 +514,25 @@ def test_search_wrapper_returns_only_final_sorted_records_and_metadata():
     assert client.iterations == [(101, {})]
 
 
+@pytest.mark.parametrize("channel_id, comment_id, expected", [(1, 2, (COMMENT, 2)), (3, 1, (CH, 3))])
+def test_date_stream_emits_only_final_limit_across_channel_and_comments(channel_id, comment_id, expected):
+    client = FakeClient([msg(channel_id)], comments=[msg(comment_id)])
+    events, progress, records, meta = run_stream(client, scope="both", sort="date", limit=1)
+    assert [(r["src"], r["msg"].id) for r in records] == [expected]
+    assert sum(len(e["items"]) for e in events if e["kind"] == "items") == 1
+    assert [e["phase"] for e in progress if e["phase"] == "local_scan"] == ["local_scan", "local_scan"]
+    assert meta["candidates"] == 2
+
+
+def test_date_stream_dual_source_keeps_stable_ties_and_bounded_final_frames():
+    client = FakeClient([msg(8, date=DAY), msg(6, date=DAY)], comments=[
+        msg(8, date=DAY), msg(4, date=DAY),
+    ])
+    events, _, records, _ = run_stream(client, scope="both", sort="date", limit=3)
+    assert [(r["src"], r["msg"].id) for r in records] == [(CH, 8), (CH, 6), (COMMENT, 8)]
+    assert [len(e["items"]) for e in events if e["kind"] == "items"] == [2, 1]
+
+
 def test_search_wrapper_applies_date_limit_across_channel_and_comments():
     client = FakeClient([msg(1)], comments=[msg(2)])
     records, meta = asyncio.run(core.search_videos(

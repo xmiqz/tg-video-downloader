@@ -1264,11 +1264,8 @@ window.addEventListener("load", function () {
 // shown only after the shared module is available.
 const edOrderControl = document.getElementById("ed2-order");
 if (edOrderControl) {
-  import("./views/editor-order-control.js").then(({ editorOrder, labelEditorOrder }) => {
-    labelEditorOrder(edOrderControl, window.edEditorLanguage);
+  import("./views/editor-order-control.js").then(({ editorOrder, bindEditorOrder }) => {
     edOrderRows = (rows) => editorOrder(rows, edOrderControl.value, window.edEditorLanguage);
-    edOrderControl.addEventListener("change", edRender);
-    edOrderControl.disabled = false;
-    edOrderControl.hidden = false;
+    bindEditorOrder(edOrderControl, document, edRender, window.edEditorLanguage);
   }).catch(() => { /* Original-order editor stays usable. */ });
 }

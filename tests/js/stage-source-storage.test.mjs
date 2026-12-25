@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildStageScene, stageSourceRows } from "../../web/js/views/active.js";
+import { buildStageScene, stageSourceRows, normalizeStageDiskInfo } from "../../web/js/views/active.js";
 
 test("stage sources group observed channel/comments by assigned account without attributing unknown work to main", () => {
   const accounts = [{id:"main",name:"主号"}, {id:"alt",name:"小号"}];
@@ -17,6 +17,27 @@ test("stage sources group observed channel/comments by assigned account without 
   assert.deepEqual(stageSourceRows([],accounts).map(a=>a.taskCount),[0,0]);
 });
 
+test("stage separates active file DC metadata from session DC and preserves unknowns", async () => {
+  const accounts = [{id:"main", name:"main", sessionDc:4}, {id:"alt", name:"alt"}];
+  const states = [{task_id:"t",items:[
+    {acct:"main",status:"下载中",file_dc:5}, {acct:"main",status:"下载中",file_dc:2},
+    {acct:"main",status:"下载中",file_dc:5}, {acct:"main",status:"下载中",file_dc:"2"},
+    {acct:"main",status:"完成",file_dc:99}, {acct:"alt",status:"下载中"},
+  ]}];
+  const [main, alt] = stageSourceRows(states, accounts);
+  assert.equal(main.sessionDc, 4);
+  assert.deepEqual(main.fileDcs, [2,5]);
+  assert.equal(main.fileDcUnknown, true);
+  assert.equal(main.liveCount, 4);
+  assert.deepEqual(alt.fileDcs, []);
+  assert.equal(alt.fileDcUnknown, true);
+  const {activeText} = await import("../../web/js/active-locale.js");
+  assert.equal(activeText("文件 DC", "en"), "File DC");
+  assert.equal(activeText("文件 DC", "ja"), "ファイル DC");
+  assert.equal(activeText("未知", "en"), "Unknown");
+  assert.equal(activeText("未知", "ja"), "不明");
+});
+
 test("stage keeps only valid reported account session DCs", () => {
   const scene = buildStageScene([], "", "", [
     { id: "main", state: "ready", session_dc: 5 },
@@ -24,4 +45,20 @@ test("stage keeps only valid reported account session DCs", () => {
   ]);
   assert.equal(scene.sourceRows.find(a => a.id === "main").sessionDc, 5);
   assert.equal(scene.sourceRows.find(a => a.id === "alt").sessionDc, undefined);
+});
+
+test("stage capacity is unknown for SMB, never inherited from a local spool or default disk", () => {
+  const local = normalizeStageDiskInfo({ ok: true, scope: "task", used: 30, free: 70, total: 100, writable: true });
+  assert.equal(local.available, true);
+  assert.equal(local.total, 100);
+  assert.equal(local.free, 70);
+  assert.equal(local.writable, true);
+  const remote = normalizeStageDiskInfo({ ok: false, scope: "task", capacity_unknown: true, free: 99, used: 1, total: 100, writable: true });
+  for (const field of ["available", "free", "used", "total", "writable", "writeBps"]) assert.equal(remote[field], null);
+  const unavailable = normalizeStageDiskInfo({ ok: false, scope: "task", free: 99 });
+  assert.equal(unavailable.available, false);
+  assert.equal(unavailable.free, null);
+  const fallback = normalizeStageDiskInfo({ ok: true, scope: "default", free: 99 });
+  assert.equal(fallback.available, false);
+  assert.equal(fallback.free, null);
 });

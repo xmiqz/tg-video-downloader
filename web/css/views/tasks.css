@@ -345,6 +345,15 @@
   flex-wrap: wrap;
   margin-top: 15px;                    /* 2.1 style.css:504 */
 }
+/* Align the footer across cards in the same grid row even when tags,
+   account labels or the live status have different heights. */
+@media (min-width: 768px) {
+  .tk-card > .tk-actions {
+    margin-top: auto;
+    padding-top: var(--space-3);
+  }
+}
+html[data-theme="wallpaper"] .tk-card:hover { transform: none; }
 .tk-actions .u-btn {
   flex: 1 1 auto;
   min-height: 44px;                    /* FR-24 命中区（卡操作手机拇指区） */

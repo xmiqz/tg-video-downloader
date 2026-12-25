@@ -129,6 +129,15 @@ export function createSegmented(items, opts) {
     thumb.style.top = y + "px";
     thumb.style.transform = "translateX(" + x + "px)";
     thumb.classList.add("is-on");
+
+    // At a narrow breakpoint keep the selected label and lens in view.
+    // Do not handle scroll events: users can still swipe to any other option.
+    const from = scroll.scrollLeft;
+    const visible = scroll.clientWidth;
+    if (visible > 0 && w <= visible) {
+      const left = x < from ? x : x + w > from + visible ? x + w - visible : from;
+      if (left !== from) scroll.scrollLeft = clampScrollLeft(left, scroll.scrollWidth, visible);
+    }
   }
 
   function scheduleSync() {
@@ -164,6 +173,7 @@ export function createSegmented(items, opts) {
       });
       resizeObserver = ro;
       ro.observe(root);
+      for (const button of btns) ro.observe(button);
     }
     if (win && typeof win.addEventListener === "function") {
       resizeHandler = function () { scheduleSync(); };
@@ -225,7 +235,7 @@ export function createSegmented(items, opts) {
     },
     scrollToIndex: function (i) {
       if (disposed || !scroll || !list.length) return api;
-      const target = scroll.children[Math.max(0, Math.min(list.length - 1, i))];
+      const target = btns[Math.max(0, Math.min(list.length - 1, i))];
       if (!target) return api;
       scroll.scrollLeft = clampScrollLeft(target.offsetLeft - 4 /* 4px 栅格（--space-1 等值；滚动边距组件固有常量） */, scroll.scrollWidth, scroll.clientWidth);
       return api;

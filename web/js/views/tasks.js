@@ -604,6 +604,8 @@ async function loadTasks() {
   }
   tasksCache = tasks;
   renderTasks();
+  // A single actual task-list read also supplies the visible recent sidebar.
+  window.dispatchEvent(new CustomEvent("tg:task_summaries", { detail: tasks }));
 }
 
 // 列表渲染（数据已到；纯本地过滤 + 卡片重建 + 相位恢复）
@@ -665,7 +667,7 @@ function renderAcctSeg(host) {
     const on = it.value === cur;
     scroll.append(el("button", {
       class: "u-seg-item" + (on ? " is-active" : ""),
-      type: "button", role: "radio", "aria-selected": on ? "true" : "false",
+      type: "button", role: "radio", "aria-checked": on ? "true" : "false",
       text: it.label,
       onclick: function (ev) { ev.stopPropagation(); pickAcctSeg(host, tid, it.value); },
     }));
@@ -727,7 +729,7 @@ function buildCard(t) {
       onclick: function (ev) { ev.stopPropagation(); quickResume(t.id, true, ev.currentTarget); },
     }));
   }
-  if (t.skipped) {
+  if (!t.active && t.skipped) {
     actions.push(el("button", {
       class: "u-btn u-btn--ghost tk-act", type: "button",
       text: translateUi("qaUi2_36") + t.skipped + translateUi("qaUi2_37"),   // app.js:63 resumeSkipLabel(n)
@@ -751,6 +753,7 @@ function buildCard(t) {
     "aria-label": String(t.channel_title || "") + translateUi("qaUi2_38"),
     onclick: function () { openSheet(t.id); },     // app.js:1706
     onkeydown: function (e) {
+      if (e.target !== e.currentTarget) return;
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSheet(t.id); }
     },
   }, [
@@ -776,7 +779,7 @@ function buildCard(t) {
       el("span", { class: "tk-acct-label", text: translateUi("skydiveUi10"), "data-i18n": "skydiveUi10" }),
       (function () {
         const host = el("div", {
-          class: "tk-acct-seg u-seg", dataset: { "acct-tid": t.id },
+          class: "tk-acct-seg u-seg", dataset: { "acct-tid": t.id, "selection-lens": "inline" },
           role: "radiogroup", "aria-label": translateUi("skydiveUi11"), "data-i18n-aria": "skydiveUi11",
         });
         renderAcctSeg(host);
@@ -1286,6 +1289,7 @@ function renderSheet() {
   // footer 按钮（app.js:1926-1946）
   const rb = resumeButton(c);
   const resumeBtn = sheetOv.body.querySelector("#tk-sheet-resume");
+  if (resumeBtn) resumeBtn.hidden = t.active === true;
   if (resumeBtn && !resumeBtn.dataset.busy) {
     // Polling may refresh counts, but must not unlock an outstanding RPC.
     resumeBtn.textContent = rb.text;
@@ -1294,7 +1298,7 @@ function renderSheet() {
   }
   const skipBtn = sheetOv.body.querySelector("#tk-sheet-skip");
   if (skipBtn) {
-    skipBtn.hidden = !(c.skipped > 0);                  // app.js:1936（编辑态本波无）
+    skipBtn.hidden = t.active === true || !(c.skipped > 0);                  // app.js:1936（编辑态本波无）
     skipBtn.textContent = local("恢复跳过 ") + (c.skipped || 0) + local(" 个");  // app.js:1945
   }
 }

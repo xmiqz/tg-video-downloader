@@ -80,7 +80,13 @@
         <button class="seg" data-f="failed" onclick="edSetFilter('failed')">失败</button>
         <button class="seg" data-f="skipped" onclick="edSetFilter('skipped')">跳过</button>
       </div>
-      <select id="ed2-order" class="glass-btn" aria-label="条目排序" hidden disabled></select>
+      <select id="ed2-order" aria-hidden="true" tabindex="-1" hidden disabled></select>
+      <div id="ed2-order-mobile" class="ed-order-mobile" hidden>
+        <label id="ed2-order-label" for="ed2-order-field">排序</label>
+        <select id="ed2-order-field" class="glass-btn" aria-label="排序字段" disabled></select>
+        <button id="ed2-order-direction" class="btn glass-btn sm" type="button" aria-label="排序方向" disabled>↕</button>
+      </div>
+      <button id="ed2-order-reset" class="btn glass-btn sm" type="button" data-editor-sort-reset hidden disabled>原顺序</button>
       <button class="btn glass-btn sm" onclick="edSelectAll(true)">全选</button>
       <button class="btn glass-btn sm" onclick="edSelectAll(false)">清空</button>
       <span id="ed2-counts" class="ed-counts"></span>
@@ -128,12 +134,12 @@
         <thead>
           <tr>
             <th class="c-check"></th>
-            <th class="c-name">文件名</th>
-            <th class="c-msg">TG 消息原文</th>
-            <th class="c-dur">时长</th>
-            <th class="c-date">日期</th>
-            <th class="c-size">大小</th>
-            <th class="c-st">状态</th>
+            <th class="c-name" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="name" disabled>文件名</button></th>
+            <th class="c-msg" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="message" disabled>TG 消息原文</button></th>
+            <th class="c-dur" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="duration" disabled>时长</button></th>
+            <th class="c-date" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="date" disabled>日期</button></th>
+            <th class="c-size" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="size" disabled>大小</button></th>
+            <th class="c-st" scope="col"><button type="button" class="ed-order-head" data-editor-sort-key="status" disabled>状态</button></th>
             <th class="c-act">操作</th>
           </tr>
         </thead>

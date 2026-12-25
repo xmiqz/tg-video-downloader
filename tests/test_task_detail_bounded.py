@@ -13,7 +13,8 @@ def setup():
             "items": [{"msg": i, "src": ("频道" if i % 2 else "评论"), "status": statuses[i % 5],
                        "name": f"项 {i:04}", "error": "A" if i % 3 == 1 else ""} for i in range(5000)]}
     deps = SimpleNamespace(load_task=lambda key: task if key == "t" else None,
-                           task_counts=lambda t: {"total": len(t["items"])})
+                           task_counts=lambda t: {"total": len(t["items"])},
+                           active_session=lambda key: None)
     return task, deps
 
 
@@ -73,3 +74,11 @@ def test_real_desktop_rpc_authorizes_and_pages(tmp_path, monkeypatch):
         assert paged.status_code == full.status_code == 200
         assert len(paged.content) * 30 < len(full.content)
         assert paged.json()["task"]["items"] == full.json()["task"]["items"][80:160]
+
+def test_detail_projects_current_active_flag_without_mutating_task():
+    task, deps = setup()
+    assert get_task("t", {}, deps=deps)["task"]["active"] is False
+    deps.active_session = lambda key: object() if key == "t" else None
+    assert get_task("t", {}, deps=deps)["task"]["active"] is True
+    assert "active" not in task
+    assert "active" not in get_task("t", deps=deps)["task"]

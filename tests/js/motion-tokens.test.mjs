@@ -86,11 +86,11 @@ test("tokens.css zeroes every motion token under reduced-motion", async () => {
   assert.match(rm, /--ease-spring-li:\s*linear(?:;|[^;\n]*;)/, "弹簧曲线未降级");
 });
 
-test("segmented thumb rides the spring token and stops under .still", async () => {
+test("segmented thumb stays on track and stops under .still", async () => {
   const css = await ownedRules(path.join(CSS, "ui.css"));
   assert.match(css, /\.u-seg-thumb\s*\{/, "缺少滑行拇指");
-  assert.match(css, /transition:\s*transform var\(--dur-md\) var\(--ease-spring-li\)/,
-    "拇指过渡必须走 --dur-md + --ease-spring-li");
+  assert.match(css, /transition:\s*transform var\(--dur-md\) var\(--ease-standard\)/,
+    "拇指过渡必须走 --dur-md + --ease-standard");
   assert.match(css, /\.still\s+\.u-seg-thumb\s*\{[^}]*transition:\s*none/,
     ".still（reduced-motion）下滑行必须停用");
 });

@@ -110,3 +110,28 @@ test("settings profile refresh rejects stale response after native manager close
   assert.deepEqual(rendered,[[]]);
   assert.match(src,/tg:smb_profiles_changed/);
 });
+
+test("SMB profile statuses use understandable labels in all three languages without exposing raw codes", async () => {
+  const { smbProfilePresentation }=await import("../../web/js/views/settings.js");
+  const states=["dfs_unsupported","flush_failed","read_failed","storage_error","encryption_failed","verified","unknown_private_code"];
+  for(const language of ["zh-CN","en","ja"]){
+    const rows=smbProfilePresentation(states.map(status=>({status,name:"fixture",checked:"invalid"})),language);
+    assert.equal(rows.length,states.length);
+    for(const row of rows){
+      assert.ok(row.label.length>0);
+      assert.doesNotMatch(row.label,/DFS|SHA-256|(?:^| )flush(?: |$)|unknown_private_code|vault/i);
+      assert.equal(row.time,"");
+    }
+    assert.equal(rows.at(-1).state,"unavailable");
+    assert.equal(rows[5].state,"verified");
+    assert.match(rows[0].label,language==="zh-CN"?/实际服务器/:language==="en"?/actual server/:/実際のサーバー/);
+  }
+});
+
+test("invalid saved profile rows and dates cannot break settings rendering", async () => {
+  const { smbProfilePresentation }=await import("../../web/js/views/settings.js");
+  const actual=smbProfilePresentation([null,undefined,42,[],{name:42,status:{},checked:"not a date"},{name:"NAS",status:"verified",checked:"2026-12-25T00:00:00Z"}],"en");
+  assert.equal(actual.length,2);
+  assert.deepEqual(actual[0],{state:"unavailable",name:"SMB",label:"Connection unavailable",time:""});
+  assert.equal(actual[1].state,"verified");assert.ok(actual[1].time);
+});

@@ -574,37 +574,44 @@ const SMB_STATUS = {
   auth_failed: ["认证失败", "Sign-in failed", "認証失敗"],
   permission: ["共享权限不足", "Permission denied", "権限不足"],
   path: ["共享或目录不存在", "Share or directory not found", "共有またはフォルダーが見つかりません"],
-  protocol: ["加密连接不可用", "Encrypted SMB unavailable", "暗号化接続を利用できません"],
-  timeout: ["超时 · 请核查清理", "Timed out · Check cleanup", "タイムアウト・削除を確認してください"],
+  protocol: ["无法建立安全连接，请检查服务器设置", "Secure connection unavailable. Check server settings.", "安全な接続ができません。サーバー設定を確認してください。"],
+  timeout: ["连接超时，请检查是否遗留测试文件", "Connection timed out. Check for leftover test files.", "接続がタイムアウトしました。テストファイルの残りを確認してください。"],
   mismatch: ["文件保存验证失败", "Could not confirm file saving", "ファイルの保存を確認できません"],
-  cleanup: ["删除未确认", "Deletion unconfirmed", "削除未確認"],
+  cleanup: ["无法确认测试文件已删除，请检查共享目录", "Could not confirm test file removal. Check the shared folder.", "テストファイルの削除を確認できません。共有フォルダーを確認してください。"],
   write_failed: ["写入未完成", "Write incomplete", "書き込み未完了"],
   create_failed: ["无法创建测试文件", "Cannot create test file", "テストファイルを作成できません"],
-  flush_failed: ["服务器未确认刷新", "Server did not confirm flush", "フラッシュ未確認"],
-  read_failed: ["回读失败", "Readback failed", "読み戻し失敗"],
-  dfs_unsupported: ["不跟随 DFS 重定向", "DFS referral not followed", "DFS リダイレクトは未対応"],
-  encryption_failed: ["SMB 会话未加密", "SMB session not encrypted", "SMB セッションが未暗号化"],
+  flush_failed: ["服务器未确认文件保存完成", "The server could not confirm file saving.", "サーバーがファイルの保存完了を確認できません。"],
+  read_failed: ["无法读取共享中的文件，请检查权限", "Could not read files from the share. Check permissions.", "共有先のファイルを読み取れません。アクセス権限を確認してください。"],
+  dfs_unsupported: ["无法直接访问此共享，请使用实际服务器和共享地址", "Cannot access this share directly. Use the actual server and share address.", "共有先に直接アクセスできません。実際のサーバーと共有アドレスを使用してください。"],
+  encryption_failed: ["不支持所需的安全连接，请检查 SMB 设置", "The required secure connection is unavailable. Check SMB settings.", "必要な安全な接続に対応していません。SMB 設定を確認してください。"],
   cancelled: ["验证已取消", "Verification cancelled", "確認をキャンセルしました"],
-  interrupted: ["验证中断 · 请核查清理", "Interrupted · Check cleanup", "中断・削除を確認してください"],
-  storage_error: ["无法读取本机加密存储", "Cannot read local vault", "ローカルの保管庫を読み込めません"],
+  interrupted: ["连接中断，请检查是否遗留测试文件", "Connection interrupted. Check for leftover test files.", "接続が中断されました。テストファイルの残りを確認してください。"],
+  storage_error: ["无法读取已保存的连接", "Could not read saved connections.", "保存済み接続を読み込めません。"],
   unavailable: ["连接不可用", "Connection unavailable", "接続できません"],
 };
 
-function renderSmbProfiles(rows) {
-  const lang = activeLanguage();
+export function smbProfilePresentation(rows, lang) {
   const i = lang === "ja" ? 2 : lang === "en" ? 1 : 0;
-  const items = Array.isArray(rows) ? rows : [];
+  return (Array.isArray(rows) ? rows : []).filter(row => row && typeof row === "object" && !Array.isArray(row)).map(row => {
+    const state = typeof row.status === "string" && Object.hasOwn(SMB_STATUS, row.status) ? row.status : "unavailable";
+    const date = (typeof row.checked === "string" || typeof row.checked === "number") && row.checked
+      ? new Date(row.checked) : null;
+    const time = date && Number.isFinite(date.getTime()) ? date.toLocaleString(lang) : "";
+    const name = typeof row.name === "string" && row.name.trim() ? row.name : "SMB";
+    return {state, name, label: SMB_STATUS[state][i], time};
+  });
+}
+
+function renderSmbProfiles(rows) {
+  const items = smbProfilePresentation(rows, activeLanguage());
   refs.storageList.hidden = !items.length;
-  refs.storageList.replaceChildren(...items.map(row => {
-    const state = Object.hasOwn(SMB_STATUS, row.status) ? row.status : "unavailable";
-    const time = row.checked ? new Date(row.checked).toLocaleString(lang) : "";
-    const name = String(row?.name || "SMB");
-    return el("li", { dataset: { state } }, [
+  refs.storageList.replaceChildren(...items.map(({state, name, label, time}) =>
+    el("li", { dataset: { state } }, [
       el("strong", { text: name }),
-      el("span", { text: SMB_STATUS[state][i] }),
+      el("span", { text: label }),
       el("small", { text: time }),
-    ]);
-  }));
+    ])
+  ));
 }
 
 let smbRefreshGeneration = 0;

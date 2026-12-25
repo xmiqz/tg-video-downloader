@@ -590,3 +590,17 @@ test("重绘舞台把数据流绑定到每项任务，与焦点无关", () => {
   assert.deepEqual(rows(), { left: "on" });
   api.destroy();
 });
+
+test("stable task snapshot retains the same rail button and changed rate updates it", () => {
+  const { host, api } = stageFixture();
+  api.update(scene());
+  const list = host.querySelector(".xian-stage-task-list");
+  const first = list.children[0];
+  api.update(scene());
+  assert.equal(list.children[0],first);
+  const next=scene();
+  next.tasks[0].phase="flood_wait";
+  api.update(next);
+  assert.ok(list.children.some(btn=>btn.getAttribute("data-phase")==="flood_wait"));
+  api.destroy();
+});

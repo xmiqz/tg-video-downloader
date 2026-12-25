@@ -77,9 +77,25 @@ Tasks, settings and sessions persist in `/data`, with downloads under `/data/dow
 | Organize filenames and folders | Preview suggested names before applying them; check the destination before starting and use the task editor to change it. |
 | Switch accounts or appearance | Manage Telegram accounts and set the interface language or appearance in **Settings**. Choose an account per task or leave it on automatic. |
 
+## 3.1 changes (release candidate)
+
+3.1 focuses on organizing and monitoring downloads across desktop, tablet, and phone. The following is the candidate scope, not a statement that final acceptance or stable release has been completed.
+
+- Task library and standalone task editor: lists and search/filter controls, pagination and cross-page selection, file details, sorting, and consistent controls across screen sizes.
+- Downloads: grouped per-task progress, independent sorting within groups, and direct navigation from recently active tasks.
+- Download overview (Stage): live source–task–destination information, account and storage status where available, and a setting to reduce visual effects.
+- New download: date and duration filters, naming preview and controls, default and custom-save destinations. Server-side and desktop storage are separate.
+- Presentation and sign-in: English, Simplified Chinese and Japanese; responsive shared navigation and consistent login/account-selection controls.
+
+The Windows desktop SMB path uses an explicitly selected ordinary SMB 3.1.1 share, with address confirmation and credentials entered in a trusted native dialog. The connection requires signing and encryption, and does not follow DFS referrals or downgrade to SMB1, anonymous or unprotected access. Saved connections belong to the Windows user; the intended destination and actual read-back must be verified. See the [SMB validation and release gates](docs/smb-runtime-gates.md).
+
+[3.1 candidate release notes](release-notes/v3.1.0-rc.1.en.md). Final release acceptance is incomplete; independent network/storage and real-device acceptance must not be inferred from candidate or fixture results. 3.1.1 duplicate/merge and media-processing features (including frame interpolation), and 3.2 new native platform clients and NAS application packages, are not included in this candidate.
+
+The RC introduces a redesigned task and download experience plus an optional Windows desktop SMB3 destination. In Settings, enter the server and share, confirm the address in the native dialog and connect. Select a saved share for a new download only when you intend to write to it. Removing a saved connection does not remove shared files. The stable Docker instructions above remain on the last stable release; use a separate test installation and an explicit RC tag for previews.
+
 ## Interface previews
 
-Fresh screenshots of the v3.0.2 task library in English, using synthetic task records.
+Historical screenshots of the v3.0.2 task library in English, using synthetic task records. These are not screenshots of the 3.1 candidate.
 
 <p align="center"><img src="docs/images/v3.0.2/desktop-downloads.png" width="900" alt="Desktop"></p>
 
@@ -123,7 +139,3 @@ See the [data, backup, and migration guide](docs/json-persistence.en.md).
 ## License and responsible use
 
 [MIT](LICENSE). Download only content you are authorized to access, and follow the [Telegram Terms of Service](https://telegram.org/tos) and applicable law.
-
-### 3.1 release candidate previews
-
-The RC introduces a redesigned task and download experience plus an optional Windows desktop SMB3 destination. In Settings, enter the server and share, confirm the address in the native dialog and connect. Select a saved share for a new download only when you intend to write to it. Removing a saved connection does not remove shared files. The stable Docker instructions below remain on the last stable release; use a separate test installation and an explicit RC tag for previews.

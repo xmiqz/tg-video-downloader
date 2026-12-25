@@ -756,7 +756,7 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
 .modal {
   width: min(560px, 92vw); max-height: 88vh; overflow-y: auto;
   border-radius: var(--r-xl); padding: 24px 26px;
-  animation: pop .45s var(--spring);
+  color: var(--color-text);
 }
 .modal-head { display: flex; justify-content: space-between; align-items: center; }
 .modal-head h3 { font-size: 17px; }
@@ -2217,7 +2217,8 @@ body.liquid .sheet { position: fixed; }
 }
 @media (prefers-reduced-motion: reduce) { .ed-rn-chevron { transition: none; } }
 
-#ed2-order{background:var(--raw-solid);color:var(--color-text);min-height:40px;border-radius:14px;padding:8px 12px;} #ed2-order option{background:var(--raw-solid);color:var(--color-text);}
+#ed2-order-field { background: var(--raw-solid); color: var(--color-text); min-height: 44px; border-radius: 14px; padding: 8px 12px; }
+#ed2-order-field option { background: var(--raw-solid); color: var(--color-text); }
 
 /* Localized editor: preserve full action/label and status at desktop widths.
    Narrow/mobile layout maintains its existing wrapping behavior. */
@@ -2260,10 +2261,73 @@ body.liquid .sheet { position: fixed; }
   .ed-table .c-date { width: 84px; }
   .ed-table .c-size { width: 64px; }
   .ed-table .c-st, :root[lang="ja"] .ed-table .c-st { width: 104px; }
-  .ed-table .c-act { width: 118px; }
+  .ed-table .c-act { width: 174px; }
   .ed-table thead th, .ed-row td { padding-inline: 6px; }
   .ed-table thead th { overflow-wrap: anywhere; }
   .ed-table .st-badge { white-space: nowrap; padding-inline: 5px; }
   .ed-row .mini-action { padding-inline: 5px; }
 }
 .ed-detail-text { overflow-wrap: anywhere; }
+
+/* Sort at the real column headers on tablet/desktop. The mobile cards have
+   no visible header, so their separate select keeps the exact same order. */
+.ed-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ed-order-head:disabled { cursor: default; opacity: 1; }
+.ed-order-head:not(:disabled)::after {
+  content: "↕";
+  flex: 0 0 auto;
+  color: var(--ink-mute);
+}
+.ed-order-head[data-order-direction="asc"]::after { content: "↑"; color: var(--color-primary-strong); }
+.ed-order-head[data-order-direction="desc"]::after { content: "↓"; color: var(--color-primary-strong); }
+.ed-order-head:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.ed-order-head:hover:not(:disabled) { color: var(--ink); }
+#ed2-order-reset[hidden] { display: none !important; }
+#ed2-order { display: none !important; }
+.ed-order-mobile[hidden] { display: none !important; }
+.ed-order-mobile { display: none; }
+.ed-row td.c-act { white-space: nowrap; }
+.ed-row td.c-act .mini-action {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+@media (min-width: 768px) {
+  .ed-row td.c-act { padding-inline: 5px; }
+  .ed-row td.c-act .mini-action { padding-inline: 5px; }
+}
+@media (min-width: 1024px) {
+  .ed-table .c-act { width: 190px; }
+}
+@media (max-width: 767.98px) {
+  #ed2-order-reset { display: none !important; }
+  .ed-order-mobile {
+    display: flex;
+    flex: 1 1 100%;
+    min-inline-size: 0;
+    align-items: center;
+    gap: 8px;
+  }
+  .ed-order-mobile label { flex: none; white-space: nowrap; }
+  #ed2-order-field { flex: 1 1 auto; min-inline-size: 0; max-inline-size: 100%; }
+  #ed2-order-direction { flex: 0 0 44px; min-inline-size: 44px; min-block-size: 44px; padding: 0; font-size: 18px; }
+  .ed-row td.c-act { flex-wrap: nowrap; }
+}

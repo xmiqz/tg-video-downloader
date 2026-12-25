@@ -59,7 +59,7 @@ jobs:
         shell: bash
         env:
           ENFORCE_COVERAGE: ${{ inputs.enforce_release_coverage }}
-          ENFORCE_CORE: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/3.0' && github.base_ref == 'main' }}
+          ENFORCE_CORE: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.base_ref == 'main' }}
         run: |
           set -euo pipefail
           options=()

@@ -2790,6 +2790,10 @@ class Api:
                 task = core.load_task(task_id)
                 if not task or task.get("id") != task_id or not task.get("folder"):
                     return {"ok": False, "scope": scope}
+                # SMB task folders are private local spools, not the remote share.
+                # Until the verified remote destination exposes capacity, report unknown.
+                if "smb_destination" in task:
+                    return {"ok": False, "scope": scope, "capacity_unknown": True}
                 root, error = self._resolve_runtime_folder(task["folder"], create=False)
                 if error or root is None or not root.is_dir():
                     return {"ok": False, "scope": scope}

@@ -39,6 +39,7 @@ export function recentDrawerTasks(rows, limit = 3) {
 
 export function mountDrawerRecent({ doc, list, note, read, select }) {
   let generation = 0;
+  let renderedSignature = null;
   const body = list.closest?.(".sh-side-body");
   const account = body?.querySelector(".sh-side-foot");
   const win = doc.defaultView;
@@ -83,6 +84,9 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
   }
 
   function render(tasks, unnamedIds) {
+    const signature = JSON.stringify([tasks, Array.from(unnamedIds)]);
+    if (signature === renderedSignature) { scheduleFit(); return; }
+    renderedSignature = signature;
     const rows = tasks.map(task => {
       const li = doc.createElement("li");
       const button = doc.createElement("button");
@@ -109,7 +113,7 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
       chevron.textContent = "›";
       chevron.setAttribute("aria-hidden", "true");
       button.append(title, detail, chevron);
-      button.addEventListener("click", () => select(task.id));
+      button.addEventListener("click", () => select(task.id, task.status === "下载中"));
       li.appendChild(button);
       return li;
     });
@@ -117,28 +121,34 @@ export function mountDrawerRecent({ doc, list, note, read, select }) {
     scheduleFit();
   }
 
+  function applySummaries(summaries) {
+    const tasks = recentDrawerTasks(summaries, MAX_RECENT);
+    const ids = new Set(tasks.map(task => task.id));
+    const unnamed = new Set();
+    for (const row of Array.isArray(summaries) ? summaries : []) {
+      if (!row || !ids.delete(row.id)) continue;
+      if (!String(row.channel_title || row.channel || "").trim()) unnamed.add(row.id);
+      if (!ids.size) break;
+    }
+    render(tasks, unnamed);
+    setNote(tasks.length ? null : "recentEmpty");
+  }
+
   return {
+    acceptSummaries: applySummaries,
     async open({ preserve = false } = {}) {
       const current = ++generation;
       const hasRows = Boolean(list.children.length);
       list.setAttribute("aria-busy", "true");
       if (!preserve || !hasRows) {
         list.replaceChildren();
+        renderedSignature = null;
         setNote("recentLoading");
       }
       try {
         const summaries = await read({ afterPending: preserve });
         if (current !== generation) return;
-        const tasks = recentDrawerTasks(summaries, MAX_RECENT);
-        const ids = new Set(tasks.map(task => task.id));
-        const unnamed = new Set();
-        for (const row of Array.isArray(summaries) ? summaries : []) {
-          if (!row || !ids.delete(row.id)) continue;
-          if (!String(row.channel_title || row.channel || "").trim()) unnamed.add(row.id);
-          if (!ids.size) break;
-        }
-        render(tasks, unnamed);
-        setNote(tasks.length ? null : "recentEmpty");
+        applySummaries(summaries);
       } catch {
         if (current !== generation) return;
         setNote("recentError");

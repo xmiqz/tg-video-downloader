@@ -125,3 +125,18 @@ for (const [locale, empty, complete] of [
     assert.equal(list.children[0].children[0].children[1].textContent, complete + " · 1/1 · 100%");
   });
 }
+
+test("recent navigation tells the router whether the task is currently downloading", async () => {
+  const list = node(), note = node(), selected = [];
+  const recent = mountDrawerRecent({
+    doc: { createElement: node }, list, note,
+    read: async () => [{id:"run", active:true}, {id:"done",total:1,finished:1}],
+    select: (...args) => selected.push(args),
+  });
+  await recent.open();
+  const row = list.children[0];
+  list.children.forEach(item => item.children[0].events.click());
+  assert.deepEqual(selected, [["run",true],["done",false]]);
+  await recent.open({preserve:true});
+  assert.equal(list.children[0],row, "unchanged summaries must not replace existing rows");
+});

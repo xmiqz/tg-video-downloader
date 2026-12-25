@@ -4,17 +4,42 @@ on:
   push:
     branches:
       - main
-      - release/3.0
+      - "release/**"
   pull_request:
     branches:
       - main
-      - release/3.0
+      - "release/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  dependency-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and scan all locked Python dependency versions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_dependency_security_gate.py
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/dependency_security_gate.py --root . --source-sha "$GITHUB_SHA" --report "$RUNNER_TEMP/dependency-security.json"
+      - name: Keep dependency scan evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-security.json
+          if-no-files-found: error
+          retention-days: 30
+
   tests:
     strategy:
       fail-fast: false

@@ -257,7 +257,9 @@ html body .u-seg {
   box-shadow: var(--tvg-glass-nav-top-hi);
 }
 
-html body .u-seg-thumb {
+html body .u-seg-thumb,
+html body .seg-thumb,
+html body .u-seg[data-selection-lens="inline"] .u-seg-item[aria-checked="true"] {
   box-sizing: border-box;
   border: var(--line-1) solid transparent;
   background:
@@ -268,8 +270,7 @@ html body .u-seg-thumb {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .42),
     inset 0 0 0 1px rgba(255, 255, 255, .12),
-    0 0 0 1px color-mix(in srgb, var(--color-primary) 58%, var(--color-border-strong)),
-    0 3px 10px rgba(0, 0, 0, .16);
+    inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 58%, var(--color-border-strong));
 }
 
 html body .u-seg-item.is-active {
@@ -307,24 +308,13 @@ html body .seg-thumb {
   z-index: 0;
   width: 0;
   height: 0;
-  box-sizing: border-box;
-  border: var(--line-1) solid transparent;
   border-radius: var(--radius-pill);
-  background:
-    var(--tvg-thumb-bg) padding-box,
-    var(--tvg-thumb-frame) border-box;
-  -webkit-backdrop-filter: blur(3px) saturate(140%);
-  backdrop-filter: blur(3px) saturate(140%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .42),
-    inset 0 0 0 1px rgba(255, 255, 255, .12),
-    0 3px 10px rgba(0, 0, 0, .16);
   pointer-events: none;
   opacity: 0;
   transition:
-    transform var(--dur-md) var(--ease-spring-li),
-    width var(--dur-md) var(--ease-spring-li),
-    height var(--dur-md) var(--ease-spring-li),
+    transform var(--dur-md) var(--ease-standard),
+    width var(--dur-md) var(--ease-standard),
+    height var(--dur-md) var(--ease-standard),
     opacity var(--dur-sm) var(--ease-standard);
 }
 
@@ -1452,5 +1442,57 @@ html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="
   html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="on"] .xian-stage-card {
     /* Protect the compact file names on dark details in a bright image. */
     background: rgba(248, 247, 242, .48) !important;
+  }
+}
+
+/* One optical surface for #sh-side. Layout breakpoints only change geometry
+   and reveal. Dark is smoke-blue, between the previous white rail and drawer. */
+html body #sh-root #sh-side.sh-side {
+  --nav-surface-bg: linear-gradient(155deg, rgb(86 102 130 / .46),
+    rgb(44 56 79 / .36) 61%, rgb(47 60 85 / .46));
+  --nav-surface-filter: blur(12px) saturate(138%);
+  --nav-surface-solid: #28344c;
+  --nav-surface-rim: rgb(228 238 255 / .21);
+  background: var(--nav-surface-bg) !important;
+  -webkit-backdrop-filter: var(--nav-surface-filter) !important;
+  backdrop-filter: var(--nav-surface-filter) !important;
+  border-color: var(--nav-surface-rim) !important;
+  box-shadow: var(--tvg-glass-nav-shadow), inset 0 1px 0 rgb(253 255 255 / .21) !important;
+}
+html[data-theme="light"] body #sh-root #sh-side.sh-side,
+html.liquid[data-lum="bright"] body #sh-root #sh-side.sh-side {
+  --nav-surface-bg: linear-gradient(155deg, rgb(247 251 255 / .77),
+    rgb(226 237 251 / .58) 61%, rgb(232 242 253 / .68));
+  --nav-surface-solid: #e8f0fa;
+  --nav-surface-rim: rgb(77 109 150 / .24);
+}
+html[data-theme="wallpaper"] body #sh-root #sh-side.sh-side {
+  --nav-surface-bg: linear-gradient(155deg, rgb(209 228 253 / .09), transparent 62%),
+    rgb(var(--wp-local-rgb, 31 43 62) / max(.56, var(--wp-local-alpha, .60)));
+  --nav-surface-filter: blur(8px) saturate(133%);
+}
+html[data-theme="wallpaper"][data-lum="bright"] body #sh-root #sh-side.sh-side {
+  --nav-surface-bg: linear-gradient(155deg, rgb(246 251 255 / .12), transparent 58%),
+    color-mix(in srgb, color-mix(in srgb, rgb(var(--wp-local-rgb, 241 246 252)) 30%, #b2c3da 70%) 64%, transparent);
+  --nav-surface-solid: #dce7f4;
+  --nav-surface-rim: rgb(230 243 255 / .40);
+}
+/* One blur, no separately sampled bright strip at the edge. */
+#sh-side.sh-side .sh-drawer-optics { display: none; }
+
+html body #sh-root[data-v22-nofrost] #sh-side.sh-side {
+  --nav-surface-bg: var(--nav-surface-solid);
+  --nav-surface-filter: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html body #sh-root #sh-side.sh-side {
+    --nav-surface-bg: var(--nav-surface-solid);
+    --nav-surface-filter: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html body #sh-root #sh-side.sh-side {
+    --nav-surface-bg: var(--nav-surface-solid);
+    --nav-surface-filter: none;
   }
 }

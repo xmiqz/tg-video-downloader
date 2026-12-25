@@ -40,7 +40,7 @@ import {
 } from "../ui/index.js";
 import { t, activeLanguage } from "../i18n.js";
 import { activeText as tr, activeCount, activePhaseDetail } from "../active-locale.js";
-import { activeGroupOrder } from "./active-group-order.js";
+import { activeGroupOrder, activeListOrderModes, activeListOrderCopy } from "./active-group-order.js";
 import { stageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
@@ -239,16 +239,21 @@ export function stageSourceRows(states, accounts) {
       if (!item) continue;
       const id = item.acct && item.acct !== "auto" ? String(item.acct) : "";
       if (!byId.has(id)) byId.set(id, {id, name: id ? "小号" : "未分派", scopes: [], taskCount: 0, liveCount: 0});
-      if (!observations.has(id)) observations.set(id, {scopes: new Set(), tasks: new Set(), liveCount: 0});
+      if (!observations.has(id)) observations.set(id, {scopes: new Set(), tasks: new Set(), liveCount: 0, fileDcs: new Set(), fileDcUnknown: false});
       const o = observations.get(id);
       if (scopeNames[item.src]) o.scopes.add(scopeNames[item.src]);
       if (task.task_id) o.tasks.add(task.task_id);
-      if (item.status === "下载中") o.liveCount++;
+      if (item.status === "下载中") {
+        o.liveCount++;
+        if (Number.isSafeInteger(item.file_dc) && item.file_dc > 0) o.fileDcs.add(item.file_dc);
+        else o.fileDcUnknown = true;
+      }
     }
   }
   return [...byId].map(([id,a]) => {
     const o = observations.get(id);
-    return o ? {...a, scopes: [...o.scopes], taskCount: o.tasks.size, liveCount: o.liveCount} : a;
+    return o ? {...a, scopes: [...o.scopes], taskCount: o.tasks.size, liveCount: o.liveCount,
+      fileDcs: [...o.fileDcs].sort((x, y) => x - y), fileDcUnknown: o.fileDcUnknown} : a;
   });
 }
 
@@ -797,6 +802,7 @@ export function onEnter() {
     stageApi.setLayout(stageLayoutFor());
     applyStageFx(false);
   }
+  syncActiveOrderControl();
   bindEvents();
   startPoll();
   // 首进补拉 + 账号数据源初拉（T52 账号限速提示/组头选号数据）
@@ -804,7 +810,14 @@ export function onEnter() {
   if (!acctTried) loadAccounts();
 }
 
+export function onLanguageChange() {
+  if (!refs) return;
+  syncActiveOrderControl();
+  reorderActiveList();
+}
+
 export function onLeave() {
+  pendingRecentJump = null;
   // ①停轮询（clearTimeout + 停拍标志；在途 pollOnce 由 stopped 门自行收敛）
   pollStopped = true;
   if (stageFxResizeTimer) { clearTimeout(stageFxResizeTimer); stageFxResizeTimer = 0; }
@@ -932,7 +945,7 @@ function buildDom() {
   const sub = el("p", { class: "ac-sub", text: tr("实时监控所有下载进度，点击任意任务查看消息详情") }); // index.html:135
   // 2.1 空态页头口径（index.html head-actions 静态提示）：无任务只显提示，
   // 选择/全选隐藏（hidden 初始即藏，refreshActive 按数据翻显）。
-  const bulkHint = el("span", { class: "ac-sub", text: tr("勾选卡片可批量操作") });
+  const bulkHint = el("span", { class: "ac-sub", role: "status" });
   const selectBtn = el("button", {
     class: "u-btn u-btn--ghost ac-select-btn", type: "button",
     text: tr("选择"), "aria-pressed": "false", hidden: true, onclick: toggleSelectMode,
@@ -946,7 +959,6 @@ function buildDom() {
       el("h2", { text: tr("下载中") }),
       sub,
     ]),
-    el("div", { class: "ac-head-actions" }, [bulkHint, selAllBtn, selectBtn]),
   ]));
 
   // —— 断网 banner（行为需求 §6：navigator.onLine + RPC 异常可见）——
@@ -1064,7 +1076,19 @@ function buildDom() {
     }),
   ]);
 
-  root.append(offlineBar, hintBar, overview, bulkBar, fetchBar, ptrBar, list, empty);
+  // One presentation-only order for the download list, applied independently inside each group.
+  const listOrder = el("select", { class: "u-btn u-btn--ghost u-btn--md ac-list-order", id: "ac-list-order" },
+    activeListOrderModes.map(mode => el("option", { value: mode })));
+  syncActiveOrderControl(listOrder);
+  listOrder.addEventListener("change", () => {
+    activeOrderMode = activeListOrderModes.includes(listOrder.value) ? listOrder.value : "original";
+    listOrder.value = activeOrderMode;
+    reorderActiveList();
+  });
+  const listSelect = el("div", { class: "ac-list-select", hidden: true }, [
+    bulkHint, el("div", { class: "ac-list-select-tools" }, [listOrder, selAllBtn, selectBtn]),
+  ]);
+  root.append(offlineBar, hintBar, overview, fetchBar, ptrBar, listSelect, bulkBar, list, empty);
 
   // —— 选择控制器 + 底部动作条（手机悬浮；与桌面条解耦联动）——
   sel = createSelectionController({
@@ -1103,17 +1127,19 @@ function buildDom() {
     ],
     onAction: function (key) {
       if (key !== "ok") return;
-      doBulk(overlayRemoveAction());
+      const keys = pendingRemoveKeys;
+      pendingRemoveKeys = [];
+      if (keys.length) doBulk("remove", keys);
     },
   });
   document.body.append(overlayRemove.el);
   // 弹层正文按 confirm 原文换行渲染（white-space:pre-line 承接 \n）
   pendingAbortTid = "";
-  pendingBulkAction = "";
+  pendingRemoveKeys = [];
 
   refs = {
-    root: root, sub: sub, bulkHint: bulkHint,
-    selectBtn: selectBtn, selAllBtn: selAllBtn,
+    root: root, sub: sub, bulkHint: bulkHint, listSelect,
+    selectBtn: selectBtn, selAllBtn: selAllBtn, listOrder: listOrder,
     offlineBar: offlineBar, hintBar: hintBar, hintTextEl: hintTextEl,
     overview: overview, prog: prog, stagePanel: stagePanel, stageHost: stageHost,
     bandPhase: bandPhase, bandCountdown: bandCountdown, bandCounts: bandCounts,
@@ -1126,7 +1152,7 @@ function buildDom() {
   // T66 舞台实例：只由 refreshStage 喂帧；onTaskSelect 切主任务（不跳页）
   try {
     stageApi = createStage(stageHost, Object.assign(stageLayoutFor(), {
-      doc: document, win: window, onTaskSelect: selectStageTask, routeMap: true, relay: true,
+      doc: document, win: window, onTaskSelect: selectStageTask, onTaskListJump: jumpToActiveGroup, routeMap: true, relay: true,
       relayEffects: !stageEffectsReduced(stageViewportProfile(window.innerWidth)),
     }));
   } catch (e) {
@@ -1212,6 +1238,17 @@ function refreshStage() {
 }
 
 // 保存位置剩余空间：30s 节流；读不到就不显示（不阻塞刷新主链、不弹错）。
+export function normalizeStageDiskInfo(info) {
+  const a = info?.ok === true && info.scope === "task";
+  const unknown = info?.scope === "task" && info.capacity_unknown === true;
+  const metric = k => a && typeof info[k] === "number" && Number.isFinite(info[k]) && info[k] >= 0 ? info[k] : null;
+  return {
+    scope: "task", available: unknown ? null : a, free: metric("free"), total: metric("total"), used: metric("used"),
+    writable: a && typeof info.writable === "boolean" ? info.writable : null,
+    writeBps: metric("write_bps"), simulated: a && info.simulated === true,
+  };
+}
+
 async function refreshDiskSpace(taskId) {
   const key = String(taskId || "");
   if (key !== stageDiskKey) {
@@ -1227,13 +1264,7 @@ async function refreshDiskSpace(taskId) {
   let value;
   try {
     const info = await window.pywebview.api.disk_space(key);
-    const a = info && info.ok === true && info.scope === "task";
-    const metric = k => a && typeof info[k] === "number" && Number.isFinite(info[k]) && info[k] >= 0 ? info[k] : null;
-    value = {
-      scope: "task", available: a === true, free: metric("free"), total: metric("total"), used: metric("used"),
-      writable: a && typeof info.writable === "boolean" ? info.writable : null,
-      writeBps: metric("write_bps"), simulated: a && info.simulated === true,
-    };
+    value = normalizeStageDiskInfo(info);
   } catch (e) {
     value = { scope: "task", available: null };
   }
@@ -1362,17 +1393,18 @@ async function refreshActive(snapshotStates) {
     // 2.1 空态页头口径：选择/全选隐藏，只显静态提示
     refs.selectBtn.hidden = true;
     refs.selAllBtn.hidden = true;
-    refs.bulkHint.hidden = false;
+    refs.listSelect.hidden = true;
     refs.sub.textContent = tr("实时监控所有下载进度，点击任意任务查看消息详情");
     clearGroups();
     syncSelUI(sel.state);
+    pendingRecentJump = null;
     return;
   }
   refs.empty.hidden = true;
   refs.overview.hidden = false;
   // 全选入口仅由 syncSelUI 按当前选择状态显示。
   refs.selectBtn.hidden = false;
-  refs.bulkHint.hidden = true;
+  refs.listSelect.hidden = false;
 
   // 总览（app.js:1123-1157）；T64 读数走 620ms 四段缓出滚动
   const a = overviewAggregate(states);
@@ -1396,6 +1428,7 @@ async function refreshActive(snapshotStates) {
   // 组/卡增量（app.js:1165-1166 syncActiveList）
   syncGroups(states);
   syncSelUI(sel.state);
+  resolveRecentJump();
 }
 
 // 对账（app.js:1354-1386 reconcilePendingOps + 空态路径覆盖）
@@ -1472,16 +1505,8 @@ function syncGroups(states) {
       node.remove();
     }
   }
-  // 选择 keys 全集（全选数学；selection 独立于 keys——toggle 未知键仍可切）
-  const keys = [];
-  for (let i = 0; i < states.length; i++) {
-    const s = states[i] || {};
-    const items = Array.isArray(s.items) ? s.items : [];
-    for (let j = 0; j < items.length; j++) {
-      keys.push(cardKeyOf(s.task_id, items[j].src, items[j].mid));
-    }
-  }
-  selectionSetKeys(keys);
+  const { groups, actions } = buildActiveSelectionIndex(states);
+  selectionSetKeys(Array.from(actions.keys()), groups, actions);
 }
 
 function groupByGid(gid) {
@@ -1495,19 +1520,63 @@ export function groupSelectionState(keys, selected) {
 }
 
 function groupKeys(group) {
-  return Array.from(group.querySelectorAll(".ac-card"), card => card.dataset.ck);
+  return Array.from(selGroupKeys.get(String(group.dataset.gid)) || []);
 }
 
-const groupSortMode = new Map();
-const activeSortModes = ["original", "name-asc", "name-desc", "date-asc", "date-desc", "size-asc", "size-desc"];
-function activeSortCopy() {
-  const locale = String(activeLanguage()).split("-")[0];
-  return ({
-    zh: ["组内排序", "原顺序", "文件名 ↑", "文件名 ↓", "消息日期 ↑", "消息日期 ↓", "文件大小 ↑", "文件大小 ↓"],
-    ja: ["グループ内の並べ替え", "元の順序", "ファイル名 ↑", "ファイル名 ↓", "メッセージ日付 ↑", "メッセージ日付 ↓", "ファイルサイズ ↑", "ファイルサイズ ↓"],
-    en: ["Sort videos in group", "Original order", "File name ↑", "File name ↓", "Message date ↑", "Message date ↓", "File size ↑", "File size ↓"],
-  })[locale] || ["Sort videos in group", "Original order", "File name ↑", "File name ↓", "Message date ↑", "Message date ↓", "File size ↑", "File size ↓"];
+let activeOrderMode = "original";
+function syncActiveOrderControl(control = refs?.listOrder) {
+  if (!control) return;
+  const locale = activeLanguage();
+  if (control.dataset.locale !== locale) {
+    const [label, ...options] = activeListOrderCopy(locale);
+    control.setAttribute("aria-label", label);
+    control.title = label;
+    Array.from(control.options).forEach((option, index) => { option.textContent = options[index]; });
+    control.dataset.locale = locale;
+  }
+  control.value = activeOrderMode;
 }
+function reorderActiveList() {
+  if (!refs) return;
+  // Use the same snapshot and keyed cards; no RPC, job reordering or selection reset.
+  for (const state of lastStates) {
+    if (!state) continue;
+    const body = groupByGid(String(state.task_id))?.querySelector(".ac-gbody");
+    if (body) syncCards(body, state);
+  }
+  syncSelUI(sel?.state);
+}
+let pendingRecentJump = null;
+function resolveRecentJump() {
+  const pending = pendingRecentJump;
+  pendingRecentJump = null;
+  if (pending?.isCurrent()) jumpToActiveGroup(pending.gid, true);
+}
+export function requestRecentTaskJump(gid, isCurrent) {
+  if (!isCurrent()) return;
+  if (refs?.list && groupByGid(gid) && !refreshBusy) {
+    jumpToActiveGroup(gid, true);
+    return;
+  }
+  pendingRecentJump = { gid, isCurrent };
+  if (!refreshBusy) void refreshActive();
+}
+function jumpToActiveGroup(gid, explicitRecent = false) {
+  const group = refs?.list && groupByGid(gid);
+  if (!group) return;
+  collapsedGroups.delete(gid);
+  applyGroupFold(group);
+  const head = group.querySelector(".ac-group-head");
+  if (!head) return;
+  head.setAttribute("tabindex","-1");
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    || document.querySelector("#sh-root")?.getAttribute("data-v22-rm") === "on";
+  // This direct user navigation is intentional; the scroll guard must not undo it.
+  if (explicitRecent === true) window.__t8ScrollGuard?.guard.noteReader(window.performance.now());
+  head.scrollIntoView({block:"start",inline:"nearest",behavior:explicitRecent === true || reduced?"instant":"smooth"});
+  head.focus({preventScroll:true});
+}
+
 function buildGroup(gid) {
   const groupCheck = el("button", {
     class: "ac-group-check", type: "button", role: "checkbox",
@@ -1542,22 +1611,6 @@ function buildGroup(gid) {
     onclick: function (ev) { ev.stopPropagation(); groupPauseToggle(gid, gPause); },
   });
   const gBody = el("div", { class: "ac-gbody" });
-  const [sortLabel, ...sortOptions] = activeSortCopy();
-  const gSort = el("select", { class: "u-btn u-btn--ghost u-btn--md ac-group-sort", "aria-label": sortLabel, title: sortLabel },
-    activeSortModes.map((mode, index) => el("option", { value: mode, text: sortOptions[index] })));
-  gSort.value = groupSortMode.get(gid) || "original";
-  gSort.addEventListener("click", ev => ev.stopPropagation());
-  gSort.addEventListener("change", ev => {
-    ev.stopPropagation();
-    const mode = activeSortModes.includes(gSort.value) ? gSort.value : "original";
-    groupSortMode.delete(gid);
-    if (mode !== "original") {
-      groupSortMode.set(gid, mode);
-      if (groupSortMode.size > 128) groupSortMode.delete(groupSortMode.keys().next().value);
-    }
-    const live = findGroupState(gid);
-    if (live) syncCards(gBody, live);
-  });
   // 「任务 N」只作计数标签（组折叠入口在 gToggle；旧按钮的开关目标并不在 DOM 里）。
   const gFold = el("span", { class: "ac-gfold", text: "任务 0" });
   const g = el("div", { class: "ac-group", dataset: { gid: gid } }, [
@@ -1578,7 +1631,7 @@ function buildGroup(gid) {
       gToggle,
       el("div", { class: "ac-stream-toolbar" }, [
         el("div", { class: "ac-stream-controls", role: "group", "aria-label": tr("任务操作") }, [
-          gSort, el("div", { class: "ac-acct", dataset: { acctTid: gid } }), gPause, gAbort,
+          el("div", { class: "ac-acct", dataset: { acctTid: gid } }), gPause, gAbort,
         ]),
       ]),
     ]),
@@ -1698,8 +1751,7 @@ function updateGroupPhaseEl(g, phase, text, index, total) {
 
 function syncCards(body, s) {
   const backend = Array.isArray(s.items) ? s.items : [];
-  const gid = String(s.task_id);
-  const items = activeGroupOrder(backend, groupSortMode.get(gid), activeLanguage());
+  const items = activeGroupOrder(backend, activeOrderMode, activeLanguage());
   const prior = new Map(Array.from(body.querySelectorAll(".ac-card"), card => [card.dataset.ck, card]));
   const live = new Set();
   const ordered = [];
@@ -2085,9 +2137,36 @@ function syncHintUI() {
 // 同步维护，渲染层读镜像（selSelected）零额外快照开销。
 let selSelected = new Set();
 let selAllKeys = [];
+let selGroupKeys = new Map();
+let activeSelectionActions = new Map();
 
-function selectionSetKeys(keys) {
+export function buildActiveSelectionIndex(states) {
+  const groups = new Map(), actions = new Map();
+  for (const state of states || []) {
+    if (state?.task_id == null) continue;
+    const gid = String(state.task_id);
+    if (!groups.has(gid)) groups.set(gid, new Set());
+    for (const item of Array.isArray(state.items) ? state.items : []) {
+      if (!item || item.mid == null) continue;
+      const available = itemButtonsFor(item.status);
+      if (!available.length) continue;
+      const key = cardKeyOf(gid, item.src, item.mid);
+      groups.get(gid).add(key);
+      actions.set(key, available);
+    }
+  }
+  return { groups, actions };
+}
+
+// Confirmation can only submit the original keys that remain selected and actionable.
+export function eligibleBulkKeys(candidates, selected, actions, action) {
+  return Array.from(new Set(candidates)).filter(key => selected.has(key) && actions.get(key)?.includes(action));
+}
+
+function selectionSetKeys(keys, groups = new Map(), actions = new Map()) {
   if (!sel) return;
+  selGroupKeys = groups;
+  activeSelectionActions = actions;
   sel.setKeys(keys);
   selAllKeys = keys.slice();
   if (sel.state.active && selSelected.size) {
@@ -2125,12 +2204,12 @@ function toggleSelectMode() {
 
 }
 function selectAllToggle() {
-  if (!sel) return;
+  if (!sel?.state.active || sel.state.total === 0) return;
   const s = sel.state;
   wrapSelectAll(!s.all);
 }
 function toggleSelOne(ck) {
-  if (!sel || !sel.state.active) return;
+  if (!sel?.state.active || !activeSelectionActions.has(ck)) return;
   wrapSelToggle(ck);
 }
 
@@ -2142,6 +2221,14 @@ function syncSelUI(s) {
   if (!active) selSelected.clear();   // exit/非选择态归零（防下次 enter 残留旧勾选）
   const count = active ? selSelected.size : 0;
   const anySel = active && count > 0;
+  const groups = new Set(Array.from(selSelected, key => parseCardKey(key)?.tid).filter(Boolean));
+  const lang = activeLanguage();
+  const summary = active
+    ? lang === "en" ? `${groups.size} tasks · ${count} videos selected`
+      : lang === "ja" ? `${groups.size} 件のタスク・${count} 本を選択中`
+      : `已选 ${groups.size} 个任务 · ${count} 条视频`
+    : lang === "en" ? "Download list" : lang === "ja" ? "ダウンロード一覧" : "下载列表";
+  setTextSafely(refs.bulkHint, summary);
   // 桌面条（app.js:1160-1163 hidden=size===0）
   refs.bulkBar.hidden = !anySel;
   setTextSafely(refs.bulkCount, selCountText(count, activeLanguage()));
@@ -2149,7 +2236,7 @@ function syncSelUI(s) {
 
   // 动作可用门（消费 selection.can()；exit 恒禁）
   for (const key of ["resume", "pause", "skip", "remove"]) {
-    const ok = sel.can(key);
+    const ok = sel.can(key) && Array.from(selSelected).some(ck => activeSelectionActions.get(ck)?.includes(key));
     const b = refs.bulkBtns[key];
     if (b) b.disabled = !ok;
   }
@@ -2187,7 +2274,8 @@ function syncSelUI(s) {
       cb.setAttribute("aria-checked", on ? "true" : "false");
       const mark = cb.querySelector(".ac-cbox-mark");
       if (mark && mark.textContent !== (on ? "✓" : "")) mark.textContent = on ? "✓" : "";
-      cb.tabIndex = active ? "0" : "-1";
+      cb.disabled = !activeSelectionActions.has(c.getAttribute("data-ck"));
+      cb.tabIndex = active && !cb.disabled ? 0 : -1;
     }
   }
 }
@@ -2250,30 +2338,26 @@ function itemButtonNodes(ck, action) {
 }
 
 // 批量入口（桌面条/底部条共用；remove 走确认弹层）
-let pendingBulkAction = "";
+let pendingRemoveKeys = [];
 function onBulkAction(action) {
-  if (!sel || !sel.state.active || sel.state.count === 0) return;
+  if (!sel?.state.active || sel.state.count === 0) return;
   if (action === "remove") {
-    pendingBulkAction = "remove";
+    pendingRemoveKeys = eligibleBulkKeys(selSelected, selSelected, activeSelectionActions, action);
+    if (!pendingRemoveKeys.length) return;
     const body = overlayRemove.el.querySelector(".u-overlay-body");
-    if (body) body.textContent = removeConfirmText(sel.state.count); // 逐字（含句号）
+    if (body) body.textContent = removeConfirmText(pendingRemoveKeys.length);
     overlayRemove.open();
     return;
   }
   doBulk(action);
 }
 
-function overlayRemoveAction() {
-  const a = pendingBulkAction;
-  pendingBulkAction = "";
-  return a || "";
-}
-
-function doBulk(action) {
-  if (!sel || !sel.state.active || sel.state.count === 0) return;
+function doBulk(action, candidates = selSelected) {
+  if (!sel?.state.active || sel.state.count === 0) return;
   const key = "bulk:" + action;
-  if (pendingOps.has(key)) return;                      // app.js:1560
-  const selKeys = Array.from(selSelected);
+  if (pendingOps.has(key)) return;
+  const selKeys = eligibleBulkKeys(candidates, selSelected, activeSelectionActions, action);
+  if (!selKeys.length) return;
   const nodes = refs.bulkBtns[action] ? [refs.bulkBtns[action]] : [];
   pendingOps.pend(key, {
     label: busyLabelFor(action), node: nodes,

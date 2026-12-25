@@ -40,3 +40,22 @@ def test_focused_stage_storage_never_falls_back_or_creates_a_folder(tmp_path, mo
     for key in ("missing", "outside", "unknown", "", 1):
         assert app.disk_space(key) == {"ok": False, "scope": "task"}
     assert not missing.exists()
+
+
+def test_smb_stage_never_reports_local_spool_capacity(tmp_path, monkeypatch):
+    spool = tmp_path / "private_spool"
+    spool.mkdir()
+    app = object.__new__(Api)
+    app.runtime_mode = "desktop"
+    app.cfg = {}
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("SMB stage must not inspect local spool or open remote share")
+
+    monkeypatch.setattr(app, "_resolve_runtime_folder", unexpected)
+    monkeypatch.setattr(gui.shutil, "disk_usage", unexpected)
+    for destination in ({"kind": "smb", "id": "saved", "subdir": "media"}, None):
+        monkeypatch.setattr(gui.core, "load_task", lambda key: {
+            "id": key, "folder": str(spool), "smb_destination": destination,
+        })
+        assert app.disk_space("smb-task") == {"ok": False, "scope": "task", "capacity_unknown": True}

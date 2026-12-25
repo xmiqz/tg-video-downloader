@@ -25,3 +25,14 @@ export function activeGroupOrder(rows, mode, language = "zh-CN") {
     return sign * order || a.index - b.index;
   }).map(entry => entry.row);
 }
+// The single list-title selector supplies this same mode to each group.
+export const activeListOrderModes = Object.freeze(["original", "name-asc", "name-desc", "date-asc", "date-desc", "size-asc", "size-desc"]);
+export function activeListOrderCopy(language = "zh-CN") {
+  const locale = String(language).split("-")[0];
+  const labels = {
+    zh: ["组内排序", "原顺序", "文件名（升序）", "文件名（降序）", "消息日期（最早）", "消息日期（最新）", "文件大小（最小）", "文件大小（最大）"],
+    en: ["Sort videos within groups", "Original order", "Filename (A–Z)", "Filename (Z–A)", "Message date (oldest)", "Message date (newest)", "File size (smallest)", "File size (largest)"],
+    ja: ["グループ内の並べ替え", "元の順序", "ファイル名（昇順）", "ファイル名（降順）", "メッセージ日付（古い順）", "メッセージ日付（新しい順）", "ファイルサイズ（小さい順）", "ファイルサイズ（大きい順）"],
+  };
+  return labels[locale] || labels.en;
+}

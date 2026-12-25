@@ -1333,6 +1333,12 @@ class Monitor:
             if m.date:
                 e["date"] = f"{m.date:%Y-%m-%d %H:%M}"
             e["text"] = getattr(m, "message", "") or ""
+            # Public Document metadata only; never infer the network endpoint.
+            dc = getattr(getattr(m, "document", None), "dc_id", None)
+            if type(dc) is int and 0 < dc <= 2**53 - 1:
+                e["file_dc"] = dc
+            else:
+                e.pop("file_dc", None)
 
     async def set_fetch(self, done, total, note="", fetching=True):
         async with self.lock:
@@ -1621,6 +1627,7 @@ class Monitor:
                     "retry_max": int(e.get("retry_max", 0) or 0),
                     # T51 纯增 1 键：本条下载账号（默认 main）
                     "acct": e.get("acct", ACCT_MAIN),
+                    **({"file_dc": e["file_dc"]} if "file_dc" in e else {}),
                     # text（消息原文）不随每秒轮询返回，前端展开时按需取
                 }
                 for e in self.entries

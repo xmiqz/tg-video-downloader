@@ -901,16 +901,7 @@ html.liquid .ev-move-mask {
   flex: none;
 }
 .sh-drawer .sh-drawer-foot .sh-nav-item { border-radius: 999px; }
-.sh-drawer .sh-drawer-foot [data-nav="new"] {
-  color: #fff;
-  font-weight: 650;
-  padding-inline: 15px;
-  background: linear-gradient(155deg, #0869c1, #0754a4);
-  border: 1px solid rgba(214, 239, 255, .23);
-  box-shadow: inset 0 1px 0 rgba(230, 248, 255, .16), 0 4px 14px rgba(0, 52, 120, .24);
-}
-.sh-drawer .sh-drawer-foot [data-nav="new"]:hover,
-.sh-drawer .sh-drawer-foot [data-nav="new"].is-active { color: #fff; background: #0754a4; }
+.sh-drawer .sh-drawer-foot .sh-new-task { padding-inline: 15px; }
 .sh-drawer .sh-drawer-foot [data-nav="settings"] {
   display: grid;
   place-items: center;
@@ -1455,15 +1446,6 @@ html.app-hidden * { animation-play-state: paused !important; }
     margin-top: 4px;
   }
   .sh-side .sh-side-actions .sh-nav-item { min-height: 44px; border-radius: 999px; padding: 0; }
-  .sh-side .sh-side-actions [data-nav="new"] {
-    display: flex;
-    justify-content: center;
-    gap: 7px;
-    background: linear-gradient(155deg, #086bbd, #07549b);
-    color: #fff;
-    font-weight: 650;
-  }
-  .sh-side .sh-side-actions [data-nav="new"]:hover { background: #095ca8; color: #fff; }
   .sh-side .sh-side-actions [data-nav="settings"] {
     grid-template-columns: 1fr;
     background: var(--nav-item-hover);
@@ -1627,43 +1609,9 @@ html.app-hidden * { animation-play-state: paused !important; }
 .sh-drawer-task-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-drawer-task-list > li[hidden] { display: none; }
 
-/* Keep the dark tablet rail continuous when it reopens, without changing
- * light/wallpaper material or layering blur over the backdrop. */
-@media (min-width: 640px) and (max-width: 1023.98px) and (prefers-reduced-transparency: no-preference) {
-  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    :root:is([data-theme="dark"], :not([data-theme])) #sh-root[data-shell-form="rail"]:not([data-v22-nofrost]) .sh-side {
-      position: relative;
-    }
-    :root:is([data-theme="dark"], :not([data-theme])) #sh-root[data-shell-form="rail"]:not([data-v22-nofrost]) .sh-side::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      pointer-events: none;
-      border-radius: inherit;
-      background: var(--glass-nav-bg);
-    }
-  }
-}
-
-/* Reduced transparency keeps a contiguous opaque rail without backdrop blur. */
-@media (min-width: 640px) and (max-width: 1023.98px) and (prefers-reduced-transparency: reduce) {
-  #sh-root[data-shell-form="rail"] .sh-side {
-    position: relative;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-  #sh-root[data-shell-form="rail"] .sh-side::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    border-radius: inherit;
-    background: var(--raw-solid);
-  }
-}
-
+/* The confirmed 12/16 shared navigation surface owns all three forms.
+   Do not add a second tablet pseudo-surface; the shared no-frost solid
+   fallback already provides the opaque rail. */
 /* On phones the full-width wallpaper drawer needs one soft blur so the
  * covered page does not compete with the menu. Do not re-sample the rim. */
 @media (max-width: 639.98px) and (prefers-reduced-transparency: no-preference) {
@@ -1680,4 +1628,58 @@ html.app-hidden * { animation-play-state: paused !important; }
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* The same primary action lives in the sidebar, rail and mobile tab bar. */
+#sh-root :is(.sh-side-actions, .sh-drawer-foot, .sh-bottombar) .sh-new-task {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgb(255 255 255 / .24);
+  background: linear-gradient(145deg, var(--color-primary), var(--color-primary-strong));
+  color: var(--color-on-primary);
+  font-weight: 650;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .26), var(--btn-primary-shadow);
+}
+#sh-root .sh-new-task .sh-nav-ico { color: inherit; filter: none; }
+#sh-root .sh-new-task:hover { box-shadow: inset 0 1px 0 rgb(255 255 255 / .4), var(--btn-primary-shadow); }
+#sh-root .sh-new-task:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+
+#sh-root .sh-bottombar .sh-new-task,
+#sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side-actions .sh-new-task {
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+  justify-self: center;
+  width: 100%;
+  min-inline-size: 0;
+  padding: 2px 0;
+}
+#sh-root .sh-bottombar .sh-new-task { max-width: 60px; }
+#sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side-actions .sh-new-task {
+  /* Borrow only the inner rail gutters so all three short labels fit. */
+  width: min(48px, calc(100% + 6px));
+  min-height: 48px;
+  border-radius: var(--radius-lg);
+}
+#sh-root .sh-bottombar .sh-new-task .sh-nav-label,
+#sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side-actions .sh-new-task .sh-nav-label {
+  position: static;
+  visibility: visible;
+  opacity: 1;
+  padding: 0;
+  font-size: .625rem;
+  line-height: 1.12;
+  white-space: nowrap;
+}
+#sh-root :is(.sh-side-actions, .sh-drawer-foot, .sh-bottombar) .sh-new-task.is-active {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .26), var(--btn-primary-shadow), 0 0 0 3px var(--color-primary-soft);
+}
+#sh-root .sh-bottombar .sh-new-task .sh-nav-label,
+#sh-root[data-shell-form="rail"]:not([data-rail-open]) .sh-side-actions .sh-new-task .sh-nav-label {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

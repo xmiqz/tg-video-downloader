@@ -447,6 +447,10 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
     conf_keys = []         # 已确认命中排序键（有序；窗口计数 bisect 用）
     uk_keys = []           # unknown pending 排序键（有序）
 
+    # Channel and discussion histories are scanned sequentially, not in a
+    # globally ordered merge. Do not publish an early top-N before both scans.
+    source_scan_complete = scope != "both"
+
     def _state_key(m, seq):
         # date 降序优先键：ts 大者优先；同 ts 按判定序（与 T47 稳定排序 tie-break 一致）
         ts = m.date.timestamp() if getattr(m, "date", None) is not None else 0.0
@@ -485,11 +489,18 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
         """登记一条确认命中（self/ref 同用）并按窗口规则即时下发或 hold。
         hold 记录不丢：filter 阶段按 final 补发。"""
         key = (rec.get("src", policy.src_channel), rec["msg"].id)
-        if sort == "date":
+        if sort == "date" and source_scan_complete:
             seq = seq_by_key.get(key, 0)
             k = _state_key(rec["msg"], seq)
-            nk = bisect.bisect_left(conf_keys, k)
-            ukn = bisect.bisect_left(uk_keys, k)
+            if scope == "both":
+                # Conservative at a cross-source timestamp tie: final stable
+                # ordering can prefer a self match over an earlier-seen ref.
+                ceiling = (k[0], float("inf"))
+                nk = bisect.bisect_right(conf_keys, ceiling)
+                ukn = bisect.bisect_right(uk_keys, ceiling)
+            else:
+                nk = bisect.bisect_left(conf_keys, k)
+                ukn = bisect.bisect_left(uk_keys, k)
             if nk + ukn < limit:
                 emitted_keys.add(key)
                 outbox.append(rec)
@@ -704,6 +715,7 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
                 return
 
     # ---- enrich 阶段（无 pending 也发一帧，phase 序完整）----
+    source_scan_complete = True
     yield _progress("enrich")
     extra_records = []
     st = {"enrich_batches": 0, "enrich_fetched": 0,
@@ -771,7 +783,12 @@ async def search_videos_stream(client, entity, p, cancel=None, *, policy, hooks)
     tail = [r for r in final
             if (r.get("src", policy.src_channel), r["msg"].id) not in emitted_keys]
     if tail:
-        yield {"kind": "items", "items": tail}
+        if scope == "both":
+            # A deferred dual-source tail may be large; preserve frame limits.
+            for offset in range(0, len(tail), policy.stream_flush_items):
+                yield {"kind": "items", "items": tail[offset:offset + policy.stream_flush_items]}
+        else:
+            yield {"kind": "items", "items": tail}
     yield {"kind": "done", "records": final, "meta": meta}
 
 

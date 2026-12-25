@@ -93,7 +93,8 @@ export function createSelectionController(opts) {
     replaceSelected: function (list) {
       if (disposed || !active) return api;
       selected.clear();
-      for (const key of list) selected.add(String(key));
+      const allowed = new Set(keys);
+      for (const value of list) { const key = String(value); if (allowed.has(key)) selected.add(key); }
       emit();
       return api;
     },

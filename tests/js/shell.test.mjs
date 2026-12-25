@@ -9,6 +9,8 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { navLinkHtml } from "../../web/js/router.js";
+import { t } from "../../web/js/i18n.js";
 
 const ROUTER = readFileSync(new URL("../../web/js/router.js", import.meta.url), "utf8");
 const SHELL_CSS = readFileSync(new URL("../../web/css/shell.css", import.meta.url), "utf8");
@@ -88,15 +90,16 @@ test("TR3-B data-nav 集合与 NAV_ITEMS 一致（底栏不引入第五页签）
   // 静态 data-nav 字面量（底栏 FAB + me-box 登录）；排除 navLinkHtml 的拼接模板
   const literals = [...SHELL.matchAll(/data-nav="([^"'+]+)"/g)].map((x) => x[1]);
   // 源码序：meBoxHtml 定义在前（login），底栏 barItems 的 FAB 在后（new）
-  deep(literals.sort(), ["login", "new"], "静态 data-nav 仅 login（me-box）+ new（底栏 FAB），无第五页签");
+  deep(literals.sort(), ["login"], "新建底栏与侧栏使用相同 renderer，登录是唯一静态 route");
+  ok(SHELL.includes('navLinkHtml("new", "", navLineIcon("new"), "newTaskShort", "sh-bar-fab")'), "底栏主按钮共用 renderer");
 
   // 汉堡钮不参与 data-nav 集合
   ok(/id="sh-burger"/.test(SHELL), "汉堡钮 id 存在");
   ok(!/id="sh-burger"[^>]*data-nav=/.test(SHELL), "汉堡钮不带 data-nav（仅开抽屉）");
 
   // navLinkHtml 生成的页签名来自 NAV_ITEMS（单一数据源）
-  ok(/function navLinkHtml\(name, label, ico, shortLabel = name\)/.test(ROUTER), "full labels by default");
-  ok(ROUTER.includes('data-i18n-aria="\' + name'), "full accessible name even with compact mobile text");
+  ok(/function navLinkHtml\(name, label, ico, shortLabel = name, variant = ""\)/.test(ROUTER), "full labels by default");
+  ok(ROUTER.includes('data-i18n-aria="\' + ariaKey'), "accessible name remains full for compact list tabs");
   ok(ROUTER.includes('navLineIcon("tasks"), "phoneTasks"') &&
      ROUTER.includes('navLineIcon("active"), "phoneActive"'), "short phone labels");
   ok(/function drawerLink\(it\)[\s\S]*?navLinkHtml\(it\.name, it\.label, navLineIcon/.test(SHELL), "links share icon rendering");
@@ -227,4 +230,23 @@ test("compact footer centers real SVG boxes and uses a geometric account dot", (
     "footer SVG has no inline baseline gap");
   ok(/\.sh-me-avatar:empty::before \{[\s\S]*?width: 4px;[\s\S]*?height: 4px;/.test(SHELL_CSS),
     "guest avatar uses a geometric, font-independent dot");
+});
+
+
+test("new-task primary control is one localized route in drawer, rail and phone bar", () => {
+  const desktop = navLinkHtml("new", "new", "<svg></svg>");
+  const phone = navLinkHtml("new", "", "<svg></svg>", "newTaskShort", "sh-bar-fab");
+  for (const markup of [desktop, phone]) {
+    assert.match(markup,/class="sh-nav-item sh-new-task/);
+    assert.match(markup,/data-nav="new"/);
+    assert.match(markup,/data-i18n-aria="newTaskShort"/);
+    assert.match(markup,/data-i18n="newTaskShort">新建任务/);
+  }
+  assert.match(phone,/sh-bar-fab/);
+  assert.deepEqual(["zh-CN","en","ja"].map(lang => t("newTaskShort",lang)),["新建任务","New task","新規作成"]);
+  assert.match(SHELL_CSS, /#sh-root :is\([^)]*\.sh-side-actions[^)]*\.sh-drawer-foot[^)]*\.sh-bottombar\) \.sh-new-task\s*\{/);
+  assert.match(SHELL_CSS, /\.sh-bottombar \.sh-new-task\s*\{ max-width: 60px; \}/);
+  assert.match(SHELL_CSS, /data-shell-form="rail"[^}]*\.sh-side-actions \.sh-new-task\s*\{[^}]*width: min\(48px, calc\(100% \+ 6px\)\)/);
+  assert.match(SHELL_CSS, /\.sh-new-task\.is-active\s*\{[^}]*var\(--color-primary-soft\)/);
+  assert.match(SHELL_CSS, /\.sh-new-task \.sh-nav-label\s*\{[^}]*visibility: visible/);
 });

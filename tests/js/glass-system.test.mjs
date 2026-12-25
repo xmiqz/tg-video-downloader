@@ -101,7 +101,7 @@ test("glass system: standalone task editor uses the shared control language", ()
     "任务编辑必须先加载共享 token");
   assert.match(CSS, /html body \.segmented\s*\{[\s\S]*--tvg-glass-control-bg/,
     "任务编辑分段轨道未接入 control 材质");
-  assert.match(CSS, /html body \.seg-thumb\s*\{[\s\S]*--tvg-thumb-frame/,
+  assert.match(CSS, /html body \.seg-thumb,[\s\S]*\{[\s\S]*--tvg-thumb-frame/,
     "任务编辑分段 thumb 未接入共享镜片");
   assert.match(TASKEDIT_JS, /function edSyncFilterThumb\(\)/,
     "任务编辑缺少 thumb 布局同步");
@@ -113,4 +113,12 @@ test("glass system: standalone task editor uses the shared control language", ()
 
 test("glass system: release version is 2.7.2", () => {
   assert.equal(PACKAGE.version, "2.7.2");
+});
+
+test("segmented variants share an inset lens without an outer outline", () => {
+  const rule = CSS.match(/html body \.u-seg-thumb,[^}]+}/)?.[0] || "";
+  assert.match(rule, /html body \.seg-thumb,/);
+  assert.match(rule, /data-selection-lens="inline"/);
+  assert.match(rule, /inset 0 0 0 1px color-mix/);
+  assert.doesNotMatch(rule, /,\s*0 0 0 1px color-mix/);
 });

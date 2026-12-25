@@ -38,7 +38,7 @@ import {
 
 // T64b 命名区共用模块（与任务编辑页同源文案/档位语义）
 import {
-  NAMING_COPY, createNamingBar, effectiveName, isRenameOn, nameWideParam,
+  createNamingBar, effectiveName, isRenameOn, nameWideParam,
   normalizeMode, participates, rowNameStateText, tierChanged,
 } from "../naming.js";
 
@@ -435,6 +435,7 @@ let acctSeg = null;
 // v2.7 扫新流程（模块级；onEnter 消费 window 预填后立即清除防重复）
 let scanFlow = null;
 let languageOff = null;
+let renderedLanguage = null;
 let customProfiles = [];
 let customSaveEpoch = 0;
 let customReturnScroll = null;
@@ -462,20 +463,22 @@ export function mount() {
   return cached;
 }
 
+export function onLanguageChange() {
+  if (!refs) return;
+  const language = activeLanguage();
+  if (renderedLanguage === language) return;
+  renderedLanguage = language;
+  refs.advHint.textContent = newViewText("advancedHint", language);
+  refs.durationLabel.textContent = newViewText("durationLabel", language);
+  updateCustomSaveCopy();
+  renderPreview();
+}
+
 export function onEnter() {
   consumeScanPrefill();
   if (cached && refs) {
-    if (!languageOff) {
-      languageOff = subscribeLanguage(function () {
-        if (!refs) return;
-        refs.advHint.textContent =
-          newViewText("advancedHint", activeLanguage());
-        refs.durationLabel.textContent =
-          newViewText("durationLabel", activeLanguage());
-        updateCustomSaveCopy();
-        renderPreview();
-      });
-    }
+    if (!languageOff) languageOff = subscribeLanguage(onLanguageChange);
+    onLanguageChange();
     bindList();
     attachGestures();   // T17 手势增量（幂等）
     loadAcctAlts();     // T52 小号清单补拉（幂等；失败静默=只显 主号|自动）
@@ -936,7 +939,7 @@ function buildDom() {
   const list = el("div", { class: "nw-list", "aria-label": t("skydiveUi66"), "data-i18n-aria": "skydiveUi66" });
   namingBar = createNamingBar(el, {
     mode: nameMode,
-    note: NAMING_COPY.note,
+    note: t("namingNote"),
     onModeChange: function (mode) {
       nameMode = normalizeMode(mode);
       refreshNamingNote();
@@ -1445,13 +1448,13 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : "不改名";
+      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : t("namingKeep");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
   const rnInput = el("input", {
     class: "nw-rn-input", type: "text", value: eff,
-    placeholder: NAMING_COPY.placeholderKeep, disabled: !useRn,
+    placeholder: t("namingPlaceholder"), "data-i18n-placeholder": "namingPlaceholder", disabled: !useRn,
     title: t("qaUi2_50"), "data-i18n-title": "qaUi2_50",
     onclick: function (ev) { ev.stopPropagation(); },
     onkeydown: function (ev) { ev.stopPropagation(); }, // 防空格/回车触发行勾选
@@ -1465,7 +1468,7 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : "不改名";
+      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : t("namingKeep");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
@@ -1488,14 +1491,14 @@ function buildRow(it) {
   // T64b：行内两态标签（已改名（已下载）/ 已登记（未下载））
   const stateTag = el("span", {
     class: "nw-rn-state" + (useRn ? " is-on" : ""),
-    text: useRn ? rowNameStateText(it) : "不改名",
+    text: useRn ? rowNameStateText(it) : t("namingKeep"),
   });
   // T64b：命名档位关闭时不渲染行内命名控件（默认不改名，行只读原名）；
   // 详情钮始终保留（不随命名档位消失）
   const rnWrap = el("div", { class: "nw-rename" });
   if (isRenameOn(nameMode)) {
     rnWrap.append(rnCheck,
-      el("span", { class: "nw-rename-label", text: NAMING_COPY.fieldLabel }),
+      el("span", { class: "nw-rename-label", text: t("namingField"), "data-i18n": "namingField" }),
       rnInput, stateTag);
   }
   rnWrap.append(detBtn);
@@ -1717,7 +1720,7 @@ function refreshNamingNote() {
   if (!namingBar) return;
   namingBar.setMode(nameMode);
   const stale = previewData.items.length > 0 && tierChanged(nameMode, scannedMode);
-  namingBar.setNote(stale ? NAMING_COPY.staleTier : NAMING_COPY.note);
+  namingBar.setNote(t(stale ? "namingStale" : "namingNote"));
 }
 
 // ============================================================
