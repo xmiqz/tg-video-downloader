@@ -1,12 +1,12 @@
 # Desktop build and CI dependency locks
 
-Desktop builds and CI use CPython 3.12. Separate lockfiles keep test tools and GUI dependencies out of environments that do not need them:
+For 3.1, formal Windows GUI/TUI builds use CPython 3.14.11 and require OpenSSL 3.5.10 or later; Linux/macOS CLI builds and repository CI tests use CPython 3.12. The existing universal Windows lock still uses CPython 3.12 as its resolution baseline; actual Windows builds verify the pinned dependencies during installation. Separate lockfiles keep test tools and GUI dependencies out of environments that do not need them:
 
 - Windows GUI and TUI (x64 and ARM64): `requirements-desktop-windows.txt` reuses the server dependencies and adds PyInstaller.
 - Linux and macOS CLI (x64 and ARM64 on each): `requirements-desktop-cli.txt`.
 - Repository tests (Ubuntu and Windows x64): `requirements-dev.txt` generates `requirements-ci-lock.txt`.
 
-Regenerate the appropriate lockfile with uv 0.13.9. This example is for the Windows build; substitute the corresponding input and output names for the other locks:
+Regenerate the appropriate lockfile with uv 0.13.9. This example reproduces the existing Windows lock's Python 3.12 resolution baseline, not the Python version used for packaging; substitute the corresponding input and output names for the other locks:
 
 ```bash
 uv pip compile requirements-desktop-windows.txt --python-version 3.12 \
