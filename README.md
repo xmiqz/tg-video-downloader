@@ -1,125 +1,179 @@
 <div align="center">
 
-<img src="web/assets/xian-icon.svg" width="96" alt="TG Video Downloader logo">
+<img src="web/assets/xian-icon.svg" width="96" alt="TG 视频下载器">
 
-# TG Video Downloader
+# TG 视频下载器
 
-**Find the videos you want. Queue them once. Pick up where you left off.**
+**搜索、批量下载、持续整理 Telegram 视频。**
 
-Search, download, and organize Telegram videos in batches, on your own computer or a compatible server.
+[English](README.en.md) · **简体中文** · [日本語](README.ja.md)
 
-**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
-
-**[Download](https://github.com/xmiqz/tg-video-downloader/releases/latest)** · [Container images](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [Changelog](CHANGELOG.md)
+[稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
 
 </div>
 
-## What TVD does
+## 下载舞台
 
-| | |
-| :-- | :-- |
-| **Find the right clips** | Search a channel or open a Telegram link. Narrow results by keyword, date, size, and source; preview them before adding to the queue. |
-| **Queue, pause, and resume** | Download files in parallel, resume interrupted downloads from saved progress, and retry individual failures without restarting the entire batch. |
-| **Keep a growing library organized** | Scan for new items without re-adding known videos, preview and apply readable filenames, and import or export task metadata. |
-| **Choose the account for each task** | Select a configured Telegram account or leave account selection on automatic. |
-| **Run it where your files live** | Use the Windows desktop app or the terminal. Run the browser interface on a compatible Linux host or NAS and reach it from a desktop, tablet, or phone. |
+来源账号、任务、目标存储在同一舞台展示。按账号分组查看下载，展开任务查看单条进度；弦随实际传输状态运动，速度和任务状态使用不同颜色。支持降低舞台效果。
 
-## Choose your version
+**桌面**
 
-| Platform | Release file | Where to start |
-| :-- | :-- | :-- |
-| Windows x64 / ARM64 | `TGVideoDownloader.exe`, `TGVideoDownloader_TUI.exe` (x64)<br>`TGVideoDownloader_ARM64.exe`, `TGVideoDownloader_TUI_ARM64.exe` (ARM64) | In [Releases](https://github.com/xmiqz/tg-video-downloader/releases/latest), choose the graphical app or the terminal build for your architecture. The graphical app requires WebView2 Runtime. |
-| Linux x64 / ARM64 | `TGVideoDownloader_linux_x64`, `TGVideoDownloader_linux_arm64` | Choose the Linux command-line build in Releases. On Linux, make the downloaded file executable before running it. |
-| macOS Intel / Apple silicon | `TGVideoDownloader_mac_x64` (Intel), `TGVideoDownloader_mac_arm64` (Apple silicon) | Choose the matching macOS command-line build in Releases; a matching `.command` launcher is also provided. |
-| Browser on desktop, tablet, or phone | Use the server URL | Open your configured TVD server. The [container image](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) targets Linux amd64 / arm64. NAS and router-class devices are only options if the device supports that container runtime and architecture and has enough storage and memory. |
+<img src="docs/images/v3.1/desktop-stage.gif" width="859" alt="桌面舞台动态示例">
 
-## Quick start
+<table>
+<tr><th>平板</th><th>手机</th></tr>
+<tr><td><img src="docs/images/v3.1/tablet-stage.gif" width="652" alt="平板舞台动态示例"></td><td><img src="docs/images/v3.1/phone-stage.gif" width="346" alt="手机舞台动态示例"></td></tr>
+</table>
 
-1. **Open TVD.** Launch the desktop or terminal build, or open your configured browser instance.
-2. **Sign in to Telegram.** The graphical and browser interfaces offer QR or phone-number sign-in; the terminal guides you through phone-number sign-in. If your account has Telegram two-step verification, enter its password when prompted.
-3. **Set up a batch.** In the graphical or browser interface, open **New download**, enter a channel or link, filter and preview the results, then select videos and a destination. In the terminal, follow the interactive menu.
-4. **Manage the queue.** Watch progress in **Downloads**. In **Task library**, continue an interrupted task or retry failed items. To change the interface language, go to **Settings → Interface language**. The choice applies to this browser or client, not the server.
+以上动图为应用界面的示例任务。[历史版本截图](docs/screenshot-archive.md)
 
-## Docker and NAS
+## 功能
 
-The [official image](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) provides the same web interface for Linux `amd64` and `arm64`. A home server, NAS, or router-class device can host it if it supports the matching Linux containers, Docker Compose, and writable storage with enough free space. This does not imply support for every device or for 32-bit ARM.
+- **搜索与筛选**：频道、链接、关键词、正则表达式、日期、时长、大小及来源；预览并选择视频。
+- **批量下载**：多账号、并发传输、单任务及单条进度、暂停、继续、跳过、取消与重试；断点数据有效时可续传。
+- **任务库**：最近任务、搜索与筛选、排序、分页、跨页选择、独立任务编辑、文件及视频详情、元数据导入/导出；对频道扫新或追加。
+- **智能命名**：可预览及选择待重命名条目，不选择时保留原文件名。
+- **存储**：默认保存或自定义目录；Windows 图形版可添加和管理 SMB3 共享连接，浏览共享目录及按频道名创建可编辑的下载目录。
+- **界面与账号**：桌面、平板、手机响应式布局，简体中文、英语、日语；四种外观（液态玻璃实时取景仅 Windows），每日壁纸、主号/小号管理与账号选择。
 
-### Start with Docker Compose
+## 安装与开始
 
-Download [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml) for this version. From the directory containing it, run:
+| 平台 | 入口 |
+| --- | --- |
+| Windows x64 / ARM64 | 图形版 `TGVideoDownloader.exe` / `TGVideoDownloader_ARM64.exe`，需 WebView2 Runtime；终端版 `TGVideoDownloader_TUI.exe` / `TGVideoDownloader_TUI_ARM64.exe`。 |
+| Linux x64 / ARM64 | 终端版 `TGVideoDownloader_linux_x64` / `TGVideoDownloader_linux_arm64`，下载后赋予可执行权限。 |
+| macOS Intel / Apple silicon | 终端版 `TGVideoDownloader_mac_x64` / `TGVideoDownloader_mac_arm64`，及对应 `.command` 启动器。 |
+| 电脑、平板、手机浏览器 | 访问自己部署的 TVD 服务；使用 Linux amd64/arm64 Docker 镜像，可在兼容 NAS 上运行。 |
 
-```sh
+从 [Releases](https://github.com/xmiqz/tg-video-downloader/releases) 选择稳定版或 RC。启动后登录 Telegram（图形/Web 支持扫码或手机号，当前终端按交互菜单登录），进入新建下载，搜索、选择并添加任务。账号和界面选项位于设置；下载中和任务库分别处理当前任务和历史任务。
+
+## Docker / NAS
+
+使用 [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml)，默认正式版；可通过环境变量选择镜像。
+
+| 标签 | 说明 |
+| --- | --- |
+| `latest` / `stable` | 正式版跟踪标签 |
+| `rc` | 预发布跟踪标签 |
+| `v3.1.0-rc.3` | 3.1 固定预发布版本 |
+| `v3.0.2` | 3.0.2 固定正式版本 |
+
+~~~sh
+# 正式版部署（从 compose.yaml 所在目录）
+export TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:latest
 docker compose config --quiet
 docker compose pull
 docker compose up -d
 docker compose ps
+~~~
+
+预发布体验时，将 `TGVD_IMAGE` 改为 `ghcr.io/xmiqz/tg-video-downloader:rc` 或固定 RC 版本。若与现有实例并行，应使用不同 Compose 项目、容器名称、端口及独立数据目录。
+
+通过可信网络访问宿主机的 8787 端口。首次打开 Web 界面按提示设置管理员密码；Web 登录与 Telegram 登录相互独立。请勿公开设置凭据、会话、访问令牌或把默认 HTTP 端口直接暴露到互联网。
+
+### 存储和 SMB
+
+| 配置 | 说明 |
+| --- | --- |
+| `TGVD_IMAGE` | 镜像及标签 |
+| `TGDL_PORT` | 宿主机端口，默认 8787 |
+| `TGVD_DATA_DIR` | 可指定宿主机绝对目录映射到 `/data`；默认使用命名卷。绑定目录须允许容器 UID/GID 10001:10001 写入。 |
+
+Docker 下载写至运行服务的宿主机，不写入正在访问页面的手机。容器版使用 NAS/宿主机已挂载并允许访问的目录；3.1 的直接添加 SMB、连接保存、目录选择器仅 Windows 图形版支持，不提供 Web 跨 NAS 添加 SMB。
+
+Windows 添加 SMB 时在系统原生连接窗口确认目标并输入账号凭据，以已验证的 SMB3 连接作为保存位置；不支持匿名、SMB1 或 DFS 跳转。移除连接不删除共享文件。不要向不信任的服务器提交凭据。
+
+### 数据和升级
+
+任务、配置、会话及断点状态保存于数据目录；容器默认为 `/data`，下载默认为 `/data/downloads`。Windows 便携版在程序旁保存本地数据。一个数据目录只允许一个运行实例使用。升级前停止程序、备份数据及额外下载路径，保留原镜像；升级时沿用同一挂载，并检查 `/healthz`。不要在普通更新或回滚时执行 `docker compose down -v`。任务导出是元数据，不是视频或完整备份。[数据与迁移](docs/json-persistence.md)
+
+## 版本规划
+
+- **3.1**：新一代任务库、舞台、三端交互与 Windows SMB。
+- **3.1.1**：Docker/Web SMB 直连、去重和媒体处理等改进。
+- **3.2**：完整智能体 CLI/TUI 控制、终端三语、多平台客户端、原生 NAS 应用封装。
+
+3.1 的当前预发布候选为 v3.1.0-rc.3，此前 rc.1 与 rc.2 均未完成完整桌面端发布。后续版本功能不属于当前 RC，预发布不替代稳定版。
+
+## 反馈与开发
+
+[使用说明](docs/使用说明.md) · [桌面构建](docs/desktop-build-locks.md) · [容器构建](docs/container-build-locks.md) · [问题反馈](https://github.com/xmiqz/tg-video-downloader/issues)（请附版本、平台、复现步骤，移除私人路径、链接与账号信息）。
+
+[MIT](LICENSE) · 仅下载你有权访问和保存的内容，遵守 [Telegram 服务条款](https://telegram.org/tos) 与适用法律。
+
+## 工作原理
+
+TVD 由三层组成：
+
+1. **下载引擎与服务端**：负责 Telegram 登录、频道搜索、媒体读取、任务状态、断点续传和存储写入。
+2. **Web 界面**：位于 `web/`，是桌面 WebView、NAS 浏览器、平板和手机共用的响应式界面。
+3. **桌面壳与终端入口**：`gui.py` / `wv2_*.py` 提供 Windows 图形版，`tg_video_dl.py` 提供 Linux、macOS 和 Windows TUI/CLI。
+
+同一数据目录只能由一个实例使用。浏览器、桌面壳和容器只是不同的入口，不会自动共享登录状态或下载目录。
+
+## 项目目录
+
+公开仓库只保留可运行产品所需的源码、资源、构建入口、依赖锁、CI、正式文档和许可证：
+
+| 路径 | 内容 |
+| --- | --- |
+| `web/` | Web 界面、响应式布局、主题、舞台和交互逻辑 |
+| `docs/` | 当前使用说明、部署、迁移、构建锁和脱敏演示图 |
+| `build/`、`lib/` | 桌面打包资源与平台运行库 |
+| `release-notes/` | 各版本正式发布说明 |
+| `.github/workflows/` | CI、质量门禁、桌面构建和容器发布 |
+| 根目录 Python 入口 | 服务、桌面壳、TUI 和下载引擎的运行入口，不能当作测试脚本删除 |
+| `requirements-*.txt` | 与构建/运行入口绑定的依赖声明和锁文件 |
+
+测试执行记录、夹具、截图原件、日志、私有 NAS 手册和 QA 归档不进入公开 Git 历史。
+
+## 分支与版本
+
+长期分支固定为：
+
+- `main`：稳定正式版。
+- `release/3.1`：3.1 RC 和冻结修复。
+- `develop/3.1.1`：3.1.1 开发。
+- `develop/3.2`：3.2 开发。
+
+短期功能分支只通过 PR 合并，合并后清理。RC 不直接进入 `main`；只有同一 Git SHA 通过本版全部门禁后才创建正式 Tag。
+
+## 从源码开发
+
+```bash
+# 后端测试
+python -m pytest -q
+
+# 前端测试
+node --test "tests/js/*.test.mjs"
+
+# Windows 桌面包
+python build.py dist
+
+# 检查容器配置
+docker compose config
 ```
 
-Open `http://localhost:8787/` on the Docker host, or use its trusted network address from a different device. On first use, the web app asks you to set an administrator password. If prompted for a one-time setup token, read it **locally** as the server directs; never paste the token, its file, or the output into an issue or screenshot. The web administrator login and the Telegram account login are separate. Prefer a trusted network or an HTTPS endpoint that you administer rather than exposing the default HTTP port to the Internet.
+正式候选还必须绑定源码 SHA、构建号、依赖锁和发布说明。Docker 候选需要分别核对 `linux/amd64` 与 `linux/arm64`，不能把 QEMU 结果写成原生硬件验证。
 
-### Storage and configuration
+## 更新、备份与回滚
 
-| Compose setting | What it controls |
-| :-- | :-- |
-| `TGVD_IMAGE` | Image and tag; the supplied file pins `v3.0.2`. Keep a known-good tag for rollback rather than assuming `latest` is unchanged. |
-| `TGDL_PORT` | Host port (default `8787`); change this if the host port is already in use. |
-| `TGVD_DATA_DIR` | Optional absolute host directory mapped to `/data`. Leave it unset to use the named volume. A bind-mounted directory must be writable by container UID/GID `10001:10001`. |
+1. 记录当前版本、镜像 Tag、源码 SHA 和数据目录。
+2. 停止旧实例，备份数据目录和额外下载路径。
+3. 使用同一挂载启动新版本，检查 `/healthz`、版本号、任务列表和写入权限。
+4. 失败时保留旧镜像和备份，恢复原 Tag 与原挂载。
+5. 普通升级或回滚不要执行 `docker compose down -v`，不要删除数据卷。
 
-Tasks, settings and sessions persist in `/data`, with downloads under `/data/downloads` by default. The browser controls the host; opening it on a phone does not move the download to that phone. Use one running instance per data location. To update, stop the current container, back up the volume or bind mount and any separate media locations, select the new image tag, pull and recreate it with the **same** data mapping. Check `docker compose ps` and `/healthz` for health and the expected build. If necessary, restore the prior image tag and its matching backup. Do not use `docker compose down -v` for an ordinary upgrade or rollback.
+任务导出只包含任务元数据，不等于视频备份或完整数据备份。
 
-## Everyday workflows
+## 常见问题
 
-| Goal | Where to do it |
-| :-- | :-- |
-| Find specific videos | In **New download**, combine a phrase, keywords, or a regular expression with date, size, and source filters; preview before adding. |
-| Recover an interrupted batch | In **Task library**, continue the existing task; use **Downloads** to see per-file progress, pause, or retry a failure. An intact checkpoint allows eligible files to resume from saved progress. |
-| Keep a channel current | Scan for new items to create a new task without altering the originals, or append to an existing task from its editor. |
-| Organize filenames and folders | Preview suggested names before applying them; check the destination before starting and use the task editor to change it. |
-| Switch accounts or appearance | Manage Telegram accounts and set the interface language or appearance in **Settings**. Choose an account per task or leave it on automatic. |
+- **页面能打开但下载目录不可写**：检查宿主目录是否允许容器 UID/GID `10001:10001` 写入。
+- **Windows 看不到 SMB 目录**：先在可信网络中验证 SMB3 共享、凭据和路径；不使用匿名、SMB1 或 DFS 跳转。
+- **手机上点下载但文件不在手机**：文件写入运行 TVD 的主机或 NAS，不写入浏览器所在设备。
+- **升级后任务消失**：先确认是否更换了数据挂载或 Compose 项目，不要先删除旧卷。
+- **需要报告问题**：提供版本、平台、复现步骤和脱敏日志，不要上传账号、会话、二维码、内网地址或真实任务文件。
 
-## Interface previews
+## 安全边界
 
-Fresh screenshots of the v3.0.2 task library in English, using synthetic task records.
-
-<p align="center"><img src="docs/images/v3.0.2/desktop-downloads.png" width="900" alt="Desktop"></p>
-
-<table>
-<tr><th>Tablet</th><th>Phone</th></tr>
-<tr>
-<td><img src="docs/images/v3.0.2/tablet-downloads.png" width="420" alt="Tablet"></td>
-<td><img src="docs/images/v3.0.2/phone-downloads.png" width="240" alt="Phone"></td>
-</tr>
-</table>
-
-[Historical screenshots](docs/screenshot-archive.md)
-
-## What changed in 3.0.2
-
-Opening an existing file from the task editor streams only the requested bytes. Slow NAS mounts no longer block the web event loop during lookup and reads. [Release notes](release-notes/v3.0.2.en.md)
-
-## What changed in 3.0.1
-
-- The web interface offers English, Simplified Chinese, and Japanese, with an option to follow the system language.
-- An ordinary refresh after upgrading from 3.0.0 loads the new web assets instead of mixing them with the old scripts and styles.
-- Continuing a saved task or retrying a failed item shows that work is in progress; if the retry fails, the app says so and lets you try again.
-- If Telegram returns a Premium rate-limit wait while downloading or loading messages for a saved task, TVD respects that wait without using up ordinary network retries.
-
-See the [3.0.1 release notes](release-notes/v3.0.1.en.md).
-
-## Data, upgrades, and privacy
-
-- Task lists and resume checkpoints are stored locally as files. A task export contains metadata, not the videos or a full copy of their download state.
-- When using the browser version, downloads are written on the machine running TVD, not the phone or computer displaying the page. Check the save destination in the task or settings.
-- When upgrading from 3.0.0, keep your existing data directory. Shut down TVD before backing it up or copying it to another machine, and confirm the download paths afterward. No database migration is needed for 3.0.1.
-- Treat Telegram session files and sign-in credentials as private. Leave them, along with private deployment details, out of screenshots, logs, and public issue reports.
-
-See the [data, backup, and migration guide](docs/json-persistence.en.md).
-
-## Development and feedback
-
-- [Desktop build guide](docs/desktop-build-locks.en.md) · [Container build guide](docs/container-build-locks.en.md) · [Quality checks](docs/quality-checks.en.md)
-- [Report a problem](https://github.com/xmiqz/tg-video-downloader/issues) with the TVD version, platform, and steps to reproduce it. Remove private links, paths, and credentials first.
-
-## License and responsible use
-
-[MIT](LICENSE). Download only content you are authorized to access, and follow the [Telegram Terms of Service](https://telegram.org/tos) and applicable law.
+只下载你有权访问和保存的内容。不要公开 Telegram 会话、密码、Token、二维码、真实任务、NAS 内网信息或用户目录。SMB 凭据只提交给你信任的目标服务器。

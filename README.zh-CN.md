@@ -8,7 +8,7 @@
 
 在自己的电脑或兼容服务器上，批量搜索、下载和整理 Telegram 视频。
 
-[English](README.md) · **简体中文** · [日本語](README.ja.md)
+[English](README.en.md) · **简体中文** · [日本語](README.ja.md)
 
 **[下载](https://github.com/xmiqz/tg-video-downloader/releases/latest)** · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
 
