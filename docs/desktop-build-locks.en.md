@@ -1,6 +1,6 @@
 # Desktop build and CI dependency locks
 
-Desktop builds and CI use CPython 3.12. Separate lockfiles keep test tools and GUI dependencies out of environments that do not need them:
+CI and Linux and macOS CLI builds use CPython 3.12, as does the lock generation example below. Windows release builds pin CPython 3.14.11 and check the architecture and loaded OpenSSL version before packaging. Each environment has a separate lock.
 
 - Windows GUI and TUI (x64 and ARM64): `requirements/desktop-windows.txt` reuses the server dependencies and adds PyInstaller.
 - Linux and macOS CLI (x64 and ARM64 on each): `requirements/desktop-cli.txt`.

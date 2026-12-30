@@ -1,6 +1,6 @@
 # デスクトップビルドと CI の依存関係ロック
 
-デスクトップビルドと CI には CPython 3.12 を使用します。ロックファイルを分け、不要な環境にテストツールや GUI の依存関係を持ち込まないようにしています。
+CI と Linux、macOS の CLI ビルド、および以下の依存関係の解決例では CPython 3.12 を使用します。Windows のリリースビルドは CPython 3.14.11 に固定し、パッケージ作成前にアーキテクチャと実際の OpenSSL バージョンを確認します。ロックは環境ごとに分けます。
 
 - Windows の GUI・TUI（x64／ARM64）：`requirements/desktop-windows.txt`。サーバーの依存関係を再利用し、PyInstaller を追加します。
 - Linux・macOS の CLI（各 x64／ARM64）：`requirements/desktop-cli.txt`。
