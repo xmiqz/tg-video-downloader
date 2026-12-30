@@ -41,6 +41,7 @@ import {
 import { t, activeLanguage } from "../i18n.js";
 import { activeText as tr, activeCount, activePhaseDetail } from "../active-locale.js";
 import { activeGroupOrder, activeListOrderModes, activeListOrderCopy } from "./active-group-order.js";
+import { createItemMedia } from "../item-media.js";
 import { stageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
@@ -124,6 +125,95 @@ export function overviewAggregate(states) {
     totBytes: totBytes, totSize: totSize, speed: speed, remaining: remaining,
     pct: pct, etaSec: etaSec, cc: cc, fetchDetails: fetchSet,
   };
+}
+
+// Time-based, once per second. A delayed or hidden view must not invent samples.
+export function sampleSpeed(points, now, value) {
+  const kept = points.filter(p => p.time > now - 30000 && p.time <= now);
+  if (Number.isFinite(value) && value >= 0) {
+    const last = kept[kept.length - 1];
+    if (last && Math.floor(last.time / 1000) === Math.floor(now / 1000)) kept.pop();
+    kept.push({ time:now, value });
+  }
+  return kept.slice(-30);
+}
+
+export function speedGraph(points, now) {
+  const peak = Math.max(0, ...points.map(p => p.value));
+  const average = rows => rows.length ? rows.reduce((sum,p) => sum + p.value, 0) / rows.length : null;
+  const short = points.filter(p => p.time > now - 5000);
+  const path = points.map((p,i) => {
+    const x = 298 - Math.min(1, Math.max(0, (now - p.time) / 30000)) * 296;
+    const y = 60 - p.value / (peak || 1) * 56;
+    const op = !i || p.time - points[i-1].time > 3000 ? "M" : "L";
+    return op + x.toFixed(1) + " " + y.toFixed(1);
+  }).join(" ");
+  return {peak, average:average(points), short:average(short), path};
+}
+
+function speedPlot(compact) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox", "0 0 300 64");
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", compact ? "ac-speed-mini" : "ac-speed-plot");
+  const line = document.createElementNS(ns,"path");
+  line.setAttribute("vector-effect", "non-scaling-stroke");
+  svg.append(line);
+  return {svg,line};
+}
+
+function buildSpeedHistory(reading) {
+  let samples = [], latest = null, current = null;
+  const mini = speedPlot(true), chart = speedPlot(false);
+  const heading = el("strong"), empty = el("span",{class:"ac-speed-empty"});
+  const metrics = el("div",{class:"ac-speed-metrics"});
+  const panel = el("section",{id:"ac-speed-details",class:"ac-speed-details",hidden:true},
+    [heading, empty, chart.svg, metrics]);
+  const button = el("button",{type:"button",class:"ac-stage-speed ac-speed-toggle",
+    "aria-controls":panel.id,"aria-expanded":"false",onclick() {
+      panel.hidden = !panel.hidden;
+      button.setAttribute("aria-expanded",String(!panel.hidden));
+      draw(performance.now());
+    }},[mini.svg,reading]);
+  function draw(now) {
+    samples = sampleSpeed(samples,now,null);
+    const graph = speedGraph(samples,now);
+    const enough = graph.path.includes("L");
+    const noData = tr(samples.length ? "采样中" : "暂无历史速度");
+    const label = tr("历史速度");
+    button.title = label;
+    button.setAttribute("aria-label",label+" · "+(current == null ? noData : humanSpeed(current)));
+    mini.line.setAttribute("d",enough ? graph.path : "");
+    chart.line.setAttribute("d",enough ? graph.path : "");
+    heading.textContent = label+" · "+tr("最近 30 秒");
+    empty.hidden = enough;
+    empty.textContent = noData;
+    if (panel.hidden || !latest) return;
+    const speed = n => n == null ? "—" : humanSpeed(n);
+    const pairs = [
+      ["当前速度",speed(current)], ["近 5 秒平均",speed(graph.short)],
+      ["峰值",speed(samples.length ? graph.peak : null)], ["平均速度",speed(graph.average)],
+      ["完成量 / 总量",human(latest.totBytes)+" / "+human(latest.totSize)],
+      ["预计剩余",latest.etaSec == null ? "—" : humanSec(latest.etaSec)],
+    ];
+    metrics.replaceChildren(...pairs.map(([key,value]) =>
+      el("div",{},[el("span",{text:tr(key)}),el("strong",{text:value})])));
+  }
+  return {button,panel,draw,update(aggregate,states) {
+    latest = aggregate;
+    const now = performance.now();
+    current = states.some(s => (s.active_count ?? s.counts?.active) > 0 &&
+      Number.isFinite(s.agg_speed) && s.agg_speed >= 0) ? aggregate.speed : null;
+    if (!states.length) {
+      samples = [];
+      metrics.replaceChildren();
+      panel.hidden = true;
+      button.setAttribute("aria-expanded","false");
+    } else samples = sampleSpeed(samples, now, current);
+    draw(now);
+  }};
 }
 
 // S3 概览详情文案（app.js:1154-1155 逐字）
@@ -716,6 +806,9 @@ let lastStates = [];              // 最近一拍快照（探针/断言）
 let pollTimer = 0;
 let pollBusy = false;             // 防重叠（app.js:1623）
 let pollStopped = true;
+let streamStates = null;
+let lastStreamAt = 0;
+let viewEpoch = 0;
 let refreshBusy = false;          // refreshActive 防重入
 let rollPct = null;               // T64 总览百分比滚动器（mount 建）
 let rollSpeed = null;             // T64 总速度滚动器
@@ -834,14 +927,14 @@ export function onEnter() {
   syncActiveOrderControl();
   bindEvents();
   startPoll();
-  // 首进补拉 + 账号数据源初拉（T52 账号限速提示/组头选号数据）
-  refreshActive();
+  watchActive(!document.hidden);
   if (!acctTried) loadAccounts();
 }
 
 export function onLanguageChange() {
   if (!refs) return;
   syncActiveOrderControl();
+  refs.history.draw(performance.now());
   reorderActiveList();
 }
 
@@ -849,6 +942,7 @@ export function onLeave() {
   pendingRecentJump = null;
   // ①停轮询（clearTimeout + 停拍标志；在途 pollOnce 由 stopped 门自行收敛）
   pollStopped = true;
+  watchActive(false);
   if (stageFxResizeTimer) { clearTimeout(stageFxResizeTimer); stageFxResizeTimer = 0; }
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = 0; }
   // ②清一次性补拉 timer 全集
@@ -894,6 +988,7 @@ let bound = null; // {dlPhase, jobUpd, acctHint, snapshot, online, offline, vis,
 function bindEvents() {
   if (bound) return;
   bound = {
+    delta: addWin("tg:active_delta", onActiveDelta),
     dlPhase: addWin("tg:dl_phase", onDlPhaseEvent),
     jobUpd: addWin("tg:job_update", onJobUpdateEvent),
     acctHint: addWin("tg:acct_hint", onAcctHintEvent),
@@ -901,10 +996,12 @@ function bindEvents() {
     online: addWin("online", function () { setOffline(false); refreshActive(); }),
     offline: addWin("offline", function () { setOffline(true); }),
     vis: addWin("visibilitychange", function () {
-      // 回前台立即补拉（app.js:1655-1661；hidden 拍交 startPoll 门控跳过）
-      if (document.hidden || pollBusy) return;
-      pollBusy = true;
-      pollOnce().catch(function () { }).finally(function () { pollBusy = false; });
+      watchActive(!document.hidden);
+      if (document.hidden && stageApi) stageApi.pause();
+      if (!document.hidden) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(pollTick, 400);
+      }
     }),
     // T66：视口跨档时切舞台结构（不重建实例、不重放跃迁）
     resize: addWin("resize", function () {
@@ -942,6 +1039,7 @@ function bindEvents() {
 }
 function unbindEvents() {
   if (!bound) return;
+  delWin("tg:active_delta", bound.delta);
   delWin("tg:dl_phase", bound.dlPhase);
   delWin("tg:job_update", bound.jobUpd);
   delWin("tg:acct_hint", bound.acctHint);
@@ -1015,7 +1113,8 @@ function buildDom() {
   const bandCountdown = el("span", { class: "ac-stage-countdown", text: "" });
   const bandCounts = el("span", { class: "ac-stage-counts", text: "" });
   const bandSize = el("span", { class: "ac-stage-size", text: "", hidden: true });
-  const bandSpeed = el("span", { class: "ac-stage-speed", text: "—" });
+  const bandSpeed = el("span", { class: "ac-current-speed", text: "—" });
+  const history = buildSpeedHistory(bandSpeed);
   const bandEta = el("span", { class: "ac-stage-eta", text: "--" });
   // 折叠舞台后多任务只剩一条聚合读数，看不出是哪几个任务：
   // 折叠态在状态带内嵌一行「每任务一条」的读数（≤4 条 + 「另有 N 个」），
@@ -1036,11 +1135,12 @@ function buildDom() {
       bandCountdown,
       bandCounts,
       bandSize,
-      bandSpeed,
+      history.button,
       bandEta,
       stageFoldBtn,
       bandTasks,
     ]),
+    history.panel,
   ]);
 
   // —— T64 总览读数滚动（620ms 四段缓出）——
@@ -1172,7 +1272,7 @@ function buildDom() {
     offlineBar: offlineBar, hintBar: hintBar, hintTextEl: hintTextEl,
     overview: overview, prog: prog, stagePanel: stagePanel, stageHost: stageHost,
     bandPhase: bandPhase, bandCountdown: bandCountdown, bandCounts: bandCounts,
-    bandSize: bandSize, bandSpeed: bandSpeed, bandEta: bandEta, bandTasks: bandTasks,
+    history, bandSize: bandSize, bandSpeed: bandSpeed, bandEta: bandEta, bandTasks: bandTasks,
     fetchBar: fetchBar, fetchText: fetchText,
     ptrBar: ptrBar, ptrText: ptrText,
     bulkBar: bulkBar, bulkCount: bulkCount, bulkBtns: bulkBtnEls,
@@ -1390,22 +1490,81 @@ function syncStageBand(scene) {
 // ============================================================
 // 八、状态刷新主链（refreshActive app.js:1104-1167）
 // ============================================================
-async function refreshActive(snapshotStates) {
-  if (!refs || refreshBusy) return;
-  refreshBusy = true;
-  let states = Array.isArray(snapshotStates) ? snapshotStates : null;
-  try {
-    if (!states) {
-      const ready = await ensureApi();                    // 布尔（thenable 不变量）
-      if (!ready) return;
-      states = await window.pywebview.api.active_states(); // 同步直调
+export function applyActiveDelta(previous, packet) {
+  if (!packet || !Array.isArray(packet.order) || !Array.isArray(packet.tasks) ||
+      (!packet.reset && !Array.isArray(previous))) return null;
+  const next = new Map((packet.reset ? [] : previous).map(s => [s.task_id, s]));
+  const seen = new Set();
+  for (const change of packet.tasks) {
+    const state = change?.full || change?.meta;
+    const id = state?.task_id;
+    if (typeof id !== "string" || !id || seen.has(id)) return null;
+    seen.add(id);
+    if (change.full) {
+      if (!Array.isArray(state.items)) return null;
+      next.set(id, state);
+      continue;
     }
-  } catch (e) {
-    // RPC 网络异常可见（断网 banner；恢复自动补拉）——不弹错误轰炸
-    setOffline(true, e);
+    const prior = next.get(id);
+    if (!prior || !Array.isArray(change.edits) || prior.items.length !== change.length) return null;
+    const items = change.edits.length ? prior.items.slice() : prior.items;
+    for (const edit of change.edits) {
+      if (!Array.isArray(edit)) return null;
+      const [i, item] = edit;
+      if (!Number.isSafeInteger(i) || !items[i] || !item ||
+          items[i].src !== item.src || items[i].mid !== item.mid) return null;
+      items[i] = item;
+    }
+    next.set(id, { ...state, items });
+  }
+  if (new Set(packet.order).size !== packet.order.length || packet.order.some(id => !next.has(id))) return null;
+  return packet.order.map(id => next.get(id));
+}
+
+function watchActive(enabled) {
+  streamStates = null;
+  lastStreamAt = 0;
+  ++viewEpoch;
+  window.dispatchEvent(new CustomEvent("tg:watch_active", { detail: enabled }));
+}
+
+function onActiveDelta(ev) {
+  if (pollStopped || document.hidden) return;
+  const next = applyActiveDelta(streamStates, ev.detail);
+  if (!next) {
+    watchActive(true);
+    void refreshActive();
     return;
-  } finally {
-    refreshBusy = false;
+  }
+  const heartbeat = streamStates && !next.length && !streamStates.length && !lastStates.length;
+  streamStates = next;
+  lastStreamAt = performance.now();
+  ++viewEpoch;
+  if (!heartbeat || offline) void refreshActive(next);
+}
+
+function streamCurrent() {
+  return streamStates !== null &&
+    performance.now() - lastStreamAt < (streamStates.length ? 3600 : 12500);
+}
+
+async function refreshActive(snapshotStates) {
+  if (!refs || pollStopped || document.hidden) return;
+  let states = Array.isArray(snapshotStates) ? snapshotStates : null;
+  if (!states) {
+    if (refreshBusy) return;
+    const epoch = viewEpoch;
+    refreshBusy = true;
+    try {
+      if (!(await ensureApi()) || epoch !== viewEpoch) return;
+      states = await window.pywebview.api.active_states();
+      if (epoch !== viewEpoch || document.hidden || pollStopped) return;
+    } catch (e) {
+      if (epoch === viewEpoch) setOffline(true, e);
+      return;
+    } finally {
+      refreshBusy = false;
+    }
   }
   setOffline(false);
   if (!Array.isArray(states)) states = [];
@@ -1416,6 +1575,7 @@ async function refreshActive(snapshotStates) {
 
   const running = states.length > 0;
   if (!running) {
+    refs.history.update(null, []);
     stageFocusId = "";
     refreshStage();                         // 清舞台/状态带（无任务不产帧）
     // 空态收口（app.js:1112-1119）：清选择/隐藏概览与批量/清列表/显示空态
@@ -1442,9 +1602,14 @@ async function refreshActive(snapshotStates) {
 
   // 总览（app.js:1123-1157）；T64 读数走 620ms 四段缓出滚动
   const a = overviewAggregate(states);
+  refs.history.update(a,states);
   refs.prog.set(a.pct);
   rollPct.set(a.pct);
-  rollSpeed.set(Number(a.speed) || 0);
+  if (a.speed > 0) rollSpeed.set(a.speed);
+  else {
+    rollSpeed.stop();
+    refs.bandSpeed.textContent = "—";
+  }
   if (a.etaSec != null) {
     rollEta.set(a.etaSec);
   } else {
@@ -1796,7 +1961,11 @@ function syncCards(body, s) {
     if (live.has(ck)) continue;
     live.add(ck);
     const card = prior.get(ck) || buildCard(s.task_id, it, ck);
-    updateCard(card, s.task_id, it, ck);
+    if (card._acItem !== it || card._acLang !== activeLanguage()) {
+      updateCard(card, s.task_id, it, ck);
+      card._acItem = it;
+      card._acLang = activeLanguage();
+    }
     ordered.push(card);
   }
   for (const [key, node] of prior) {
@@ -1900,6 +2069,15 @@ function updateCard(card, tid, it, ck) {
   setTextSafely(card.querySelector(".ac-src"), tr(String(it.src || "")));
   // 徽位（app.js:1463-1466）
   const bc = activeBadgeClass(it.status);
+  // Retain the decoded frame across progress updates, sorting and folding.
+  // A completed item switches to a local frame even if the preview expired.
+  if (!card._acItem || activeBadgeClass(card._acItem.status) !== bc ||
+      card._acItem.name !== it.name || card._acLang !== activeLanguage()) {
+    const main = card.querySelector(".ac-cmain");
+    main?.querySelector("tvd-item-media")?.remove();
+    const media = createItemMedia(tid, it);
+    if (media) main?.prepend(media);
+  }
   if (card.dataset.rowTone !== bc) card.dataset.rowTone = bc;
   const badge = card.querySelector(".ac-badge");
   if (badge) {
@@ -2089,6 +2267,7 @@ function setTextSafely(node, txt) {
 // 十、tg 事件消费（app.js:1266-1300 onDlPhase / job_update / acct_hint）
 // ============================================================
 function onDlPhaseEvent(ev) {
+  if (document.hidden || pollStopped) return;
   const detail = ev && ev.detail ? ev.detail : ev;
   const c = classifyDlPhase(detail);
   if (!c.valid || !refs) return;
@@ -2134,17 +2313,20 @@ function refreshStageFrom(patch) {
 function onJobUpdateEvent(ev) {
   const job = ev && ev.detail ? ev.detail : ev;
   const c = classifyDownloadJob(job);
-  if (c.kind === "refresh" && refs) refreshActive();
+  if (c.kind === "refresh" && refs && !streamCurrent()) refreshActive();
 }
 
 function onStateSnapshotEvent(ev) {
   const snapshot = ev && ev.detail ? ev.detail : null;
-  if (snapshot && Array.isArray(snapshot.active)) {
+  if (!document.hidden && !pollStopped && snapshot && Array.isArray(snapshot.active)) {
+    ++viewEpoch;
+    streamStates = null;
     refreshActive(snapshot.active);
   }
 }
 
 function onAcctHintEvent(ev) {
+  if (document.hidden || pollStopped) return;
   const raw = ev && ev.detail ? ev.detail : ev;
   const h = normAcctHint(raw);
   if (!h || (h.reason !== "flood_wait" && h.reason !== "slow")) return; // app.js:3536-3538
@@ -2596,32 +2778,30 @@ function refreshSegValue(tid) {
 function startPoll() {
   if (!pollStopped && pollTimer) return;
   pollStopped = false;
-  pollTimer = setTimeout(pollTick, 200);   // 进入视图尽快首拍
+  pollTimer = setTimeout(pollTick, 450);
 }
 async function pollTick() {
   if (pollStopped) return;
   let delay = 1000;
-  // hidden 停拍：不发 is_active/refreshActive（app.js:1637）；setTimeout 链保持
-  if (!document.hidden && !pollBusy) {
+  if (!pollBusy) {
     pollBusy = true;
     try {
-      const running = await pollOnce();
-      if (!running) delay = 4000;          // 空闲退避（app.js:1644）
+      if (document.hidden) {
+        delay = 30000;
+        if (await ensureApi()) await window.pywebview.api.is_active();
+      } else if (!streamCurrent()) {
+        await refreshActive();
+        if (!lastStates.length) delay = 4000;
+      }
     } catch (e) {
-      setOffline(true, e);                 // 轮询异常 → 断网 banner（恢复自动补拉）
+      if (!document.hidden) setOffline(true, e);
     } finally {
       pollBusy = false;
     }
   }
   if (pollStopped) return;
-  pollTimer = setTimeout(pollTick, delay);
-}
-async function pollOnce() {
-  const ready = await ensureApi();
-  if (!ready) return false;
-  const running = await window.pywebview.api.is_active(); // 同步直调（app.js:1627）
-  await refreshActive();                                   // 视图常驻（轮询随 onLeave 停摆）
-  return !!running;
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(pollTick, document.hidden ? 30000 : Math.min(delay, lastStates.length ? 1000 : 4000));
 }
 
 // 一次性补拉（250/300/400ms；注册 deferTimers，onLeave 全清零残留）
