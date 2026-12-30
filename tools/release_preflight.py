@@ -139,7 +139,7 @@ def plan_build(
     if tag:
         raise PreflightError(
             "指定 release_tag 时必须同时设置 rebuild_existing=true；"
-            "否则不会更新任何 Release，只会产生开发预发布")
+            "未指定完整重建参数时禁止发布")
     # 默认开发构建：优先用事件自带的提交 SHA（一定可解析），
     # 避免依赖本地是否存在同名分支引用。
     return Plan(False, "", src or sha or ref)
