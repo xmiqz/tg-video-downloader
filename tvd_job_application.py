@@ -7,9 +7,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from tvd_task_application import create_task_group
+from tvd_task_application import create_task_group, records_for_task
 from tvd_search_filters import _document_duration, _duration_in_range, _parse_date, _date_in_range
 import taskport
+from tvd_preview_dedup import verify_selection, InvalidDedupSelection
 
 
 @dataclass(frozen=True)
@@ -181,7 +182,8 @@ def _prepare_task_spool(root, task_id, deps):
     return pathlib.Path(folder)
 
 
-def _smb_item_renames(keys, default_source):
+def _item_renames(keys, default_source):
+    """Validate requested names before creating folders, tasks or workers."""
     renames = {}
     for key in keys:
         if not isinstance(key, dict):
@@ -199,8 +201,10 @@ def _smb_item_renames(keys, default_source):
     return renames
 
 
-def _apply_smb_item_renames(task, renames, default_source):
-    for item in task.get("items", ()):
+def _apply_item_renames(items, renames, default_source):
+    # Keep original names until local completion or SMB delivery. This must
+    # not touch existing files in a custom folder while preparing a batch.
+    for item in items:
         key = (item.get("src", default_source), item.get("msg"))
         name = renames.get(key)
         if name is None or name == item.get("name"):
@@ -413,6 +417,13 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
     stream = deps.scan_search_stream(job_id, p, cancel_event)
     if stream is None:
         client = deps.client()
+        # Bind thumbnail records only to the actual search client, and only
+        # if it still matches the initiating preview's account. A session swap
+        # or synthetic stream does not create an eligible thumbnail binding.
+        with deps.preview_lock:
+            state = deps.search_event_state.get(job_id)
+            if type(state) is dict and client is not None and state.get("thumbnail_initial_client") is client:
+                state["thumbnail_record_client"] = client
         entity = await client.get_entity(channel_name)
         if ref_mid is not None and not scan_info:
             # A message link is one lookup, not a channel history query.
@@ -504,7 +515,7 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
         deps.jobs.update(job_id, state="cancelled")
 
 
-def dl_worker(job_id, cancel_event, task_id, task, sess, lazy_statuses, *, deps):
+def dl_worker(job_id, cancel_event, task_id, task, sess, lazy_statuses, *, deps, client=None):
     """download 作业 daemon 线程（仿 _search_worker 范式）：run_
     download_session 提交到 engine.loop，按返回 status 收口
     done/cancelled/error（错误文案透传）；线程兜底 except 同样
@@ -515,7 +526,7 @@ def dl_worker(job_id, cancel_event, task_id, task, sess, lazy_statuses, *, deps)
     try:
         fut = asyncio.run_coroutine_threadsafe(
             deps.run_download_session(
-                deps.client(), task, sess, gui={},
+                client if client is not None else deps.client(), task, sess, gui={},
                 lazy_statuses=lazy_statuses),
             deps.engine.loop)
         result = fut.result()
@@ -802,8 +813,33 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
 
 def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                         query="", name_wide="", scan=None, destination=None,
-                        renames=None, folder_name=None,
+                        renames=None, folder_name=None, dedup=None, acct_pref=None,
                         *, deps):
+    if acct_pref is not None and acct_pref not in ("auto", "main", "alt1"):
+        return {"ok": False, "error": "Invalid account preference."}
+    dedup_records = None
+    if dedup is not None:
+        # New UI contract: snapshot one explicit job only. No fallback to the
+        # legacy global preview, and no directory/worker side effects first.
+        try:
+            if type(job_id) is not str or not job_id:
+                raise InvalidDedupSelection("invalid_preview")
+            with deps.preview_lock:
+                state = (getattr(deps, "search_event_state", None) or {}).get(job_id)
+                if type(state) is not dict:
+                    raise InvalidDedupSelection("invalid_preview")
+                pool = dict(deps.search_previews.get(job_id) or {})
+                snapshot = dict(state)
+                snapshot["items"] = [dict(item) if type(item) is dict else item
+                                     for item in state.get("items") or ()]
+                snapshot["params"] = dict(state.get("params") or {})
+            dedup_records = verify_selection(
+                dedup, job_id=job_id, channel=channel, scan=scan, keys=keys,
+                pool=pool, state=snapshot)
+        except (InvalidDedupSelection, TypeError, ValueError, KeyError, AttributeError):
+            return {"ok":False,"code":"preview_dedup_changed",
+                    "error":"Preview selection changed. Search again or review the selected videos."}
+
     if folder_name is not None:
         if scan is not None or (destination is None and not folder):
             return {"ok": False, "error": "Invalid custom folder name."}
@@ -819,17 +855,18 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             "ok": False,
             "error": "Local folder and SMB destination cannot be combined.",
         }
-    smb_renames = None
-    if destination is not None and renames is None:
+    if renames is None or destination is None:
         try:
-            smb_renames = _smb_item_renames(keys, deps.default_source)
+            item_renames = _item_renames(keys, deps.default_source)
         except (KeyError, TypeError, ValueError):
-            return {"ok": False, "error": "Invalid SMB file name."}
-    elif destination is not None:
+            return {"ok": False, "error": ("Invalid SMB file name." if destination is not None
+                                           else "Invalid file name.")}
+    else:
+        # Older desktop SMB callers pass the name map separately.
         if not isinstance(renames, dict):
             return {"ok": False, "error": "Invalid SMB file name."}
         try:
-            smb_renames = {
+            item_renames = {
                 (src, int(mid)): taskport.validate_media_name(name.strip())
                 for (src, mid), name in renames.items()
                 if type(src) is str and type(mid) is int
@@ -864,20 +901,30 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             return {"ok": False, "error": _SMB_DESTINATION_ERROR}
         if not isinstance(smb_destination, dict):
             return {"ok": False, "error": _SMB_DESTINATION_ERROR}
-    pool_map = {}
-    if job_id:
-        with deps.preview_lock:
-            pool_map = dict(deps.search_previews.get(job_id) or {})
-    if not pool_map:
-        # 兼容窗口：job_id 空/缺失（或作业映射缺失）走遗留全局映射
-        with deps.preview_lock:
-            pool_map = dict(deps.preview())
-    todo = []
-    for k in keys:
-        src = k.get("src", deps.default_source)
-        rec = pool_map.get((src, int(k["mid"])))
-        if rec is not None:
-            todo.append(rec)
+    if dedup_records is not None:
+        # Use the already authorized record snapshot, not a second mutable
+        # lookup. No failed representative is automatically substituted.
+        todo = dedup_records
+    else:
+        # Preserve the absent-job legacy flow only. An explicit stale job
+        # or missing event state cannot select records from a global preview.
+        if job_id:
+            if type(job_id) is not str:
+                return {"ok":False,"error":"Preview selection unavailable."}
+            with deps.preview_lock:
+                pool_map = dict(deps.search_previews.get(job_id) or {})
+                event_state = (getattr(deps,"search_event_state",None) or {}).get(job_id)
+            if not pool_map or type(event_state) is not dict or event_state.get("channel") != channel:
+                return {"ok":False,"error":"Preview selection unavailable."}
+        else:
+            with deps.preview_lock:
+                pool_map = dict(deps.preview())
+        todo = []
+        for k in keys:
+            src = k.get("src", deps.default_source)
+            rec = pool_map.get((src, int(k["mid"])))
+            if rec is not None:
+                todo.append(rec)
     if not todo:
         return {"ok": False, "error": "没有选择视频"}
     skipped_in_task = 0
@@ -905,7 +952,6 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                 smb_destination = _validate_smb_task(source_task, deps)
                 if not isinstance(smb_destination, dict):
                     raise ValueError(_SMB_DESTINATION_ERROR)
-                smb_renames = _smb_item_renames(keys, deps.default_source)
             except (OSError, ValueError, TypeError, KeyError, ImportError):
                 return {"ok":False,"error":_SMB_DESTINATION_ERROR,"skipped_in_task":0}
         before = len(todo)
@@ -991,6 +1037,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         except (OSError, ValueError, TypeError, ImportError):
             return {"ok":False,"error":"Could not prepare the SMB download folder."}
     task_items = [deps.make_task_item(r) for r in todo]
+    _apply_item_renames(task_items, item_renames, deps.default_source)
     task_params = {
         "parallel": max(1, min(int(parallel), 8)),
         "query": str(query or ""),
@@ -1002,13 +1049,14 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             if key in params_in:
                 task_params[key] = params_in[key]
         task_params["parallel"] = max(1, min(int(parallel), 8))
+    if acct_pref in ("main", "alt1"):
+        task_params["acct_pref"] = acct_pref
     tasks = deps.build_task_dicts(
         channel, title, task_params, str(folder_dest), task_items,
     )
     if smb_destination is not None:
         for task in tasks:
             task["smb_destination"] = dict(smb_destination)
-            _apply_smb_item_renames(task, smb_renames, deps.default_source)
             try:
                 task["folder"] = str(
                     _prepare_task_spool(spool_root, task["id"], deps))
@@ -1038,8 +1086,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
     # 由用户按需点"继续下载"，避免同时建立过多连接
     first = tasks[0]
-    first_ids = {it["msg"] for it in first["items"]}
-    first_todo = [r for r in todo if r["msg"].id in first_ids]
+    first_todo = records_for_task(first, todo, deps.default_source)
 
     # T49：同步段（选记录/makedirs/save_task 先落盘）全部完成后才
     # 建 download 作业（占位-实例 1:1）——open 纯内存动作即刻注册，
@@ -1100,7 +1147,64 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     return result
 
 
-def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
+class _DispatchRejected(Exception):
+    """A queued request lost its account, lease, source or live backend."""
+
+
+class _CheckedResume:
+    """Pin only control-plane resumes. Ordinary UI calls keep their old path."""
+
+    def __init__(self, deps, source_check, client):
+        self.deps = deps
+        self.client = client
+        self.pool = deps.pool()
+        self.active = getattr(source_check, "active", lambda: True)
+        self.revalidate = getattr(source_check, "revalidate", lambda: True)
+
+    def current(self):
+        return (self.active() and self.deps.client() is self.client
+                and self.deps.pool() is self.pool)
+
+    def open(self, task, planned, parallel, statuses, cb, cancelled):
+        """Revalidate after the engine queue, without blocking its event loop."""
+        deps = self.deps
+        loop = deps.engine.loop
+        admission = concurrent.futures.Future()
+
+        def available():
+            return not cancelled.is_set() and self.current()
+
+        async def start():
+            if (not available() or not await asyncio.to_thread(self.revalidate)
+                    or not available() or not admission.set_running_or_notify_cancel()):
+                raise _DispatchRejected
+            return await deps.open_download_session(
+                self.client, task, planned, parallel, gui={},
+                lazy_statuses=statuses, phase_cb=cb,
+                pool=self.pool, event_cb=deps.account_sink)
+
+        if not available() or not loop.is_running():
+            raise _DispatchRejected
+        coro = start()
+        try:
+            pending = asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError:
+            coro.close()
+            raise _DispatchRejected from None
+        while True:
+            try:
+                return pending.result(timeout=0.2)
+            except concurrent.futures.TimeoutError:
+                if pending.done():
+                    return pending.result()
+                # An already admitted session must be handed to the worker.
+                # Cancellation may only win BEFORE in-memory registration.
+                if (not available() or not loop.is_running()) and admission.cancel():
+                    pending.cancel()
+                    raise _DispatchRejected from None
+
+
+def resume_task(task_id, only_failed=False, only_skipped=False, *, deps, source_check=None):
     """T57 C8：新增 only_skipped（与 only_failed 同构、互斥、bool
     校验）——True 时仅恢复 skipped 条目（"继续下载"仍负责
     pending/failed）。默认 False 行为与旧版逐字节一致；任务
@@ -1113,7 +1217,8 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
     if only_failed and only_skipped:
         return {"ok": False,
                 "error": "only_failed 与 only_skipped 不能同时开启"}
-    if deps.client() is None:
+    client = deps.client()
+    if client is None:
         print("[GUI] need_login: resume_task")
         return {"ok": False, "need_login": True}
     # T49：按 id 直读单个任务（deps.load_task），不再 load_tasks()
@@ -1122,6 +1227,14 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
     t = deps.load_task(task_id)
     if t is None or t.get("id") != task_id:
         return {"ok": False, "error": "任务不存在"}
+    conflict = {"ok": False, "code": "revision_conflict", "error": "任务已变化，请重新读取"}
+    checked = None
+    if source_check is not None:
+        if not source_check(t):
+            return conflict
+        checked = _CheckedResume(deps, source_check, client)
+        if not checked.current():
+            return conflict
     task_folder, folder_error = deps.resolve_runtime_folder(
         t.get("folder"), create=True
     )
@@ -1134,6 +1247,8 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
     # 未注册的窗口；open_download_session 内另有同源兜底）
     if deps.is_task_moving(task_id):
         return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
+    if checked and not checked.current():
+        return conflict
     try:
         _preflight_smb_task(t, deps)
     except (OSError, ValueError, TypeError, ImportError) as exc:
@@ -1146,7 +1261,11 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         r = deps.reconcile_task(t)
     except (OSError, ValueError, TypeError, KeyError, ImportError):
         return {"ok": False, "error": "Could not verify the download destination."}
-    if r["changed"]:
+    if checked and not checked.current():
+        return conflict
+    # A checked resume must not overwrite a concurrent edit or invalidate its
+    # own revision before admission. A live session flushes its task on close.
+    if r["changed"] and not checked:
         deps.save_task(t, force=True)
     # T57：only_skipped 只拉 skipped（C10：语义单一，不兼带
     # pending/failed）；pull_records 的 make 确认消息后自动重置
@@ -1159,6 +1278,10 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         statuses = ("pending", "failed")
     n = sum(1 for ti in t["items"] if ti["status"] in statuses)
     if not n:
+        if checked and r["changed"]:
+            if not checked.revalidate() or not checked.current():
+                return conflict
+            deps.save_task(t, force=True)
         return {"ok": False, "error": "没有需要下载的视频"}
     parallel = int(t.get("params", {}).get("parallel") or 1)
 
@@ -1173,6 +1296,8 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         _preflight_smb_task(t, deps)
     except (OSError, ValueError, TypeError, ImportError) as exc:
         return {"ok": False, "error": _smb_preflight_error(exc)}
+    if checked and not checked.current():
+        return conflict
     job_id, cancel_event = deps.jobs.create("download")
     deps.jobs.update(job_id, force=True, state="running",
                      phase="preparing",
@@ -1188,13 +1313,20 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
                          error=error)
         return {"ok": False, "error": error}
     try:
-        fut = asyncio.run_coroutine_threadsafe(
-            deps.open_download_session(
-                deps.client(), t, planned, parallel, gui={},
-                lazy_statuses=statuses, phase_cb=cb,
-                pool=deps.pool(), event_cb=deps.account_sink),
-            deps.engine.loop)
-        sess = fut.result()
+        if checked:
+            sess = checked.open(t, planned, parallel, statuses, cb, cancel_event)
+        else:
+            fut = asyncio.run_coroutine_threadsafe(
+                deps.open_download_session(
+                    deps.client(), t, planned, parallel, gui={},
+                    lazy_statuses=statuses, phase_cb=cb,
+                    pool=deps.pool(), event_cb=deps.account_sink),
+                deps.engine.loop)
+            sess = fut.result()
+    except _DispatchRejected:
+        deps.jobs.update(job_id, state="error", phase="error",
+                         phase_detail=deps.phase_text("error"), error=conflict["error"])
+        return conflict
     except Exception as e:
         info = deps.friendly_error(e, scope="download")
         deps.jobs.update(job_id, state="error", phase="error",
@@ -1216,6 +1348,7 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         target=deps.dl_worker,
         args=(job_id, cancel_event, task_id, t, sess,
               statuses),
+        kwargs={"client": checked.client} if checked else {},
         daemon=True, name="dl-" + job_id,
     ).start()
     deps.start_dl_cancel_watcher(job_id, cancel_event, task_id)
