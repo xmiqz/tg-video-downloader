@@ -98,7 +98,7 @@ from tvd_resume import (
     prepare_resume_state,
 )
 
-# 程序所在目录：打包后是 exe 目录，开发态是脚本目录
+# 程序所在目录：打包后是 exe 目录，开发态是仓库根目录
 APP_DIR = config_service.application_directory()
 
 # Existing portable directory wins on every start, regardless of current locale.

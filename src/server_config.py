@@ -239,8 +239,9 @@ def _config_path_from_env():
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="python -m server_app",
-        description="TG 视频下载器 v2.4 无头 Web 服务",
+        prog=("python src/server_app.py" if pathlib.Path(__file__).resolve().parent.name == "src"
+              else "python -m server_app"),
+        description="TG 视频下载器无头 Web 服务",
     )
     parser.add_argument("--host", help="监听地址，默认 127.0.0.1")
     parser.add_argument("--port", type=int, help="监听端口，默认 8787")

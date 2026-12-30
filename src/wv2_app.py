@@ -1618,10 +1618,7 @@ def main(argv=None):
                         help="自测窗口存活秒数（默认 12）")
     parser.add_argument("--seconds", type=float, default=9.0,
                         help="液态管线自测时长（默认 9，要求 >= 8）")
-    parser.add_argument("--loader",
-                        default=os.path.join(
-                            here, "webview2_arm64", "runtimes", "win-arm64",
-                            "native", "WebView2Loader.dll"))
+    parser.add_argument("--loader", help="自定义 WebView2Loader 路径，默认按进程架构自动选择")
     parser.add_argument("--web", default=os.path.join(os.path.dirname(here), "web"))
     parser.add_argument("--evidence-dir", default=default_evidence)
     parser.add_argument("--user-data",
