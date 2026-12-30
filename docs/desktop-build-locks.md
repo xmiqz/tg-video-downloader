@@ -1,6 +1,6 @@
 # 桌面构建与 CI 依赖锁
 
-桌面构建和 CI 使用 CPython 3.12。锁文件分开，避免把测试工具或 GUI 依赖装入不需要它们的打包环境：
+CI 与 Linux、macOS 终端构建使用 CPython 3.12。下方示例也以 3.12 解析依赖。Windows 发布构建固定 CPython 3.14.11，并在打包前检查架构和实际加载的 OpenSSL 版本。各环境独立锁定依赖。
 
 - Windows GUI/TUI（x64、ARM64）：`requirements/desktop-windows.txt`，复用服务依赖，再加 PyInstaller。
 - Linux/macOS CLI（各 x64、ARM64）：`requirements/desktop-cli.txt`。

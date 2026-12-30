@@ -15,8 +15,7 @@ Public jobs keep the full report in runner-local temporary storage. The separate
 rather than producing a green result. Pull-request CI checks the exact
 checkout, and public build/container release preflight rechecks the exact
 resolved source commit before allowing its dependent build or publication jobs.
-A legacy source tag without this gate will be refused for publication until an
-explicitly reviewed release path supplies a current scan.
+Rebuilds must use a source that supports this lock layout, signed verification and the minimal dependency receipt. Older tags without these checks remain blocked. Never move a tag to make a rebuild pass.
 
 The exception file is empty by default. Do not add a blanket ignore. A request
 for a time-limited exception names the exact package, version and GHSA, a
