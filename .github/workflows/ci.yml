@@ -80,8 +80,16 @@ jobs:
           python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements/ci-lock.txt
           python -m pip check
 
-      - name: Compile
-        run: python -m py_compile server_app.py server_auth.py server_config.py gui.py tg_video_dl.py docker-entrypoint.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py
+      - name: Check source layout and compile all product modules
+        shell: bash
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          extensions = {".py", ".txt", ".cs"}
+          if any(p.is_file() and p.suffix.lower() in extensions for p in Path(".").iterdir()):
+              raise SystemExit("Keep code in src/, build/ or tools/ and dependency lists in requirements/")
+          PY
+          python -m compileall -q src build tools
 
       - name: Check the signed Windows and Linux QA result
         shell: bash

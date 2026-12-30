@@ -17,3 +17,10 @@ uv pip compile requirements/desktop-windows.txt --python-version 3.12 \
 Retain the explanatory header. Resolution keeps existing locked versions if they satisfy the constraints. Add `--upgrade-package PACKAGE` only when intentionally updating a dependency. Check the Windows and macOS environment markers, run PR builds for all six targets, and verify Windows QR sign-in. Do not bypass the lock with an installation that ignores hashes. The build-tool lock pins universal wheels for pip and setuptools. Setuptools is a dependency of the PyInstaller packaging tool and builds `pyaes`, the only dependency allowed to build from a source distribution.
 
 The lockfiles come from the source commit being built. The workflow stops if an older commit has no lockfile; it does not fall back to an unlocked install. Locking Python dependencies does not pin the entire runner, signing tools, or output timestamps and does not guarantee byte-identical builds.
+
+From the checkout root, run the following commands in an environment with the matching dependencies. Source mode keeps using the existing portable data directory at the checkout root.
+
+- Windows GUI · `python src/gui.py`
+- Terminal · `python src/tg_video_dl.py`
+- Server options · `python src/server_app.py --help`
+- Desktop build · `python build/desktop.py dist`

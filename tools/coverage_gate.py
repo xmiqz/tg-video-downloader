@@ -56,16 +56,18 @@ def measure(files: dict, names, hit_key: str, total_key: str, target: int) -> Re
 def results(report: dict, root: Path = ROOT) -> tuple[Result, Result]:
     if report.get("meta", {}).get("branch_coverage") is not True:
         raise ValueError("coverage must be collected with branch instrumentation")
-    files = report["files"]
+    files = {path.replace("\\", "/"): data for path, data in report["files"].items()}
     backend = sorted({
-        file.name for pattern in BACKEND_PATTERNS for file in root.glob(pattern)
+        file.relative_to(root).as_posix() for pattern in BACKEND_PATTERNS
+        for file in (root / "src").glob(pattern)
         if file.is_file()
     })
-    if not set(CORE).issubset(backend):
+    core = ["src/" + name for name in CORE]
+    if not set(core).issubset(backend):
         raise ValueError("configured core scope is not present in the checkout")
     return (
         measure(files, backend, "covered_lines", "num_statements", 80),
-        measure(files, CORE, "covered_branches", "num_branches", 90),
+        measure(files, core, "covered_branches", "num_branches", 90),
     )
 
 

@@ -558,7 +558,8 @@ def _app_icon_path():
     if not here:
         return ""
     here = here.replace("/", "\\")
-    cut = here.rfind("\\")
+    # Source modules are in src/, one directory below build/.
+    cut = here.rfind("\\", 0, here.rfind("\\"))
     return (here[:cut] + "\\build\\tvg.ico") if cut >= 0 else ""
 
 

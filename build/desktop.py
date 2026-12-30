@@ -9,7 +9,7 @@ TG视频下载器 —— 跨平台一键打包脚本（PyInstaller）
   （PyInstaller 不支持交叉编译，每个平台在自己的 runner 上构建）
 
 用法：
-  python build.py [输出目录]
+  python build/desktop.py [输出目录]
 """
 import json
 import os
@@ -19,7 +19,8 @@ import shutil
 import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE = os.path.join(HERE, "src")
 
 # 构建中间目录强制用纯 ASCII 路径，避免中文路径导致的 hook/编码问题
 WORK = os.path.join(HERE, "build_tmp")
@@ -176,7 +177,7 @@ def build_windows_gui(dist):
     arm64 = is_arm64_windows()
     name = "TG视频下载器_ARM64" if arm64 else "TG视频下载器"
     web_dir = os.path.join(HERE, "web")
-    lib_dir = os.path.join(HERE, "lib")
+    lib_dir = os.path.join(SOURCE, "lib")
     rthook = _write_stdio_runtime_hook()
     cmd = [
         sys.executable, "-m", "PyInstaller",
@@ -189,7 +190,7 @@ def build_windows_gui(dist):
         # gui._choose_folder_win compiles folderpicker.cs at runtime with the
         # system .NET compiler, so the shim has to sit beside gui.py inside the
         # bundle. Without it, 浏览 dies with "缺少 folderpicker.cs".
-        "--add-data", os.path.join(HERE, "folderpicker.cs") + os.pathsep + ".",
+        "--add-data", os.path.join(SOURCE, "folderpicker.cs") + os.pathsep + ".",
         # 窗口类图标与 exe 图标同一母版；冻结态由 wv2_native 从 assets/ 载入
         "--add-data", os.path.join(HERE, "build", "tvg.ico") + os.pathsep + "assets",
         # 版本戳：登录页页脚显示版本号（桌面端无 TGDL_VERSION 注入）
@@ -215,7 +216,7 @@ def build_windows_gui(dist):
                 "unittest", "test", "pydoc"):
         cmd += ["--exclude-module", mod]
 
-    cmd.append(os.path.join(HERE, "gui.py"))
+    cmd.append(os.path.join(SOURCE, "gui.py"))
     print(">>", " ".join(cmd))
     subprocess.check_call(cmd)
 
@@ -236,7 +237,7 @@ def build_windows_tui(dist):
         "--distpath", dist,
         "--workpath", WORK,
         "--specpath", WORK,
-        os.path.join(HERE, "tg_video_dl.py"),
+        os.path.join(SOURCE, "tg_video_dl.py"),
     ]
     print(">>", " ".join(cmd))
     subprocess.check_call(cmd)
@@ -264,7 +265,7 @@ def build_cli(dist):
         "--distpath", dist,
         "--workpath", WORK,
         "--specpath", WORK,
-        os.path.join(HERE, "tg_video_dl.py"),
+        os.path.join(SOURCE, "tg_video_dl.py"),
     ]
     print(">>", " ".join(cmd))
     subprocess.check_call(cmd)

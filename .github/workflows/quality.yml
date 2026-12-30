@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '*.py'
+      - 'src/**'
+      - 'build/**'
       - 'web/**'
       - 'package.json'
       - '.github/workflows/ci.yml'
@@ -52,7 +54,7 @@ jobs:
       - name: Type-check selected data-integrity and retry modules
         run: >-
           python -m mypy --check-untyped-defs --follow-imports=silent --ignore-missing-imports
-          --python-version 3.12 tvd_models.py tvd_integrity.py tvd_download_errors.py
-          tvd_io.py tvd_storage.py tvd_retry.py
+          --python-version 3.12 src/tvd_models.py src/tvd_integrity.py src/tvd_download_errors.py
+          src/tvd_io.py src/tvd_storage.py src/tvd_retry.py
       - name: Verify both coverage floors and the complete private test matrix
         run: python -I tools/verify_qa.py "$GITHUB_SHA"

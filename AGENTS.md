@@ -27,7 +27,7 @@
 
 - 后端：`python -m pytest -q`；覆盖服务、认证、RPC、持久化、Compose 契约及版本号。
 - 前端：`node --test "tests/js/*.test.mjs"`；覆盖视图逻辑、主题、动效及完整布局和截图矩阵。
-- 桌面构建：`python build.py dist`；涉及 Compose 时执行 `docker compose config`。
+- 桌面构建：`python build/desktop.py dist`；涉及 Compose 时执行 `docker compose config`。
 - 保持既有覆盖率门禁、安全依赖门禁、发布校验及其范围和阈值；修改门禁必须同步更新私有 QA 测试。
 - Docker 必须验证 `linux/amd64` 与 `linux/arm64`；使用 QEMU 时明确标为非原生硬件验证。无法执行的项目注明原因，不能标记为通过。
 - 发布或晋升正式版须满足维护者为本版确定的全部必需验收条件和观察期。未完成项不冒充通过。
@@ -53,6 +53,7 @@
 
 - 不做无关重构，优先修复根因并保持既有风格。规则优先写入本文件或正式文档，不散落在注释。提交前排除行尾噪声、构建产物、pytest 临时文件与个人数据。
 - `web/`：零构建 ES Module + CSS 前端，入口 `index.html`、`taskedit.html`、`setup.html`。
-- `server_app.py`、`server_auth.py`、`server_config.py`：浏览器及 NAS 服务；`gui.py`、`wv2_*`：Windows WebView2 桌面壳。
+- `src/` 存放运行模块。浏览器和 NAS 服务从 `src/server_app.py` 启动，桌面壳使用 `src/gui.py` 和 `src/wv2_*.py`，终端从 `src/tg_video_dl.py` 启动。
+- 根目录不放 Python、C# 源文件或 TXT 清单。桌面打包放在 `build/`，依赖和锁文件放在 `requirements/`，独立工具放在 `tools/`。
 - `.github/workflows/ci.yml`：目标分支检查；`quality.yml`：覆盖率；`build.yml`：多平台桌面构建及发布；`container.yml`：Docker 构建、GHCR 发布与校验。
 - `tools/release_preflight.py` 与实际依赖安全、打包、覆盖率、容器校验工具及必要运行模块须保留。不得仅凭文件名含 test/QA 就删除实际调用的运行模块。

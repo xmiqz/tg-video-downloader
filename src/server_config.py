@@ -25,7 +25,7 @@ DEFAULT_PORT = 8787
 
 # 构建元信息：由 Dockerfile 的 ARG/ENV 在构建时注入，手工运行时缺省为开发态。
 # 这两个 TGDL_* 变量名同时在 compose.yaml 里透传，compose 契约测试会逐字核对。
-# 桌面安装包没有这些环境变量，build.py 会把同一份信息写进
+# 桌面安装包没有这些环境变量，build/desktop.py 会把同一份信息写进
 # assets/version.json 随包带走，冻结态由 _stamp_build_info() 读回。
 PROJECT_URL = "https://github.com/xmiqz/tg-video-downloader"
 BUILD_SHA_LENGTH = 7

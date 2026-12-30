@@ -114,7 +114,7 @@ def resource_dir():
         p = base / "web"
         if p.exists():
             return str(p)
-    return str(pathlib.Path(__file__).resolve().parent / "web")
+    return str(core.APP_DIR / "web")
 
 
 _login_log = logging.getLogger("gui.login")

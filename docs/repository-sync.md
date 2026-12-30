@@ -17,9 +17,8 @@
 ## 目录
 
 - `web/` 放浏览器客户端，`web/js/views/` 管理各视图，`web/css/` 管理样式。
-- `server_*.py` 负责浏览器服务，`gui.py` 和 `wv2_*.py` 提供桌面宿主。
-- `tg_video_dl.py` 是命令行入口。`tvd_*.py` 是共用业务模块，按下载、任务、媒体和存储命名。保留这些导入路径以兼容现有入口与打包器。
-- `build.py`、`build/tvg.ico`、`Dockerfile`、`compose.yaml` 是桌面和容器的构建、部署入口。
+- `src/` 是 Python 运行模块的导入根目录。服务使用 `server_*.py`，桌面使用 `gui.py`、`wv2_*.py`、`folderpicker.cs` 和 `lib/`，终端使用 `tg_video_dl.py`，共用逻辑使用 `tvd_*.py`。
+- `build/desktop.py` 和 `build/tvg.ico` 用于桌面打包。`Dockerfile` 与 `compose.yaml` 是容器入口。源码运行时仍在仓库根目录查找原有便携数据，打包后仍在可执行文件旁查找。无需移动已有数据。
 - `requirements/` 集中管理服务端、Windows 桌面、终端、CI 与质量工具的依赖。带 `-lock.txt` 后缀的文件固定版本和摘要。原 `requirements-名称.txt` 对应 `requirements/名称.txt`。
 - `tools/` 与 `.github/workflows/` 保留构建、覆盖率、依赖安全和发布校验。
 - `docs/` 保留现行手册。`release-notes/` 在创建候选或发布时存放该版的正式说明。[历史版本](screenshot-archive.md)可由固定标签追溯。

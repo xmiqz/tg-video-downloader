@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import sys
 
 import taskport
 from tvd_storage import _read_task_payload
@@ -12,6 +13,16 @@ PORTABLE_DATA_NAMES = {
     "en": "TG Video Downloader Data",
     "ja": "TG動画ダウンローダーデータ",
 }
+
+
+def application_directory():
+    """Keep portable data beside the executable or at the checkout root."""
+    if getattr(sys, "frozen", False):
+        return pathlib.Path(sys.executable).resolve().parent
+    here = pathlib.Path(__file__).resolve().parent
+    # Repository modules live in src/. Container and Unix packages install
+    # the same modules directly into app/ alongside the web assets.
+    return here.parent if here.name == "src" else here
 
 
 def portable_data_language(language=None):
