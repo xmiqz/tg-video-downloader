@@ -616,8 +616,16 @@ class ShellWindow(wn.NativeWindow):
         self.min_size = (int(min_size[0]), int(min_size[1]))
         self.bg_brush = wn.gdi32.CreateSolidBrush(parse_color(background_color))
         self.view = _WindowView(self)
+        self.tray = None
         super().__init__(title, int(width), int(height))
         host_app.register_window(self)
+        if not self.is_aux:
+            try:
+                from tvd_tray import Tray
+                self.tray = Tray(self.hwnd)
+            except (AttributeError, OSError):
+                # The normal minimize and close paths still work without Explorer.
+                self.tray = None
         # T19c：沉浸式标题栏随建窗底色定深浅（深底=深色 caption + Mica），
         # 对齐 Windows 自带软件窗口标签观感；失败静默不阻塞建窗
         try:
@@ -637,6 +645,8 @@ class ShellWindow(wn.NativeWindow):
     # -- 窗口过程 ------------------------------------------------------------
 
     def handle_message(self, hwnd, msg, wparam, lparam):
+        if self.tray is not None and self.tray.handle(msg, wparam, lparam):
+            return 0
         if msg == WM_ERASEBKGND:
             # 浏览器首帧前用背景色擦除，避免白屏闪烁
             cr = wn.RECT()
