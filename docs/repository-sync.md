@@ -37,6 +37,7 @@
 密钥轮换和门禁变更均需独立审查并重跑私有回归。
 
 在对应提交的干净检出目录中运行 `python -I tools/verify_qa.py <完整提交号>`。
+`npm test` 直接验证当前提交的结果，需要在命令行可用的 `python`。完整测试和专项回归从独立验收环境运行。
 检查需要可读取 `origin` 的 Git 和支持签名验证的 OpenSSH。
 签名最长有效七天。缺失、取回失败、密钥不符、未来时间或提交变化都会阻止放行。
 PR 校验实际检出的合并提交，变基或重新合并后需要重新验收。
@@ -46,9 +47,11 @@ PR 校验实际检出的合并提交，变基或重新合并后需要重新验�
 ## Verification · 検証
 
 Run `python -I tools/verify_qa.py <commit>` at the exact checkout with Git and OpenSSH.
+Use `npm test` to verify HEAD with Python on the command line. Run individual tests in the private QA checkout.
 The signed Windows and Linux result expires after seven days.
 [Quality checks](quality-checks.en.md) apply to both platforms.
 
 Git と OpenSSH を使い、対象コミットで `python -I tools/verify_qa.py <commit>` を実行します。
+`npm test` は現在のコミットに対する結果を検証します。個別テストは独立環境で実行します。
 Windows と Linux の署名付き結果の有効期間は最長 7 日です。
 両環境に[品質基準](quality-checks.ja.md)を適用します。

@@ -1,14 +1,13 @@
 {
   "name": "tg-video-downloader-web",
-  "version": "2.7.2",
+  "version": "3.2.0-dev",
   "private": true,
-  "description": "v2.7 frontend regression suite (zero-build ES modules, node:test only)",
+  "description": "TVD web client and signed QA verification",
   "type": "module",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test \"tests/js/*.test.mjs\"",
-    "test:defects": "node --test \"tests/js/defects.test.mjs\""
+    "test": "python -I tools/verify_qa.py"
   }
 }
