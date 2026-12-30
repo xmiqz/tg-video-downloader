@@ -32,11 +32,11 @@ See source accounts, tasks and destinations together. Group downloads by account
 
 **Desktop**
 
-<img src="docs/images/v3.1/desktop-stage.gif" width="859" alt="Animated desktop stage">
+<img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif" width="859" alt="Animated desktop stage">
 
 <table>
 <tr><th>Tablet</th><th>Phone</th></tr>
-<tr><td><img src="docs/images/v3.1/tablet-stage.gif" width="652" alt="Animated tablet stage"></td><td><img src="docs/images/v3.1/phone-stage.gif" width="346" alt="Animated phone stage"></td></tr>
+<tr><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif" width="652" alt="Animated tablet stage"></td><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif" width="346" alt="Animated phone stage"></td></tr>
 </table>
 
 These animations show the stage layout with sample tasks in version 3.1. [Historical screenshots](docs/screenshot-archive.md)
