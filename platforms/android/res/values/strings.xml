@@ -1,0 +1,21 @@
+<resources>
+    <string name="title">Connect to TVD</string>
+    <string name="help">Enter the HTTPS address of your TVD 3.2 server. Sign in on the server page after connecting.</string>
+    <string name="server">Server address</string>
+    <string name="connect">Connect</string>
+    <string name="forget">Forget this server</string>
+    <string name="checking">Checking your server…</string>
+    <string name="invalid">Enter an HTTPS address without a path, password, query or fragment.</string>
+    <string name="unreachable">Could not reach TVD. Check the address, certificate and network.</string>
+    <string name="mismatch">This server is not running TVD 3.2.</string>
+    <string name="switch_server">Server</string>
+    <string name="retry">Retry</string>
+    <string name="no_webview">This device needs an updated Android System WebView.</string>
+    <string name="forgot">Disconnected. Local browser data was cleared.</string>
+    <string name="load_error">Web page could not be loaded.</string>
+    <string name="forget_confirm">This will clear the saved address and this app’s cookies and site data.</string>
+    <string name="remove">Forget</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="abort">Cancel connection</string>
+</resources>

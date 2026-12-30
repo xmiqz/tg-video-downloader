@@ -1,0 +1,21 @@
+<resources>
+    <string name="title">TVD に接続</string>
+    <string name="help">TVD 3.2 サーバーの HTTPS アドレスを入力してください。接続後、サーバー画面でログインします。</string>
+    <string name="server">サーバーアドレス</string>
+    <string name="connect">接続</string>
+    <string name="forget">サーバーの登録を解除</string>
+    <string name="checking">サーバーを確認中…</string>
+    <string name="invalid">パス、パスワード、クエリ、フラグメントを含まない HTTPS アドレスを入力してください。</string>
+    <string name="unreachable">TVD に接続できません。アドレス、証明書、ネットワークを確認してください。</string>
+    <string name="mismatch">このサーバーは TVD 3.2 に対応していません。</string>
+    <string name="switch_server">サーバー</string>
+    <string name="retry">再試行</string>
+    <string name="no_webview">Android システムの WebView を更新してください。</string>
+    <string name="forgot">接続を解除し、ローカルの閲覧データを消去しました。</string>
+    <string name="load_error">ページを読み込めません。</string>
+    <string name="forget_confirm">保存済みのアドレス、アプリの Cookie とサイトデータを消去します。</string>
+    <string name="remove">解除</string>
+    <string name="cancel">キャンセル</string>
+    <string name="back">戻る</string>
+    <string name="abort">接続をキャンセル</string>
+</resources>

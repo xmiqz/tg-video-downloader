@@ -1,0 +1,412 @@
+package org.tvd.client;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+
+/** Native pairing and navigation for phones, tablets and remote controls. */
+public final class MainActivity extends Activity {
+    private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
+    private static final int AUTO = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private static final int INK = 0xff17263b;
+    private static final int BLUE = 0xff174dcc;
+    private static final int CANVAS = 0xfff5f8fc;
+    private static final String SAVED = "server_origin";
+    // A cancelled TLS connect may still be waiting on the platform's socket
+    // timeout. Retain at most the most recent pending check.
+    private final ExecutorService worker = new ThreadPoolExecutor(
+            1, 1, 0, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(1),
+            new ThreadPoolExecutor.DiscardOldestPolicy());
+    private Future<?> pending;
+    private int generation;
+    private FrameLayout root;
+    private SharedPreferences prefs;
+    private WebView browser;
+    private EditText field;
+    private TextView notice;
+    private Button connect;
+    private Button forget;
+    private boolean tv;
+    private ScrollView pairingView;
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        tv = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+                == Configuration.UI_MODE_TYPE_TELEVISION;
+        prefs = getSharedPreferences("pairing", MODE_PRIVATE);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(CANVAS);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                         insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop,
+                                        oldRight, oldBottom) -> resizePairing());
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        setContentView(root);
+        pairing();
+    }
+
+    private int dp(int size) {
+        return Math.round(size * getResources().getDisplayMetrics().density);
+    }
+
+    private void resizePairing() {
+        if (pairingView == null) return;
+        int available = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
+        if (available <= 0) return;
+        ViewGroup.LayoutParams layout = pairingView.getLayoutParams();
+        int width = Math.min(available, dp(584));
+        if (layout.width != width) {
+            layout.width = width;
+            pairingView.setLayoutParams(layout);
+        }
+    }
+
+    private GradientDrawable box(int fill, int stroke) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(dp(12));
+        drawable.setStroke(dp(2), stroke);
+        return drawable;
+    }
+
+    private Button action(int label, boolean primary, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(tv ? 18 : 16);
+        button.setAllCaps(false);
+        button.setPadding(dp(14), dp(8), dp(14), dp(8));
+        button.setMinHeight(dp(tv ? 52 : 48));
+        button.setTextColor(primary ? Color.WHITE : BLUE);
+        button.setOnClickListener(listener);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_pressed},
+                box(primary ? 0xff0b338f : 0xffc6d9ff, BLUE));
+        background.addState(new int[]{android.R.attr.state_focused},
+                box(primary ? 0xff103799 : 0xffe5efff, 0xffd78213));
+        background.addState(new int[]{}, box(primary ? BLUE : CANVAS, Color.TRANSPARENT));
+        button.setBackground(background);
+        return button;
+    }
+
+    private TextView label(CharSequence value, int size, int color) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        text.setPadding(0, dp(7), 0, dp(7));
+        return text;
+    }
+
+    private void pairing() {
+        cancelRequest();
+        destroyBrowser();
+        root.removeAllViews();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout form = new LinearLayout(this);
+        form.setGravity(Gravity.CENTER_VERTICAL);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(tv ? 32 : 22);
+        form.setPadding(padding, padding, padding, padding);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.icon);
+        form.addView(logo, dp(56), dp(56));
+        TextView title = label(getString(R.string.title), tv ? 31 : 26, INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        form.addView(title);
+        form.addView(label(getString(R.string.help), 16, 0xff465a74));
+        TextView caption = label(getString(R.string.server), 15, INK);
+        form.addView(caption);
+        field = new EditText(this);
+        field.setId(View.generateViewId());
+        caption.setLabelFor(field.getId());
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                           | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setSingleLine(true);
+        field.setTextSize(17);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        field.setHint("https://tvd.example.org");
+        field.setText(prefs.getString(SAVED, ""));
+        field.setTextColor(INK);
+        field.setPadding(dp(14), dp(10), dp(14), dp(10));
+        field.setBackground(box(Color.WHITE, 0xffcbd5e4));
+        field.setOnFocusChangeListener((v, focused) ->
+                v.setBackground(box(Color.WHITE, focused ? BLUE : 0xffcbd5e4)));
+        field.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setOnEditorActionListener((v, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_GO) return false;
+            check();
+            return true;
+        });
+        form.addView(field, MATCH, dp(56));
+        notice = label("", 15, INK);
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(notice);
+        connect = action(R.string.connect, true, v -> {
+            if (pending == null) {
+                check();
+            } else {
+                cancelRequest();
+                result(0);
+            }
+        });
+        form.addView(connect, MATCH, AUTO);
+        forget = action(R.string.forget, false, v -> new AlertDialog.Builder(this)
+                .setTitle(R.string.forget).setMessage(R.string.forget_confirm)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.remove, (d, which) -> forgetServer()).show());
+        forget.setVisibility(prefs.contains(SAVED) ? View.VISIBLE : View.GONE);
+        form.addView(forget, MATCH, AUTO);
+        scroll.addView(form, MATCH, AUTO);
+        root.addView(scroll, new FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER_HORIZONTAL));
+        pairingView = scroll;
+        resizePairing();
+        if (tv && prefs.contains(SAVED)) connect.requestFocus();
+    }
+
+    private void cancelRequest() {
+        generation++;
+        if (pending != null) pending.cancel(true);
+        pending = null;
+    }
+
+    private void result(int error) {
+        pending = null;
+        field.setEnabled(true);
+        connect.setText(error == 0 ? R.string.connect : R.string.retry);
+        forget.setEnabled(true);
+        notice.setTextColor(0xffad231f);
+        notice.setText(error == 0 ? "" : getString(error));
+    }
+
+    private void check() {
+        if (pending != null || !connect.isEnabled()) return;
+        final ServerOrigin origin;
+        try {
+            origin = ServerOrigin.parse(field.getText().toString());
+        } catch (IllegalArgumentException invalid) {
+            result(R.string.invalid);
+            return;
+        }
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+        field.setEnabled(false);
+        forget.setEnabled(false);
+        connect.setText(R.string.abort);
+        connect.requestFocus();
+        notice.setTextColor(INK);
+        notice.setText(R.string.checking);
+        final int request = ++generation;
+        pending = worker.submit(() -> {
+            int status = health(origin);
+            runOnUiThread(() -> {
+                if (request != generation || isFinishing() || isDestroyed()) return;
+                result(status);
+                if (status == 0) open(origin);
+            });
+        });
+    }
+
+    private int health(ServerOrigin origin) {
+        HttpsURLConnection connection = null;
+        try {
+            connection = (HttpsURLConnection) new URL(origin.address + "/healthz").openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            if (connection.getResponseCode() != 200) return R.string.unreachable;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[1024];
+                int read;
+                long deadline = android.os.SystemClock.elapsedRealtime() + 6000;
+                while ((read = stream.read(buffer)) != -1) {
+                    if (out.size() + read > 8192 || Thread.currentThread().isInterrupted()
+                            || android.os.SystemClock.elapsedRealtime() > deadline) {
+                        return R.string.unreachable;
+                    }
+                    out.write(buffer, 0, read);
+                }
+            }
+            JSONObject body = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            if (!Boolean.TRUE.equals(body.opt("ok"))
+                    || !"tg-video-downloader".equals(body.opt("service"))) {
+                return R.string.unreachable;
+            }
+            return ServerOrigin.supports(body.optString("version")) ? 0 : R.string.mismatch;
+        } catch (Exception unavailable) {
+            return R.string.unreachable;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void open(ServerOrigin origin) {
+        try {
+            browser = new WebView(this);
+        } catch (RuntimeException unavailable) {
+            result(R.string.no_webview);
+            return;
+        }
+        prefs.edit().putString(SAVED, origin.address).apply();
+        WebSettings settings = browser.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setDomStorageEnabled(true);
+        settings.setJavaScriptEnabled(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                // Main-frame redirects may bypass shouldInterceptRequest.
+                if (view == browser && !origin.allows(url)) {
+                    view.stopLoading();
+                    failPage(view);
+                }
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                return !origin.allows(req.getUrl().toString());
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                if (origin.allows(req.getUrl().toString()) || "data".equals(req.getUrl().getScheme())) {
+                    return null;
+                }
+                return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError e) {
+                if (req.isForMainFrame() && view == browser) failPage(view);
+            }
+            private void failPage(WebView view) {
+                view.post(() -> {
+                    if (view != browser) return;
+                    pairing();
+                    result(R.string.load_error);
+                });
+            }
+        });
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(action(R.string.switch_server, false, v -> pairing()));
+        TextView host = label(origin.address, 14, INK);
+        host.setSingleLine(true);
+        host.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        header.addView(host, new LinearLayout.LayoutParams(0, AUTO, 1));
+        header.addView(action(R.string.back, false, v -> onBackPressed()));
+        page.addView(header, MATCH, AUTO);
+        page.addView(browser, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        pairingView = null;
+        root.removeAllViews();
+        root.addView(page);
+        browser.loadUrl(origin.address + "/");
+        browser.requestFocus();
+    }
+
+    private void forgetServer() {
+        cancelRequest();
+        prefs.edit().remove(SAVED).apply();
+        field.setText("");
+        forget.setVisibility(View.GONE);
+        connect.setEnabled(false);
+        field.setEnabled(false);
+        int request = generation;
+        try {
+            WebView temporary = new WebView(this);
+            temporary.clearCache(true);
+            temporary.clearHistory();
+            temporary.destroy();
+            WebStorage.getInstance().deleteAllData();
+            CookieManager.getInstance().removeAllCookies(removed -> {
+                if (generation != request || isDestroyed()) return;
+                field.setEnabled(true);
+                connect.setEnabled(true);
+                notice.setTextColor(INK);
+                notice.setText(R.string.forgot);
+            });
+        } catch (RuntimeException unavailable) {
+            connect.setEnabled(true);
+            result(R.string.no_webview);
+        }
+    }
+
+    private void destroyBrowser() {
+        if (browser == null) return;
+        WebView old = browser;
+        browser = null;
+        old.stopLoading();
+        if (old.getParent() != null) ((ViewGroup) old.getParent()).removeView(old);
+        old.destroy();
+    }
+
+    @Override public void onBackPressed() {
+        if (pending != null) {
+            cancelRequest();
+            result(0);
+        } else if (browser == null) {
+            super.onBackPressed();
+        } else if (browser.canGoBack()) {
+            browser.goBack();
+        } else {
+            pairing();
+        }
+    }
+
+    @Override protected void onDestroy() {
+        cancelRequest();
+        destroyBrowser();
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+}
