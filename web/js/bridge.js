@@ -267,7 +267,80 @@ function boot() {
   // ---------- ③ 全局接缝 + pywebviewready ----------
   // Existing api.<method>(...args) calls keep their contract. Advanced
   // callers use pywebview.rpc(method, params, {signal, timeoutMs}).
+  // Dedicated same-origin bounded binary image fetch. The desktop token
+  // stays in its existing header closure (never URL/query/blob metadata).
+  async function previewThumbnail(body, signal) {
+    const headers={"Content-Type":"application/json"};
+    if(token)headers.Authorization="Bearer "+token;
+    const response=await fetch(baseUrl+"/preview/thumbnail",{
+      method:"POST",headers,credentials:"same-origin",cache:"no-store",
+      redirect:"error",referrerPolicy:"no-referrer",body:JSON.stringify(body),signal
+    });
+    if(!response.ok){
+      try{await response.body?.cancel();}catch{}
+      const error=new Error("thumbnail_failed");
+      error.code=response.status===404?"thumbnail_unavailable":
+        response.status===429?"thumbnail_busy":"thumbnail_failed";
+      throw error;
+    }
+    return boundedMediaBlob(response, "image/jpeg", 128 * 1024);
+  }
+
+  async function boundedMediaBlob(response, mime, limit) {
+    const contentLength=response.headers.get("content-length");
+    if(response.headers.get("content-type")!==mime||
+      (contentLength!==null&&(!/^\d+$/.test(contentLength)||Number(contentLength)>limit))||
+      !response.body?.getReader){try{await response.body?.cancel();}catch{}throw Error("invalid_thumbnail");}
+    const reader=response.body.getReader(),parts=[];
+    let total=0;
+    try{
+      for(;;){
+        const part=await reader.read();
+        if(part.done)break;
+        total+=part.value.byteLength;
+        if(total>limit){await reader.cancel();throw Error("invalid_thumbnail");}
+        parts.push(part.value);
+      }
+      if(!total || (contentLength!==null && total!==Number(contentLength)))throw Error("invalid_thumbnail");
+      return new Blob(parts,{type:mime});
+    }finally{reader.releaseLock();}
+  }
+
+  async function itemMedia(body, signal) {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const response = await fetch(baseUrl + "/media/item", {
+      method: "POST", headers, credentials: "same-origin", cache: "no-store",
+      redirect: "error", referrerPolicy: "no-referrer", body: JSON.stringify(body), signal,
+    });
+    if (!response.ok || body.operation === "info") {
+      const value = await response.json();
+      if (!response.ok || !value?.ok) {
+        const error = new Error("media_failed");
+        error.code = value?.error;
+        throw error;
+      }
+      return value;
+    }
+    return body.operation === "interpolate"
+      ? boundedMediaBlob(response, "video/mp4", 256 * 1024 * 1024)
+      : boundedMediaBlob(response, "image/jpeg", 128 * 1024);
+  }
+
   window.pywebview = { api: proxy, rpc: rpcWithOptions };
+  window.pywebview.previewThumbnail = previewThumbnail;
+  if (token && window.__TVG_HOST_MODE === "desktop") {
+    window.pywebview.previewChoices = async function (body) {
+      const response = await fetch(baseUrl + "/preview/choices", {
+        method: "POST", headers: {"Content-Type":"application/json", Authorization:"Bearer " + token},
+        credentials: "same-origin", cache: "no-store", redirect: "error",
+        referrerPolicy: "no-referrer", body: JSON.stringify(body),
+      });
+      if (!response.ok) return {ok:false, status:response.status};
+      return response.json();
+    };
+  }
+  window.pywebview.itemMedia = itemMedia;
   window.dispatchEvent(new Event("pywebviewready"));
 
   // ---------- ④ WS：鉴权、白名单投递、断线指数退避重连 ----------
@@ -327,6 +400,13 @@ function boot() {
     reconnectTimer = setTimeout(connectWs, wait);
     backoff = Math.min(backoff * 2, BACKOFF_MAX);
   }
+
+  let watchActive = false;
+  let sendWatch = null;
+  window.addEventListener("tg:watch_active", (ev) => {
+    watchActive = ev.detail === true;
+    if (sendWatch) sendWatch();
+  });
 
   function connectWs() {
     if (stopped) return;
@@ -419,6 +499,12 @@ function boot() {
       }
     }
 
+    function sendActiveWatch() {
+      if (!authed || !sequenced || ws.readyState !== 1) return;
+      try { ws.send(JSON.stringify({ type: "active_watch", enabled: watchActive })); }
+      catch (_) { ws.close(); }
+    }
+
     ws.addEventListener("open", () => {
       // 连上后首消息必须是鉴权
       ws.send(JSON.stringify({ token: token }));
@@ -440,6 +526,8 @@ function boot() {
             lastSeq = msg.seq;
             requestResync(); // 每次连接/重连都先取完整状态基线
           }
+          sendWatch = sendActiveWatch;
+          if (watchActive) sendActiveWatch();
           console.info("[bridge] WS 已连接并通过鉴权");
         } else {
           // 鉴权阶段收到非 auth_ok：关闭后走重连
@@ -448,8 +536,15 @@ function boot() {
         return;
       }
 
+      if (msg && msg.type === "active_delta") {
+        if (watchActive && sequenced && !resyncing) {
+          window.dispatchEvent(new CustomEvent("tg:active_delta", { detail: msg }));
+        }
+        return;
+      }
       if (msg && msg.type === "state_snapshot") {
         if (sequenced) applySnapshot(msg);
+        if (watchActive && !resyncing) sendActiveWatch();
         return;
       }
       if (msg && msg.type === "resync_required") {
@@ -478,6 +573,7 @@ function boot() {
     });
 
     ws.addEventListener("close", (ev) => {
+      if (sendWatch === sendActiveWatch) sendWatch = null;
       if (authed || ev.code === 4401) {
         // 4401：鉴权失败；仍按退避重试（服务重启后可能恢复）
       }

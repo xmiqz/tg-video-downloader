@@ -2387,6 +2387,7 @@ async function doLogout(btn) {
       toast("error", (r && r.error) || "退出登录失败");   // app.js:652 逐字兜底
       return;
     }
+    window.dispatchEvent(new CustomEvent("tg:account_reset"));
     // T56 Bug5：小号提升为主号——不弹登录卡不重置（app.js:654/609-630）
     if (r.stage === "promoted") {
       await afterPromote(r);

@@ -383,6 +383,7 @@ const STRINGS = Object.freeze({
   newCustomFolderInvalid: ["请输入有效的文件夹名称（不能包含路径分隔符）。", "Enter a valid folder name without path separators.", "パス区切り文字を含まない有効なフォルダー名を入力してください。"],
   newSmbFolderAllowed: ["浏览此 SMB 连接中的文件夹。", "Browse folders in this SMB connection.", "この SMB 接続内のフォルダーを参照します。"],
   newSmbFolderRoot: ["连接根目录", "Connection root", "接続のルート"],
+  newSmbFolderNotSelectable: ["此目录不能作为保存位置，请选择其他目录。", "Choose a different folder for saving.", "このフォルダーには保存できません。別のフォルダーを選んでください。"],
   newSmbFolderSelectable: ["可以选择当前目录。下载时会再次检查。", "This folder can be selected. It will be checked again when downloading.", "現在のフォルダーを選択できます。ダウンロード時に再確認します。"],
   newSmbFolderTruncated: ["目录较多，仅显示部分文件夹。", "Many entries; only some folders are shown.", "項目が多いため、一部のフォルダーのみ表示しています。"],
   newFolderAllowed: ["仅显示服务器允许目录内的文件夹。", "Only folders inside allowed server directories are shown.", "サーバーの許可ディレクトリ内のフォルダーのみを表示します。"],
