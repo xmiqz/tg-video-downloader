@@ -37,12 +37,12 @@ RUN groupadd --gid 10001 tgdl \
     && chown 10001:10001 /data
 
 COPY --from=builder /opt/venv /opt/venv
-COPY server_app.py server_auth.py server_config.py gui.py host.py \
-     tg_video_dl.py wallpaper.py taskport.py docker-entrypoint.py LICENSE /app/
-COPY telegram_login.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py /app/
-COPY tvd_smb.py tvd_smb_registry.py tvd_smb_task_selection.py tvd_smb_delivery.py tvd_smb_task_delivery.py /app/
-COPY tvd_control.py tvd_execution.py tvd_agent.py tvd_update.py /app/
-COPY tvd_preview_dedup.py tvd_preview_thumbnail.py tvd_preview_draft.py tvd_task_summary.py tvd_item_media.py /app/
+COPY src/server_app.py src/server_auth.py src/server_config.py src/gui.py src/host.py \
+     src/tg_video_dl.py src/wallpaper.py src/taskport.py src/docker-entrypoint.py LICENSE /app/
+COPY src/telegram_login.py src/tvd_media.py src/tvd_search_filters.py src/tvd_download_errors.py src/tvd_resume.py src/tvd_integrity.py src/tvd_retry.py src/tvd_transfer.py src/tvd_download.py src/tvd_session.py src/tvd_scheduler.py src/tvd_accounts.py src/tvd_search.py src/tvd_messages.py src/tvd_storage.py src/tvd_reconcile.py src/tvd_files.py src/tvd_application.py src/tvd_persistence.py src/tvd_download_ui.py src/tvd_task_application.py src/tvd_job_application.py src/tvd_config.py src/tvd_models.py src/tvd_io.py /app/
+COPY src/tvd_smb.py src/tvd_smb_registry.py src/tvd_smb_task_selection.py src/tvd_smb_delivery.py src/tvd_smb_task_delivery.py /app/
+COPY src/tvd_control.py src/tvd_execution.py src/tvd_agent.py src/tvd_update.py /app/
+COPY src/tvd_preview_dedup.py src/tvd_preview_thumbnail.py src/tvd_preview_draft.py src/tvd_task_summary.py src/tvd_item_media.py /app/
 COPY web /app/web
 
 WORKDIR /app

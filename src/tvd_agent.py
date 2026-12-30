@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from tvd_config import portable_data_directory, portable_data_language
+from tvd_config import application_directory, portable_data_directory, portable_data_language
 from tvd_control import ControlError, ControlPlane
 
 
@@ -68,7 +68,7 @@ def _data_dir(value):
     explicit = value or os.environ.get("TGDL_DATA_DIR")
     if explicit:
         return Path(explicit).expanduser().resolve()
-    parent = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+    parent = application_directory()
     data_dir, ambiguous = portable_data_directory(parent)
     if ambiguous:
         raise ControlError("data_dir_required")

@@ -9,19 +9,9 @@ on:
     branches: [main, "release/**"]
     paths:
       - ".github/workflows/build.yml"
-      - "build.py"
+      - "build/**"
+      - "src/**"
       - "web/**"
-      - "tvd_*.py"
-      - "server_*.py"
-      - "tg_video_dl.py"
-      - "wallpaper.py"
-      - "taskport.py"
-      - "gui.py"
-      - "host*.py"
-      - "wv2_*.py"
-      - "telegram_login.py"
-      - "folderpicker.cs"
-      - "lib/**"
       - "requirements/server.txt"
       - "requirements/desktop-*.txt"
       - "requirements/build-tools-lock.txt"
@@ -203,7 +193,7 @@ jobs:
         env:
           TGDL_VERSION: ${{ needs.preflight.outputs.release_tag || github.ref_name }}
           TGDL_BUILD: ${{ needs.preflight.outputs.source_sha }}
-        run: python build.py dist
+        run: python build/desktop.py dist
 
       - name: Verify Windows GUI build stamp and QR dependency
         if: runner.os == 'Windows'

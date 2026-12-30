@@ -21,7 +21,7 @@
      用毕 Release、native 方法一律经 wv2_com.com_slot_addr 二次解引用。
   6. 浏览器内核缺失（版本探测失败或环境回调 hr != S_OK）：MessageBoxW
      弹明确中文引导（含官方地址），非零退出，禁止静默失败。
-  7. 自测：python wv2_app.py --selftest --hold 12
+  7. 自测：python src/wv2_app.py --selftest --hold 12
      仅标准库桩服务器（127.0.0.1:0 托管 web/，逐请求记日志，固定 token）；
      建窗 -> 导航桩 URL -> 程序化三组尺寸变化（Bounds 逐字段 0 误差）
      -> 深色渲染截图 -> WM_CLOSE 干净退出。
@@ -1622,7 +1622,7 @@ def main(argv=None):
                         default=os.path.join(
                             here, "webview2_arm64", "runtimes", "win-arm64",
                             "native", "WebView2Loader.dll"))
-    parser.add_argument("--web", default=os.path.join(here, "web"))
+    parser.add_argument("--web", default=os.path.join(os.path.dirname(here), "web"))
     parser.add_argument("--evidence-dir", default=default_evidence)
     parser.add_argument("--user-data",
                         default=os.path.join(default_evidence, "wv2data"))

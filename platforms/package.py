@@ -43,9 +43,10 @@ class Source:
                 git("rev-parse", "HEAD").decode().strip() != commit):
             raise ValueError("Commit platform inputs before building")
         paths = ["platforms", "web", "LICENSE", "build/tvg.ico",
-                 "requirements/server-lock.txt", "gui.py", "host.py", "tg_video_dl.py",
-                 "taskport.py", "telegram_login.py", "wallpaper.py",
-                 ":(top,glob)server_*.py", ":(top,glob)tvd_*.py"]
+                 "requirements/server-lock.txt", "src/gui.py", "src/host.py",
+                 "src/tg_video_dl.py", "src/taskport.py", "src/telegram_login.py",
+                 "src/wallpaper.py", ":(top,glob)src/server_*.py",
+                 ":(top,glob)src/tvd_*.py"]
         archive = git("archive", "--format=tar", commit, "--", *paths)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
             files = {i.name: tree.extractfile(i).read() for i in tree if i.isfile()}
@@ -80,9 +81,12 @@ def payload(source, target, arch, cache, fetch):
     if PYTHON not in files or files[PYTHON][1] != EXEC:
         raise ValueError("Missing runtime executable")
     for name, data in source.files.items():
-        if name.startswith("web/") or ("/" not in name and name.endswith(".py")
-                                       and name not in ("tvd_tray.py", "tvd_smb_window_qa.py")):
+        if name.startswith("web/"):
             put(files, "app/" + name, data)
+        elif name.startswith("src/") and name.endswith(".py"):
+            module = name.removeprefix("src/")
+            if module not in ("tvd_tray.py", "tvd_smb_window_qa.py"):
+                put(files, "app/" + module, data)
     put(files, "LICENSE", source.files["LICENSE"])
     put(files, "version.json", json_bytes(source.stamp(target, arch)))
     put(files, "launch.py", source.files["platforms/launch.py"])

@@ -4,12 +4,12 @@
 
 ## 选择数据目录
 
-源码版可执行以下命令。桌面终端包把 `python tg_video_dl.py` 换成对应的 TUI 可执行文件。路径指向数据目录本身，目录内的 `tasks/` 存放清单。
+源码版可执行以下命令。桌面终端包把 `python src/tg_video_dl.py` 换成对应的 TUI 可执行文件。路径指向数据目录本身，目录内的 `tasks/` 存放清单。
 
 ```shell
-python tg_video_dl.py --agent --data-dir ./data capabilities
-python tg_video_dl.py --agent --data-dir ./data tui --language zh
-python tg_video_dl.py --agent --data-dir ./data list --limit 20
+python src/tg_video_dl.py --agent --data-dir ./data capabilities
+python src/tg_video_dl.py --agent --data-dir ./data tui --language zh
+python src/tg_video_dl.py --agent --data-dir ./data list --limit 20
 ```
 
 命令行的 `--data-dir` 优先于 `TGDL_DATA_DIR`，两者均省略时沿用程序旁的便携数据目录。检测到多个包含数据的便携目录时，须显式指定数据目录。首次查询会在该目录内建立 `control/index.sqlite3`。使用本机支持 SQLite 文件锁的持久存储。使用 SMB 保存视频时，控制数据库仍应留在本机。
@@ -41,9 +41,9 @@ python tg_video_dl.py --agent --data-dir ./data list --limit 20
 先读取目标任务，再传入该任务的 `revision`。以下示例中的大写标记由调用方换成真实返回值。建议调用方生成并保留一个新的 32 位小写十六进制 UUID。同一请求重试时复用它，避免重复派发。
 
 ```shell
-python tg_video_dl.py --agent --data-dir ./data show TASK_ID
-python tg_video_dl.py --agent --data-dir ./data resume TASK_ID --if-revision REVISION --request-id REQUEST_ID --wait 5
-python tg_video_dl.py --agent --data-dir ./data request REQUEST_ID
+python src/tg_video_dl.py --agent --data-dir ./data show TASK_ID
+python src/tg_video_dl.py --agent --data-dir ./data resume TASK_ID --if-revision REVISION --request-id REQUEST_ID --wait 5
+python src/tg_video_dl.py --agent --data-dir ./data request REQUEST_ID
 ```
 
 只重试失败项可在 `resume` 后加 `--failed-only`。未打开服务或没有已登录客户端时会返回 `service_unavailable`。命令不会自行登录、指定其他保存目录、修改 SMB 配置或调用任意 RPC。
@@ -65,8 +65,8 @@ python tg_video_dl.py --agent --data-dir ./data request REQUEST_ID
 先执行 `policy` 读取策略的 `revision`。任务修订与策略修订各自独立。
 
 ```shell
-python tg_video_dl.py --agent --data-dir ./data policy
-python tg_video_dl.py --agent --data-dir ./data policy --max-parallel 3 --adaptive on --if-revision POLICY_REVISION
+python src/tg_video_dl.py --agent --data-dir ./data policy
+python src/tg_video_dl.py --agent --data-dir ./data policy --max-parallel 3 --adaptive on --if-revision POLICY_REVISION
 ```
 
 并发上限范围为 1–8。每次下载开始时取任务原定路数与当前策略上限中的较小值，运行中修改策略留给下一次下载。开启自适应时，连续带宽下降或短窗口多次失败会减少新条目的准入。出现健康传输且队列仍有足够压力时逐路恢复。启动时磁盘余量接近本批所需容量则降至一路。已有的磁盘检查、熔断、暂停、取消和失败重试仍然有效。执行器分别限制磁盘、网络、计算、外部服务、控制查询和紧急操作的在途与排队数量。队列饱和时返回 HTTP 503 和重试提示。

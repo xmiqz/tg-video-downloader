@@ -16,8 +16,8 @@ Telegram 频道视频下载器（交互选择版）
 程序平级目录「TG视频下载器数据」保存全部数据：配置、登录会话、
 任务清单、下载的视频，整个文件夹随程序一起拷贝即可换电脑使用。
 
-命令行（可选）：tg_video_dl.py @频道名 数量 [最小MB] [关键词] [并发数]
-     例：  tg_video_dl.py @somechan 20 50 "4K,预告片" 2
+命令行（可选）：src/tg_video_dl.py @频道名 数量 [最小MB] [关键词] [并发数]
+     例：  src/tg_video_dl.py @somechan 20 50 "4K,预告片" 2
 """
 import asyncio
 import bisect
@@ -99,10 +99,7 @@ from tvd_resume import (
 )
 
 # 程序所在目录：打包后是 exe 目录，开发态是脚本目录
-if getattr(sys, "frozen", False):
-    APP_DIR = pathlib.Path(sys.executable).resolve().parent
-else:
-    APP_DIR = pathlib.Path(__file__).resolve().parent
+APP_DIR = config_service.application_directory()
 
 # Existing portable directory wins on every start, regardless of current locale.
 # A new directory is localized exactly once, until it becomes an existing root.
