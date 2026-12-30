@@ -64,6 +64,7 @@ import tvd_files as file_service
 import tvd_config as config_service
 import tvd_models as model_types
 import tvd_task_application as task_application
+from tvd_task_summary import SummaryCache
 import tvd_application as application_service
 import tvd_persistence as persistence_service
 import tvd_download_ui as download_ui
@@ -2422,6 +2423,13 @@ _persist_writer_main = _persistence_writer.writer_main
 _bak_rotate = task_storage._bak_rotate
 
 
+_task_summaries = SummaryCache()
+
+
+def load_task_summaries():
+    return _task_summaries.rows(TASK_ROOT, _PERSIST_IO_LOCK, _load_task_path_locked, task_counts)
+
+
 def _persist_write_one_locked(task, force):
     ok = task_storage.write_task(
         task, force, root=TASK_ROOT, path_for=task_file_path,
@@ -2429,6 +2437,7 @@ def _persist_write_one_locked(task, force):
         schema_version=TASK_SCHEMA_VERSION)
     if ok:
         _persistence_writer.replace_count += 1
+        _task_summaries.published(TASK_ROOT / (task["id"] + ".json"), task, task_counts)
     return ok
 
 
@@ -2439,9 +2448,12 @@ def _persist_write_one(task, force):
 
 def create_task(task):
     with _PERSIST_IO_LOCK:
-        return task_storage.create_task(
+        ok = task_storage.create_task(
             task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log,
             schema_version=TASK_SCHEMA_VERSION)
+        if ok:
+            _task_summaries.published(TASK_ROOT / (task["id"] + ".json"), task, task_counts)
+        return ok
 
 
 reset_persistence = _persistence_writer.reset
@@ -2594,10 +2606,14 @@ def load_task(task_id):
 
 
 def delete_task(task):
-    return _persistence_writer.delete(
+    deleted = _persistence_writer.delete(
         task["id"], lambda: task_storage.delete_task(
             task, io_lock=_PERSIST_IO_LOCK, path_for=task_file_path,
             log=_persist_log))
+    if deleted:
+        with _PERSIST_IO_LOCK:
+            _task_summaries.discard(TASK_ROOT / (task["id"] + ".json"))
+    return deleted
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
@@ -3813,14 +3829,19 @@ def show_task_detail(task):
         paged_view(f"{task['channel_title']} · {label}", rows)
 
 
-def _ask_acct_pref(pool, task):
-    """TUI 下载前账号偏好（§2.8）：仅当已配置 alt 时问一次；
-    1=自动（默认，回车）/ 2=主号 / 3=小号。偏好写 params.acct_pref
-    （仅 2/3 落盘；auto 时 pop；无小号时不问不写）。"""
+def _choose_acct_pref(pool):
+    """只在已配置小号时询问，返回本次批次的账号偏好。"""
     if pool is None or not pool._alt_lazy_ok():
-        return
+        return None
     raw = ask("本任务使用账号 1=自动（默认） 2=主号 3=小号", "1").strip()
-    pref = {"1": "auto", "2": "main", "3": "alt1"}.get(raw, "auto")
+    return {"1": "auto", "2": "main", "3": "alt1"}.get(raw, "auto")
+
+
+def _ask_acct_pref(pool, task):
+    """续传时更新已有任务。无小号时保留已保存的偏好。"""
+    pref = _choose_acct_pref(pool)
+    if pref is None:
+        return
     params = task.setdefault("params", {})
     if pref in ("main", "alt1"):
         params["acct_pref"] = pref
@@ -4758,14 +4779,16 @@ async def new_task_flow(client, args=None, pool=None):
         return
 
     parallel = ask_int("同时下载几路（1-8）", 1, 1, 8)
+    # Record once before splitting. Each saved task must carry the same
+    # preference, including the shards that the user will start later.
+    pref = _choose_acct_pref(pool)
+    if pref in ("main", "alt1"):
+        params = dict(params, acct_pref=pref)
     tasks, first_todo = task_application.prepare_terminal_tasks(
         channel_name, title, params, todo, parallel,
         root=get_download_root(load_config()), safe_name=safe_name,
         make_task_item=make_task_item, build_task_dicts=build_task_dicts,
         create_task=create_task, delete_task=delete_task)
-    # T51：账号偏好问在任务落盘前（params 已并入首个任务 dict 时写键）；
-    # 仅当已配置 alt 才问，无小号不问不写
-    _ask_acct_pref(pool, tasks[0])
     if len(tasks) > 1:
         print(paint(f"\n 任务较大，已自动拆分为 {len(tasks)} 个任务"
                     f"（每个约 200GB、不超过 999 条），先下载第 1 个，"
@@ -4824,6 +4847,13 @@ async def run():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--version"]:
+        # Match the desktop health endpoint without opening a data directory
+        # or entering the interactive Telegram login flow.
+        sys.modules.setdefault("tg_video_dl", sys.modules[__name__])
+        from server_config import build_info
+        print(json.dumps(build_info(), ensure_ascii=False))
+        raise SystemExit(0)
     try:
         asyncio.run(run())
     except KeyboardInterrupt:
