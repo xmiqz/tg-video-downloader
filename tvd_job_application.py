@@ -7,9 +7,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from tvd_task_application import create_task_group
+from tvd_task_application import create_task_group, records_for_task
 from tvd_search_filters import _document_duration, _duration_in_range, _parse_date, _date_in_range
 import taskport
+from tvd_preview_dedup import verify_selection, InvalidDedupSelection
 
 
 @dataclass(frozen=True)
@@ -181,7 +182,8 @@ def _prepare_task_spool(root, task_id, deps):
     return pathlib.Path(folder)
 
 
-def _smb_item_renames(keys, default_source):
+def _item_renames(keys, default_source):
+    """Validate requested names before creating folders, tasks or workers."""
     renames = {}
     for key in keys:
         if not isinstance(key, dict):
@@ -199,8 +201,10 @@ def _smb_item_renames(keys, default_source):
     return renames
 
 
-def _apply_smb_item_renames(task, renames, default_source):
-    for item in task.get("items", ()):
+def _apply_item_renames(items, renames, default_source):
+    # Keep original names until local completion or SMB delivery. This must
+    # not touch existing files in a custom folder while preparing a batch.
+    for item in items:
         key = (item.get("src", default_source), item.get("msg"))
         name = renames.get(key)
         if name is None or name == item.get("name"):
@@ -413,6 +417,13 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
     stream = deps.scan_search_stream(job_id, p, cancel_event)
     if stream is None:
         client = deps.client()
+        # Bind thumbnail records only to the actual search client, and only
+        # if it still matches the initiating preview's account. A session swap
+        # or synthetic stream does not create an eligible thumbnail binding.
+        with deps.preview_lock:
+            state = deps.search_event_state.get(job_id)
+            if type(state) is dict and client is not None and state.get("thumbnail_initial_client") is client:
+                state["thumbnail_record_client"] = client
         entity = await client.get_entity(channel_name)
         if ref_mid is not None and not scan_info:
             # A message link is one lookup, not a channel history query.
@@ -802,8 +813,33 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
 
 def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                         query="", name_wide="", scan=None, destination=None,
-                        renames=None, folder_name=None,
+                        renames=None, folder_name=None, dedup=None, acct_pref=None,
                         *, deps):
+    if acct_pref is not None and acct_pref not in ("auto", "main", "alt1"):
+        return {"ok": False, "error": "Invalid account preference."}
+    dedup_records = None
+    if dedup is not None:
+        # New UI contract: snapshot one explicit job only. No fallback to the
+        # legacy global preview, and no directory/worker side effects first.
+        try:
+            if type(job_id) is not str or not job_id:
+                raise InvalidDedupSelection("invalid_preview")
+            with deps.preview_lock:
+                state = (getattr(deps, "search_event_state", None) or {}).get(job_id)
+                if type(state) is not dict:
+                    raise InvalidDedupSelection("invalid_preview")
+                pool = dict(deps.search_previews.get(job_id) or {})
+                snapshot = dict(state)
+                snapshot["items"] = [dict(item) if type(item) is dict else item
+                                     for item in state.get("items") or ()]
+                snapshot["params"] = dict(state.get("params") or {})
+            dedup_records = verify_selection(
+                dedup, job_id=job_id, channel=channel, scan=scan, keys=keys,
+                pool=pool, state=snapshot)
+        except (InvalidDedupSelection, TypeError, ValueError, KeyError, AttributeError):
+            return {"ok":False,"code":"preview_dedup_changed",
+                    "error":"Preview selection changed. Search again or review the selected videos."}
+
     if folder_name is not None:
         if scan is not None or (destination is None and not folder):
             return {"ok": False, "error": "Invalid custom folder name."}
@@ -819,17 +855,18 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             "ok": False,
             "error": "Local folder and SMB destination cannot be combined.",
         }
-    smb_renames = None
-    if destination is not None and renames is None:
+    if renames is None or destination is None:
         try:
-            smb_renames = _smb_item_renames(keys, deps.default_source)
+            item_renames = _item_renames(keys, deps.default_source)
         except (KeyError, TypeError, ValueError):
-            return {"ok": False, "error": "Invalid SMB file name."}
-    elif destination is not None:
+            return {"ok": False, "error": ("Invalid SMB file name." if destination is not None
+                                           else "Invalid file name.")}
+    else:
+        # Older desktop SMB callers pass the name map separately.
         if not isinstance(renames, dict):
             return {"ok": False, "error": "Invalid SMB file name."}
         try:
-            smb_renames = {
+            item_renames = {
                 (src, int(mid)): taskport.validate_media_name(name.strip())
                 for (src, mid), name in renames.items()
                 if type(src) is str and type(mid) is int
@@ -864,20 +901,30 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             return {"ok": False, "error": _SMB_DESTINATION_ERROR}
         if not isinstance(smb_destination, dict):
             return {"ok": False, "error": _SMB_DESTINATION_ERROR}
-    pool_map = {}
-    if job_id:
-        with deps.preview_lock:
-            pool_map = dict(deps.search_previews.get(job_id) or {})
-    if not pool_map:
-        # 兼容窗口：job_id 空/缺失（或作业映射缺失）走遗留全局映射
-        with deps.preview_lock:
-            pool_map = dict(deps.preview())
-    todo = []
-    for k in keys:
-        src = k.get("src", deps.default_source)
-        rec = pool_map.get((src, int(k["mid"])))
-        if rec is not None:
-            todo.append(rec)
+    if dedup_records is not None:
+        # Use the already authorized record snapshot, not a second mutable
+        # lookup. No failed representative is automatically substituted.
+        todo = dedup_records
+    else:
+        # Preserve the absent-job legacy flow only. An explicit stale job
+        # or missing event state cannot select records from a global preview.
+        if job_id:
+            if type(job_id) is not str:
+                return {"ok":False,"error":"Preview selection unavailable."}
+            with deps.preview_lock:
+                pool_map = dict(deps.search_previews.get(job_id) or {})
+                event_state = (getattr(deps,"search_event_state",None) or {}).get(job_id)
+            if not pool_map or type(event_state) is not dict or event_state.get("channel") != channel:
+                return {"ok":False,"error":"Preview selection unavailable."}
+        else:
+            with deps.preview_lock:
+                pool_map = dict(deps.preview())
+        todo = []
+        for k in keys:
+            src = k.get("src", deps.default_source)
+            rec = pool_map.get((src, int(k["mid"])))
+            if rec is not None:
+                todo.append(rec)
     if not todo:
         return {"ok": False, "error": "没有选择视频"}
     skipped_in_task = 0
@@ -905,7 +952,6 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                 smb_destination = _validate_smb_task(source_task, deps)
                 if not isinstance(smb_destination, dict):
                     raise ValueError(_SMB_DESTINATION_ERROR)
-                smb_renames = _smb_item_renames(keys, deps.default_source)
             except (OSError, ValueError, TypeError, KeyError, ImportError):
                 return {"ok":False,"error":_SMB_DESTINATION_ERROR,"skipped_in_task":0}
         before = len(todo)
@@ -991,6 +1037,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         except (OSError, ValueError, TypeError, ImportError):
             return {"ok":False,"error":"Could not prepare the SMB download folder."}
     task_items = [deps.make_task_item(r) for r in todo]
+    _apply_item_renames(task_items, item_renames, deps.default_source)
     task_params = {
         "parallel": max(1, min(int(parallel), 8)),
         "query": str(query or ""),
@@ -1002,13 +1049,14 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             if key in params_in:
                 task_params[key] = params_in[key]
         task_params["parallel"] = max(1, min(int(parallel), 8))
+    if acct_pref in ("main", "alt1"):
+        task_params["acct_pref"] = acct_pref
     tasks = deps.build_task_dicts(
         channel, title, task_params, str(folder_dest), task_items,
     )
     if smb_destination is not None:
         for task in tasks:
             task["smb_destination"] = dict(smb_destination)
-            _apply_smb_item_renames(task, smb_renames, deps.default_source)
             try:
                 task["folder"] = str(
                     _prepare_task_spool(spool_root, task["id"], deps))
@@ -1038,8 +1086,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
     # 由用户按需点"继续下载"，避免同时建立过多连接
     first = tasks[0]
-    first_ids = {it["msg"] for it in first["items"]}
-    first_todo = [r for r in todo if r["msg"].id in first_ids]
+    first_todo = records_for_task(first, todo, deps.default_source)
 
     # T49：同步段（选记录/makedirs/save_task 先落盘）全部完成后才
     # 建 download 作业（占位-实例 1:1）——open 纯内存动作即刻注册，
