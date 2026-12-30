@@ -70,10 +70,13 @@ def check(revision: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("revision")
+    parser.add_argument("revision", nargs="?", help="full commit to verify (default: HEAD)")
     args = parser.parse_args()
     try:
-        check(args.revision)
+        revision = args.revision
+        if revision is None:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=10).decode("ascii").strip()
+        check(revision)
     except (OSError, subprocess.SubprocessError, ValueError):
         parser.exit(1, "QA verification failed. A current signed result is required for this commit.\n")
     print("Verified independent QA for the checked-out commit.")
