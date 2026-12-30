@@ -1,6 +1,7 @@
 """Fail the release build if the frozen GUI loses QR support or build identity."""
 import argparse
 import json
+import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -51,6 +52,7 @@ def main():
         raise SystemExit(f"GUI bundle missing QR modules: {', '.join(sorted(missing))}")
     check_smb_dialog_modules(modules)
     # Exercise the same source function with synthetic input; never request a Telegram token.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     from telegram_login import qr_svg
     svg = ET.fromstring(qr_svg("tg://login?token=tvd-build-synthetic-token"))
     if svg.tag != "{http://www.w3.org/2000/svg}svg" or not svg.get("viewBox"):
