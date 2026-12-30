@@ -209,7 +209,10 @@ def ensure_dirs_and_migrate(*, app_dir, data_dir, data_dir_name, config_path,
     task_root.mkdir(parents=True, exist_ok=True)
 
     # 旧版布局：tg_config.json / tg_session.session 在程序目录
-    if not config_path.exists():
+    # Only the default portable profile inherits legacy files beside the app.
+    # An explicitly chosen data directory must never import another login.
+    portable = (app_dir / data_dir_name).resolve() == data_dir.resolve()
+    if portable and not config_path.exists():
         old_cfg = app_dir / "tg_config.json"
         if old_cfg.exists():
             try:

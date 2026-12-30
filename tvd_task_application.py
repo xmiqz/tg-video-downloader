@@ -6,6 +6,7 @@ from typing import Any, Callable
 from tvd_models import TaskBundle, TaskExportResult, TaskImportResult
 from tvd_smb import normalize_smb_subdir
 import taskport
+from tvd_task_summary import summary
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class TaskDependencies:
     sync_live_items: Callable
     task_counts: Callable
     task_id_exists: Callable
+    load_summaries: Callable | None = None
 
 
 _COMPLETION_STATUSES = frozenset({"done", "exists"})
@@ -166,25 +168,10 @@ def item_action(task_id, action, keys, *, deps):
 
 
 def list_tasks(*, deps):
-    out = []
-    for t in deps.load_tasks():
-        c = deps.task_counts(t)
-        out.append({
-            "id": t["id"], "channel_title": t.get("channel_title", ""),
-            "channel": t.get("channel", ""), "created": t.get("created", ""),
-            "finished": c["finished"], "total": c["total"],
-            "pending": c["pending"], "failed": c["failed"],
-            "skipped": c["skipped"],
-            "active": deps.active_session(t["id"]) is not None,
-            "total_bytes": c["total_bytes"],
-            "done_bytes": c["done_bytes"],
-            # T53b（T52 回显）：账号偏好——落盘 params.acct_pref
-            # 为 main/altN；auto = 键不存在（edit_task 写入语义）。
-            # 只读装配，任务 JSON 零写盘；前端 noteTaskAcct 消费
-            # 的键名是 acct（app.js t.acct），非 acct_pref。
-            "acct": ((t.get("params") or {}).get("acct_pref")) or "auto",
-        })
-    return out
+    load = getattr(deps, "load_summaries", None)
+    rows = load() if load else (summary(t, deps.task_counts(t)) for t in deps.load_tasks())
+    # Activity changes without disk I/O. Never store it in the summary cache.
+    return [dict(row, active=deps.active_session(row["id"]) is not None) for row in rows]
 
 
 DETAIL_PAGE_SIZE = 80
@@ -705,6 +692,13 @@ def create_task_group(tasks, *, create_task, delete_task):
     return {"ok": True}
 
 
+def records_for_task(task, todo, default_source=taskport.DEFAULT_SOURCE):
+    """Match the records of one shard by source and message, in dispatch order."""
+    # Channel posts and comments have independent numeric ID sequences.
+    keys = {(item.get("src", default_source), item["msg"]) for item in task["items"]}
+    return [r for r in todo if (r.get("src", default_source), r["msg"].id) in keys]
+
+
 def prepare_terminal_tasks(channel, title, params, todo, parallel, *,
                            root, safe_name, make_task_item, build_task_dicts,
                            create_task, delete_task):
@@ -719,5 +713,4 @@ def prepare_terminal_tasks(channel, title, params, todo, parallel, *,
     if not result["ok"]:
         detail = ", ".join(result["remaining_task_ids"])
         raise RuntimeError(result["error"] + (f"：{detail}" if detail else ""))
-    first_ids = {it["msg"] for it in tasks[0]["items"]}
-    return tasks, [r for r in todo if r["msg"].id in first_ids]
+    return tasks, records_for_task(tasks[0], todo)

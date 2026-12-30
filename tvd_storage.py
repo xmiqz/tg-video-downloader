@@ -357,7 +357,7 @@ def load_tasks(*, root, load_path):
 
 def load_task(task_id, *, root, load_path):
     """按 id 直读单个任务；坏文件尝试从有效备份恢复，保持 T49 热路径。"""
-    if not task_id or pathlib.Path(task_id).name != str(task_id):
+    if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", task_id):
         return None
     path = root / f"{task_id}.json"
     if not path.exists():
