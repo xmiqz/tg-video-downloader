@@ -11,7 +11,7 @@ written to output. This is a Python dependency gate, not an audit of OS packages
 unreviewed advisories, malware, third-party binaries, or full container SBOMs.
 
 High, critical, and unknown severity are blocking. Review lower-severity findings in the private acceptance environment.
-Public jobs keep the report in runner-local temporary storage. Scanner/parse/network/lock errors fail closed
+Public jobs keep the full report in runner-local temporary storage. The separate CI artifact contains only the gate version, source commit, verified status and report digest. It is excluded from release downloads. Scanner/parse/network/lock errors fail closed
 rather than producing a green result. Pull-request CI checks the exact
 checkout, and public build/container release preflight rechecks the exact
 resolved source commit before allowing its dependent build or publication jobs.
