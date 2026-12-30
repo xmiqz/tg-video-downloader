@@ -16,7 +16,7 @@ import { actionToastText } from "./action-toast-locale.js";
 // 组件消费：T10 桶唯唯一入口 ../ui/index.js（createCard/createSegmented/
 //   createProgress/createToaster/el/append），签名见 t10_contract.md。
 // RPC 白名单消费：preview / preview_cancel / start_download /
-//   account_list / edit_task（45 集合内；后两者 T19a 任务选号承接）
+//   account_list（T19a 任务选号承接）
 //   + v2.7 扫新：scan_prefill 由 tasks.js 消费，本页消费 scan_release。
 // 导航：window.__t8router.navigate（降级 location.hash）。
 //
@@ -29,7 +29,7 @@ import { actionToastText } from "./action-toast-locale.js";
 //   defaultSelection（in_task 默认不选）、countInTask（跳过计数）。
 //
 // T19a 承接 TgAccounts.applyNewTaskAcct（任务选号策略，app.js:3625-3631）：
-//   新建页选号随 edit_task({acct_pref}) fire-and-forget 下发（见 doStart 尾）。
+//   新建页选号与拟名随 start_download 一次提交，所有分片建任务时即生效。
 // ============================================================
 
 import {
@@ -46,6 +46,12 @@ import {
 import { attachEdgeBack, attachFocusKeep } from "../gestures.js";
 import { activeLanguage, subscribeLanguage, t, tr } from "../i18n.js";
 import { newViewText } from "./new-locale.js";
+import { previewIdentity, projectDedup, normalizePreviewRow } from "../new-dedup.js";
+import { captureChoices, recoverChoices, readTabChoices, writeTabChoices } from "../new-preview-draft.js";
+import { PreviewThumbnailState } from "../new-preview-thumbnail.js";
+import {createDedupState, buildDedupView, groupDisplayRow, selectGroupForDisplay,
+  chooseGroupSource, selectVisibleGroups, splitDedupGroup, restoreDedupGroup,
+  manualCandidateKeys, addManualDedupGroup, submissionDedupPlan, buildDedupContract} from "../new-dedup-view.js";
 
 export const path = "new";
 
@@ -128,7 +134,7 @@ export function mergeItems(state, frameItems) {
   const fresh = [];
   const its = Array.isArray(frameItems) ? frameItems : [];
   for (let i = 0; i < its.length; i++) {
-    const it = its[i] || {};
+    const it = normalizePreviewRow(its[i]) || {};
     const k = keyOf(it.src, it.mid);
     if (keys.has(k)) continue;
     keys.add(k);
@@ -145,7 +151,7 @@ export function mergeItems(state, frameItems) {
 // ============================================================
 export function reconcileFinal(data) {
   const d = data || {};
-  const items = Array.isArray(d.items) ? d.items : [];
+  const items = Array.isArray(d.items) ? d.items.map(normalizePreviewRow) : [];
   const meta = d.meta && typeof d.meta === "object" ? d.meta : {};
   return {
     items: items,
@@ -350,6 +356,10 @@ export function validateCustomSmbSelection(id, subdir, profiles) {
 export function attachSmbRenamesToKeys(keys, renames, destination) {
   const sourceKeys = Array.isArray(keys) ? keys : [];
   if (!destination || destination.kind !== "smb") return sourceKeys;
+  return attachRenamesToKeys(sourceKeys, renames);
+}
+
+export function attachRenamesToKeys(sourceKeys, renames) {
   const names = new Map();
   for (const row of Array.isArray(renames) ? renames : []) {
     if (!row || typeof row.name !== "string" || !row.name) continue;
@@ -375,12 +385,17 @@ export function buildStartDownloadArguments(fields) {
     source.query || "",
     source.nameWide || "",
   ];
-  if (source.scan) {
-    if (source.destination || source.folderName != null) {
-      throw new TypeError("scan-new cannot override its destination");
-    }
-    return args.concat([source.scan]);
+  if (source.scan && (source.destination || source.folderName != null)) {
+    throw new TypeError("scan-new cannot override its destination");
   }
+  // Keep the first twelve RPC slots stable. Auto is the existing default.
+  if (source.dedup != null || source.acctPref != null) {
+    args.push(source.scan ?? null, source.destination ?? null,
+      source.folderName ?? null, source.dedup ?? null);
+    if (source.acctPref != null && source.acctPref !== "auto") args.push(source.acctPref);
+    return args;
+  }
+  if (source.scan) return args.concat([source.scan]);
   args.push(null);
   if (source.folderName != null) args.push(source.destination || null, source.folderName);
   else if (source.destination) args.push(source.destination);
@@ -430,6 +445,8 @@ let selected = new Set();
 let submittedJob = "";
 let submittedKeys = new Set();
 let returnAfterStartScroll = null;
+let positionObserver = null;
+let positionTimeout = null;
 let renameEdits = {};        // 2.3 智能重命名：行内编辑的拟用新名（key → 名；空=保持原名）
 let renameOff = new Set();   // 2.3：显式取消勾选的 key（使用并展示原文件名）
 let nameMode = "off";        // T64b 命名档位：off|rename|wide（默认不改名）
@@ -437,15 +454,20 @@ let scannedMode = "off";     // 本次搜索结果所用的档位（档位切换
 let namingBar = null;        // 命名区组件引用（列表上方常驻）
 let expandedKeys = new Set(); // 2.3：高级详情展开的 key
 let arrivedKeys = new Set();
+const appliedSnapshots = new WeakSet();
+const closedScanJobs = new Set();
 let searchJob = null;        // {job_id, streaming}（app.js:154）
+let previewRequest = null;
+let draftEpoch = 0;
+let keptDraft = null;
+let pendingDraftSave = null;
 let cancelBusy = false;      // app.js:156 在途防重
 let toaster = null;
 let listBound = false;       // window tg:* 监听挂载标志
 let pyReadyHandler = null;   // pywebviewready 待清理引用
 let apiReadyP = null;
 const rowByKey = new Map();  // 全量重绘重建；行内更新专用索引（免 CSS.escape）
-// T52 任务选号（app.js:3120/3574-3631 轻承接）：本页选择仅记录，
-// 创建成功后随 edit_task({acct_pref}) fire-and-forget 下发
+// T52 任务选号随点击时锁定的下载批次提交。
 let newTaskAcct = "auto";   // app.js:3120 默认自动
 let acctAlts = [];          // 小号清单（app.js:3575 altAccounts；空=只显 主号|自动）
 let acctSeg = null;
@@ -455,10 +477,25 @@ let languageOff = null;
 let renderedLanguage = null;
 let customProfiles = [];
 let customSaveEpoch = 0;
+let nativePickerEpoch = 0;
 let customReturnScroll = null;
 let startBusy = false;
 let customFolderMode = null;
 let customFolderOverlay = null;
+let dedupState=createDedupState(),currentDedupView=null,dedupRenderScheduled=false;
+const previewThumbs=new PreviewThumbnailState({
+  request:(body,signal)=>{
+    const bridge=window.pywebview;
+    if(typeof bridge?.previewThumbnail!=="function"){
+      const e=Error("thumbnail_unavailable");e.code="thumbnail_unavailable";throw e;
+    }
+    return bridge.previewThumbnail(body,signal);
+  },
+  notify:key=>{
+    const button=rowByKey.get(key)?.querySelector(".nw-preview-thumb");
+    if(button)paintPreviewThumb(button,key);
+  },
+});
 
 // ============================================================
 // mount / onEnter / onLeave（T8 契约 §1）
@@ -467,6 +504,7 @@ export function mount() {
   if (cached) return cached;
   try {
     cached = buildDom();
+    window.addEventListener("tg:account_reset", forgetSearch);
   } catch (e) {
     // mount 自捕获（任务书 §1.2）：失败返回降级元素，rejected Promise
     // 不得进 router mounts 缓存——本路径同步返回元素，且视图语义已"可用"。
@@ -490,6 +528,8 @@ export function onLanguageChange() {
   refs.advHint.textContent = newViewText("advancedHint", language);
   refs.durationLabel.textContent = newViewText("durationLabel", language);
   updateCustomSaveCopy();
+  updateDraftCopy();
+  if(searchJob&&!searchJob.streaming&&refs.progWrap.dataset.state==="done")finishSearchProgress(previewData.meta||{});
   renderPreview();
 }
 
@@ -501,23 +541,219 @@ export function onEnter() {
     bindList();
     attachGestures();   // T17 手势增量（幂等）
     loadAcctAlts();     // T52 小号清单补拉（幂等；失败静默=只显 主号|自动）
+    updateDraftCopy();
+    if (!scanFlow && !searchJob) checkSavedChoices();
     if (window.__TVG_LAST_STATE_SNAPSHOT) {
       restoreSearchSnapshot(window.__TVG_LAST_STATE_SNAPSHOT);
     }
+    // Leaving releases thumbnail bytes and cancels in-flight requests. A
+    // cached mount may return without renderPreview or a fresh snapshot.
+    previewThumbs.setJob(String(previewData.job_id || ""));
     if (returnAfterStartScroll && returnAfterStartScroll.jobId === String(previewData.job_id || "")) {
       const saved = returnAfterStartScroll;
       returnAfterStartScroll = null;
-      refs.list.scrollTop = saved.list;
-      for (const target of saved.ancestors) target.node.scrollTop = target.top;
-      document.scrollingElement?.scrollTo?.({top:saved.page});
+      restoreListPosition(saved.list, saved.page, saved.ancestors);
     }
   }
+}
+
+function updateDraftCopy() {
+  if (!refs) return;
+  refs.keep.textContent = tr("保留选择", "Save choices", "選択を保存");
+  refs.keep.title = tr("在此电脑保留 24 小时，不保存视频或登录信息。",
+    "Keep on this computer for 24 hours. Videos and sign-in details are excluded.",
+    "この端末に24時間保存します。動画やログイン情報は含みません。");
+  refs.resume.textContent = tr("恢复上次选择", "Restore choices", "前回の選択を復元");
+  refs.resumeHint.textContent = tr("重新搜索，只恢复未变更的条目。不会自动下载。",
+    "Search again and restore unchanged items. Downloads stay paused until you start them.",
+    "再検索し、変更のない項目のみ復元します。自動ではダウンロードしません。");
+  refs.forget.textContent = tr("清除", "Clear", "消去");
+}
+
+async function checkSavedChoices() {
+  const epoch = ++draftEpoch;
+  refs.draftOffer.hidden = true;
+  if (!window.pywebview?.previewChoices) return;
+  // The desktop session may be reconnecting during the first navigation.
+  for (const delay of [0, 1000, 3000, 6000]) {
+    if (delay) await new Promise(r => setTimeout(r, delay));
+    if (epoch !== draftEpoch || !listBound || scanFlow || refs.wiz1.hidden) return;
+    const d = await window.pywebview.previewChoices({action:"read"}).catch(() => null);
+    if (epoch !== draftEpoch || !listBound || scanFlow || refs.wiz1.hidden) return;
+    if (d?.status === 409) continue;
+    refs.draftOffer.hidden = !d?.ok || !d.draft;
+    return;
+  }
+}
+
+async function keepChoices() {
+  const job = previewData.job_id;
+  const choices = currentChoices();
+  if (!choices || !job || refs.keep.disabled || startBusy || !window.pywebview?.previewChoices) return;
+  const returnFocus = document.activeElement === refs.keep;
+  refs.keep.disabled = true;
+  const save = pendingDraftSave = window.pywebview.previewChoices({action:"save", job_id:job, choices})
+    .catch(() => null);
+  const response = await save;
+  if (pendingDraftSave === save) pendingDraftSave = null;
+  refs.keep.disabled = false;
+  if (job !== previewData.job_id) return;
+  if (response?.ok && response.revision) {
+    keptDraft = {job, revision:response.revision};
+    saveTabChoices();
+  }
+  if (!listBound) return;
+  if (returnFocus && document.activeElement === document.body && !refs.wiz2.hidden && !refs.keep.hidden) {
+    refs.keep.focus({preventScroll:true});
+  }
+  refs.startStatus.textContent = response?.ok
+    ? tr("已在本机保留 24 小时。", "Saved on this computer for 24 hours.", "この端末に24時間保存しました。")
+    : tr("无法保留选择，请重新搜索后重试。", "Could not save choices. Search again and retry.",
+         "保存できませんでした。もう一度検索してお試しください。");
+}
+
+async function useSavedChoices(forget) {
+  if (previewRequest || scanFlow || refs.resume.disabled || !window.pywebview?.previewChoices) return;
+  const epoch = ++draftEpoch;
+  const trigger = forget ? refs.forget : refs.resume;
+  const returnFocus = document.activeElement === trigger;
+  refs.resume.disabled = refs.forget.disabled = true;
+  const response = await window.pywebview.previewChoices({action:forget ? "forget" : "read"})
+    .catch(() => null);
+  refs.resume.disabled = refs.forget.disabled = false;
+  if (epoch !== draftEpoch || !listBound || scanFlow || refs.wiz1.hidden) return;
+  if (!response?.ok || (!forget && !response.draft)) {
+    if (returnFocus && document.activeElement === document.body) trigger.focus({preventScroll:true});
+    refs.errBox.textContent = tr("无法读取或更新保留的选择。", "Could not read or update saved choices.",
+      "保存した選択の読み込みまたは更新に失敗しました。");
+    return;
+  }
+  if (forget) {
+    keptDraft = null;
+    refs.draftOffer.hidden = true;
+    refs.searchBtn.focus();
+    return;
+  }
+  const {params, choices} = response.draft;
+  setSearchForm(params);
+  nameMode = normalizeMode(choices.scannedMode);
+  await doPreview(response.draft);
+}
+
+function currentChoices() {
+  if (!refs || !previewData.job_id || scanFlow || previewData.params?.scan_task_id ||
+      searchJob?.streaming || (!refs.wiz1.hidden && !returnAfterStartScroll)) return null;
+  const pos = returnAfterStartScroll || customReturnScroll;
+  return captureChoices(previewData.items, {
+    selected, submitted: submittedJob === previewData.job_id ? submittedKeys : [],
+    dedup: dedupState, expanded: expandedKeys, renameEdits, renameOff, nameMode, scannedMode,
+    namingOpen: refs.dedupNamingToggle.getAttribute("aria-expanded") === "true",
+    filter: refs.vsearch.value, scroll: pos?.list ?? refs.list.scrollTop,
+    page: pos?.page ?? document.scrollingElement?.scrollTop ?? 0,
+  });
+}
+
+function saveTabChoices() {
+  if (!refs || scanFlow || previewData.params?.scan_task_id) return;
+  const job = previewData.job_id;
+  writeTabChoices(job, currentChoices(), keptDraft?.job === job ? keptDraft.revision : null);
+}
+
+function applyChoices(choices) {
+  const restored = recoverChoices(choices, previewData.items);
+  if (!restored) return false;
+  dedupState = restored.dedup;
+  selected = restored.selected;
+  submittedJob = previewData.job_id;
+  submittedKeys = restored.submitted;
+  renameEdits = restored.renameEdits;
+  renameOff = restored.renameOff;
+  expandedKeys = restored.expanded;
+  nameMode = normalizeMode(restored.nameMode);
+  scannedMode = normalizeMode(restored.scannedMode);
+  refs.dedupNamingShell.classList.toggle("is-open", restored.namingOpen);
+  refs.dedupNamingToggle.setAttribute("aria-expanded", String(restored.namingOpen));
+  refs.vsearch.value = restored.filter;
+  renderPreview();
+  restoreListPosition(restored.scroll, restored.page);
+  return true;
+}
+
+function cancelPositionRestore() {
+  positionObserver?.disconnect();
+  positionObserver = null;
+  clearTimeout(positionTimeout);
+  positionTimeout = null;
+  for (const event of ["pointerdown", "keydown", "wheel"]) {
+    refs?.root.removeEventListener(event, cancelPositionRestore, true);
+  }
+}
+
+function restoreListPosition(scroll, page, ancestors = []) {
+  cancelPositionRestore();
+  const job = previewData.job_id;
+  function apply(clamp = false) {
+    if (!listBound || job !== previewData.job_id || refs.wiz2.hidden) {
+      cancelPositionRestore();
+      return true;
+    }
+    // A fresh route can be mounted under a hidden shell until the initial
+    // settings and login checks finish. scrollTop is ignored in that state.
+    const list = refs.list;
+    // Styles can arrive after the first layout. The unstyled list has a
+    // height but no scroll range yet. Also handle a shorter refreshed result.
+    if (!clamp && (!list.clientHeight || list.scrollHeight - list.clientHeight + 1 < scroll)) return false;
+    cancelPositionRestore();
+    refs.list.scrollTop = scroll;
+    for (const target of ancestors) target.node.scrollTop = target.top;
+    document.scrollingElement?.scrollTo?.({top:page});
+    return true;
+  }
+  if (apply()) return;
+  for (const event of ["pointerdown", "keydown", "wheel"]) {
+    refs.root.addEventListener(event, cancelPositionRestore, {capture:true, passive:true});
+  }
+  if (typeof ResizeObserver === "function") {
+    const observer = positionObserver = new ResizeObserver(() => {
+      if (observer === positionObserver) apply();
+    });
+    observer.observe(refs.list);
+  }
+  positionTimeout = setTimeout(() => apply(true), 1800);
+}
+
+function forgetSearch(clearSnapshot = true) {
+  ++draftEpoch;
+  keptDraft = null;
+  pendingDraftSave = null;
+  previewRequest = null;
+  if (clearSnapshot) window.__TVG_LAST_STATE_SNAPSHOT = null;
+  writeTabChoices(null, null);
+  searchJob = null;
+  scanFlow = null;
+  resetDedupSession();
+  selected.clear();
+  submittedKeys.clear();
+  submittedJob = "";
+  arrivedKeys.clear();
+  previewData = { items: [], channel: "", title: "", meta: {}, job_id: "" };
+  renameEdits = {};
+  renameOff.clear();
+  expandedKeys.clear();
+  if (!refs) return;
+  refs.draftOffer.hidden = true;
+  refs.channel.value = refs.keywords.value = refs.vsearch.value = "";
+  refs.noteBox.textContent = refs.errBox.textContent = "";
+  resetCustomSaveSelection();
+  clearList();
+  gotoStep(1);
 }
 
 function consumeScanPrefill() {
   const src = typeof window !== "undefined" ? window.__tvdScanPrefill : null;
   if (typeof window !== "undefined") delete window.__tvdScanPrefill;
   if (!src || !src.ok || !src.token) return;
+  resetDedupSession();
   selected = new Set();
   arrivedKeys = new Set();
   previewData = { items: [], channel: "", title: "", meta: {}, job_id: "" };
@@ -547,6 +783,10 @@ function consumeScanPrefill() {
   refs.limit.value = p.limit == null || p.limit === "" ? "30" : String(p.limit);
   refs.minMb.value = p.min_mb == null || p.min_mb === "" ? "0" : String(p.min_mb);
   refs.maxMb.value = p.max_mb == null || p.max_mb === "" ? "0" : String(p.max_mb);
+  // A scan always inherits its own filters, including empty bounds.
+  const duration = v => Number.isFinite(Number(v)) && Number(v) > 0 ? String(v) : "";
+  refs.minDuration.value = duration(p.min_duration);
+  refs.maxDuration.value = duration(p.max_duration);
   refs.dateFrom.value = String(p.date_from || src.date_from || "");
   refs.dateTo.value = "";
   if (refs.deepScan) refs.deepScan.checked = ["1", "true", "yes", "y", "on"]
@@ -560,7 +800,9 @@ function consumeScanPrefill() {
   if (refs.advPanel.hidden) toggleAdv();
   refs.errBox.textContent = "";
   refs.noteBox.textContent =
-    "本次只扫描水位之后的新消息；已在任务中的条目会自动跳过。";
+    tr("只扫描上次记录之后的新消息，已在任务中的条目会自动跳过。",
+       "Search newer messages only and skip items already in the task.",
+       "前回以降の新着メッセージだけを検索し、タスク内の項目を除外します。");
 }
 
 function releaseScanToken(token) {
@@ -575,19 +817,30 @@ function releaseScanToken(token) {
   }
 }
 
-function releaseScanFlow() {
+function rememberClosedScan(id) {
+  if (!id) return;
+  closedScanJobs.add(id);
+  if (closedScanJobs.size > 64) closedScanJobs.delete(closedScanJobs.values().next().value);
+}
+
+function releaseScanFlow(showHint = true) {
   if (!scanFlow || !scanFlow.token) return;
   const token = scanFlow.token;
-  scanFlow = null;
+  rememberClosedScan(searchJob?.job_id);
+  // Scan results cannot be submitted after their single-use capability is
+  // returned. Leave an actionable first step, never an invalid Start button.
+  forgetSearch(false);
+  if (refs && showHint) refs.noteBox.textContent = tr(
+    "本次扫新已结束。请从下载列表重新选择“扫新”。",
+    "This scan has ended. Choose Scan for new items again in Downloads.",
+    "今回のスキャンは終了しました。ダウンロード一覧から再度「新着」を選んでください。");
   releaseScanToken(token);
 }
 
-function releaseLockedScan(batch) {
-  if (!batch || !batch.scanToken) return;
-  if (scanFlow === batch.scan && scanFlow.token === batch.scanToken) {
-    scanFlow = null;
+function releaseLockedScan(batch, showHint = true) {
+  if (batch?.scanToken && scanFlow === batch.scan && scanFlow?.token === batch.scanToken) {
+    releaseScanFlow(showHint);
   }
-  releaseScanToken(batch.scanToken);
 }
 
 // T17 手势增量：边缘返回 + 聚焦保持（虚拟键盘遮挡补偿；本视图无列表不挂托盘）
@@ -598,6 +851,19 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  if (refs && !refs.wiz2.hidden && previewData.job_id && !returnAfterStartScroll) {
+    returnAfterStartScroll = {
+      jobId: String(previewData.job_id), list: refs.list.scrollTop,
+      page: document.scrollingElement?.scrollTop || 0,
+      ancestors: saveScrollAncestors(refs.wiz2),
+    };
+  }
+  saveTabChoices();
+  cancelPositionRestore();
+  ++draftEpoch;
+  cancelNativePicker();
+  previewRequest = null;
+  previewThumbs.clear();
   closeCustomFolderBrowser();
   // ①静默取消在途搜索作业（app.js:1071-1076 尽力调用，防后台空跑）
   cancelSearchJobQuietly();
@@ -628,6 +894,7 @@ function bindList() {
   window.addEventListener("tg:search_items", onItemsEvent);
   window.addEventListener("tg:job_update", onJobEvent);
   window.addEventListener("tg:state_snapshot", onStateSnapshotEvent);
+  window.addEventListener("pagehide", saveTabChoices);
 }
 
 function unbindList() {
@@ -636,6 +903,7 @@ function unbindList() {
   window.removeEventListener("tg:search_items", onItemsEvent);
   window.removeEventListener("tg:job_update", onJobEvent);
   window.removeEventListener("tg:state_snapshot", onStateSnapshotEvent);
+  window.removeEventListener("pagehide", saveTabChoices);
   if (pyReadyHandler) {
     window.removeEventListener("pywebviewready", pyReadyHandler);
     pyReadyHandler = null;
@@ -643,8 +911,16 @@ function unbindList() {
   apiReadyP = null;
 }
 
-function onItemsEvent(ev) { onSearchItems(ev && ev.detail); }
-function onJobEvent(ev) { onSearchJobUpdate(ev && ev.detail); }
+function receiveFrame(handler, detail) {
+  // A short search can finish while the HTTP acknowledgement is in flight.
+  if (previewRequest && detail?.job_id) {
+    const queue = previewRequest.events;
+    if (queue.length >= 512) queue.shift();
+    queue.push([handler, detail]);
+  } else handler(detail);
+}
+function onItemsEvent(ev) { receiveFrame(onSearchItems, ev && ev.detail); }
+function onJobEvent(ev) { receiveFrame(onSearchJobUpdate, ev && ev.detail); }
 function onStateSnapshotEvent(ev) {
   restoreSearchSnapshot(ev && ev.detail);
 }
@@ -652,13 +928,18 @@ function onStateSnapshotEvent(ev) {
 // A sequence gap can discard append-only search_items frames. Replace the
 // current preview from the server's complete in-memory search snapshot.
 function restoreSearchSnapshot(snapshot) {
-  if (!refs || !snapshot) return;
+  if (!refs || !snapshot || typeof snapshot !== "object" || appliedSnapshots.has(snapshot) || previewRequest) return;
   const jobs = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
   const searches = Array.isArray(snapshot.searches) && snapshot.searches.length
     ? snapshot.searches
     : (snapshot.search ? [snapshot.search] : []);
+  const saved = !searchJob && !scanFlow ? readTabChoices() : null;
+  const resume = saved && searches.find(s => s?.job_id === saved.jobId && s.final &&
+      !s.params?.scan_task_id && Array.isArray(s.items));
   let search = null;
-  if (searchJob) {
+  if (resume) {
+    search = resume;
+  } else if (searchJob) {
     search = searches.find(function (item) {
       return item && item.job_id === searchJob.job_id;
     }) || null;
@@ -687,17 +968,25 @@ function restoreSearchSnapshot(snapshot) {
     job.state === "queued" || job.state === "running" ||
     job.state === "cancelling"
   ));
-  if (!isCurrent && !isActive) return;
+  if (!isCurrent && !isActive && !resume) return;
   if (searchJob && searchJob.job_id !== search.job_id) return;
   // A pending scan prefill owns its one-time capability; do not replace it
   // with a different search snapshot before its preview ACK arrives.
   if (scanFlow && !isCurrent) return;
+  if (closedScanJobs.has(search.job_id) || (search.params?.scan_task_id && !scanFlow)) return;
+  // Cached full snapshots can be older than the terminal socket frame. Once
+  // reconciled, a job must not lose late rows, selection or scroll on return.
+  if (isCurrent && (searchJob.final || (!searchJob.streaming && !search.final))) return;
+  if (isCurrent && !search.final && search.items.length < previewData.items.length) return;
+  appliedSnapshots.add(snapshot);
 
   const wasNew = !searchJob;
+  const keepScroll = !wasNew && !refs.wiz2.hidden ? refs.list.scrollTop : null;
   const selectedBefore = Array.from(selected);
   const items = search.items.filter(function (item) {
     return item && typeof item === "object";
-  });
+  }).map(normalizePreviewRow);
+  if(wasNew)resetDedupSession();
   if (wasNew) {
     resetCustomSaveSelection();
     previewData = {
@@ -709,7 +998,7 @@ function restoreSearchSnapshot(snapshot) {
       params: search.params && typeof search.params === "object"
         ? search.params : {},
     };
-    selected = new Set(defaultSelection(items));
+    selected = new Set(projectDedup(items).groups.flatMap(g=>{const keys=new Set(g.memberKeys);return g.memberIndices.map(i=>!items[i]?.in_task&&previewIdentity(items[i])).filter(k=>keys.has(k));}));
     searchJob = { job_id: search.job_id, streaming: !search.final };
     refs.vsearch.value = String(
       (search.params && search.params.query) || "");
@@ -730,9 +1019,8 @@ function restoreSearchSnapshot(snapshot) {
   previewData.items = merged.state.items;
   arrivedKeys = new Set(merged.state.arrivedKeys);
   if (!wasNew) {
-    selected = new Set(selectedBefore.filter(function (key) {
-      return arrivedKeys.has(key);
-    }));
+    const present=new Set(previewData.items.map(previewIdentity));
+    selected = new Set(selectedBefore.filter(key=>present.has(key)));
   }
 
   if (search.final === true) {
@@ -742,13 +1030,39 @@ function restoreSearchSnapshot(snapshot) {
     renderPreview();
   }
   if (job) onSearchJobUpdate(job);
+  if (resume) {
+    setSearchForm(previewData.params);
+    if (applyChoices(saved.choices)) {
+      keptDraft = saved.revision ? {job:search.job_id, revision:saved.revision} : null;
+    } else {
+      selected.clear();
+      renderPreview();
+    }
+  } else if (keepScroll != null) refs.list.scrollTop = keepScroll;
+}
+
+function setSearchForm(p = {}) {
+  for (const [field, key, fallback] of [
+    ["channel","channel",""], ["keywords","query",""], ["limit","limit",30],
+    ["minMb","min_mb",0], ["maxMb","max_mb",0],
+    ["minDuration","min_duration",0], ["maxDuration","max_duration",0],
+    ["dateFrom","date_from",""], ["dateTo","date_to",""],
+  ]) refs[field].value = String(p[key] ?? fallback);
+  refs.deepScan.checked = ["true","1"].includes(String(p.deep_scan));
+  for (const [key, values] of Object.entries({
+    mode: ["all","phrase","any","fuzzy","regex"], scope: ["channel","comments","both"],
+    sort: ["date","size"],
+  })) {
+    opts[key] = values.includes(p[key]) ? p[key] : values[0];
+    refs[key+"Seg"].set(opts[key]);
+  }
 }
 
 // ============================================================
 // DOM 构建（仅在 mount 一次执行；顶层与 onEnter 无 DOM 依赖）
 // ============================================================
 function buildDom() {
-  const root = el("div", { class: "vw-new" });
+  const root = el("div", { class: "vw-new nw-picker-page" });
 
   // —— 页头（index.html:205-207）——
   root.append(el("header", { class: "nw-head" }, [
@@ -904,6 +1218,14 @@ function buildDom() {
     text: t("skydiveUi56"), "data-i18n": "skydiveUi56", onclick: function () { doPreview(); },
   });
 
+  const keep = el("button", { type:"button", class:"u-btn u-btn--ghost nw-keep", hidden:true,
+    onclick: () => void keepChoices() });
+  const resume = el("button", { type:"button", class:"u-btn u-btn--ghost nw-resume",
+    onclick: () => void useSavedChoices(false) });
+  const forget = el("button", { type:"button", class:"u-btn u-btn--ghost nw-forget",
+    onclick: () => void useSavedChoices(true) });
+  const resumeHint = el("small", {class:"nw-note"});
+  const draftOffer = el("div", {class:"nw-draft-offer", hidden:true}, [resume,forget,resumeHint]);
   const card = createCard({ ariaLabel: t("skydiveUi57"), ariaKey: "skydiveUi57" });
   // T52 任务选号行（index.html:288-294 / style.css:1397-1405 task-acct 系）
   const acctSegHost = el("div", { class: "nw-acctseg" });
@@ -932,13 +1254,14 @@ function buildDom() {
     ]),
     taskAcctRow,
     el("div", { class: "nw-actions" }, [searchBtn]),
+    draftOffer,
     errBox,
     noteBox
   );
   wiz1.append(card.el);
 
   // ============ 步骤 2：结果页（wizard-2，index.html:304-332） ============
-  const wiz2 = el("div", { class: "nw-wiz", hidden: true });
+  const wiz2 = el("div", { class: "nw-wiz nw-picker", hidden: true });
 
   const prog = createProgress({ determinate: false });
   const cancelBtn = el("button", {
@@ -966,6 +1289,29 @@ function buildDom() {
     class: "u-btn u-btn--ghost", type: "button", text: t("skydiveUi65"), "data-i18n": "skydiveUi65",
     onclick: function () { selectAll(false); },
   });
+  const dedupExactLabel=el("span"),dedupSuspectedLabel=el("span"),dedupSortLabel=el("span");
+  const dedupExact=el("input",{type:"checkbox",checked:true,onchange:function(){
+    if(startBusy){dedupExact.checked=dedupState.options.mergeExact;return;}
+    dedupState.options.mergeExact=dedupExact.checked;rerenderDedup();
+  }});
+  const dedupSuspected=el("input",{type:"checkbox",checked:true,onchange:function(){
+    if(startBusy){dedupSuspected.checked=dedupState.options.mergeSuspected;return;}
+    dedupState.options.mergeSuspected=dedupSuspected.checked;rerenderDedup();
+  }});
+  const dedupSort=el("select",{class:"nw-input",onchange:function(){
+    if(startBusy){dedupSort.value=dedupState.sort;return;}
+    dedupState.sort=dedupSort.value;rerenderDedup();
+  }},["original","date","size","duration","name"].map(value=>el("option",{value,text:value})));
+  const dedupCount=el("span",{class:"nw-dedup-count",role:"status","aria-live":"polite"});
+  const dedupManualReset=el("button",{type:"button",class:"u-btn u-btn--ghost",hidden:true,onclick:function(){
+    if(startBusy)return;
+    dedupState.options.manualGroups=[];rerenderDedup();
+  }});
+  const dedupToolbar=el("div",{class:"nw-dedup-toolbar"},[
+    el("label",{class:"nw-dedup-switch"},[dedupExact,el("span",{class:"nw-dedup-track","aria-hidden":"true"}),dedupExactLabel]),
+    el("label",{class:"nw-dedup-switch"},[dedupSuspected,el("span",{class:"nw-dedup-track","aria-hidden":"true"}),dedupSuspectedLabel]),
+    dedupCount,dedupManualReset
+  ]);
   // T64b：命名整块（开关 + 互斥档位 + 命名全选/全不选）迁至结果列表上方，
   // 与任务编辑页共用同一组件与文案（naming.js）。默认不改名。
   const list = el("div", { class: "nw-list", "aria-label": t("skydiveUi66"), "data-i18n-aria": "skydiveUi66" });
@@ -975,11 +1321,18 @@ function buildDom() {
     onModeChange: function (mode) {
       nameMode = normalizeMode(mode);
       refreshNamingNote();
-      renderPreview();          // 档位变化只影响行的命名呈现，不重排列表
+      rerenderDedup();          // 保持当前行的滚动位置
     },
     onSelectAll: function (v) { renameAll(v); },
   });
 
+  const dedupNamingToggle=el("button",{class:"u-btn u-btn--ghost nw-dedup-naming-toggle",type:"button",
+    "aria-expanded":"false",onclick:function(){
+      const opened=dedupNamingShell.classList.toggle("is-open");
+      dedupNamingToggle.setAttribute("aria-expanded",String(opened));
+      dedupNamingToggle.textContent = namingDisclosureText(opened);
+    }});
+  let dedupNamingShell;
   const backBtn = el("button", {
     class: "u-btn u-btn--ghost", type: "button", text: t("skydiveUi67"), "data-i18n": "skydiveUi67",
     onclick: function () { backToStep1(); },
@@ -1020,24 +1373,31 @@ function buildDom() {
         openCustomFolderBrowser(browseSave);
         return;
       }
+      const epoch = customSaveEpoch, ticket = ++nativePickerEpoch;
+      const initial = customSavePath.value;
+      const stillCurrent = () => ticket === nativePickerEpoch && epoch === customSaveEpoch &&
+        !customPanel.hidden && !refs.localSave.hidden && !startBusy && initial === customSavePath.value;
       browseSave.disabled = true;
       try {
         const reply = await window.pywebview.api.choose_folder();
+        if (!stillCurrent()) return;
         if (reply?.unsupported_in_headless) {
           customFolderMode = "headless";
           browseSave.disabled = false;
           openCustomFolderBrowser(browseSave);
           return;
         }
-        if (reply?.ok && reply.path && !customPanel.hidden) customSavePath.value = reply.path;
+        if (reply?.ok && reply.path) {
+          customSavePath.value = reply.path;
+          refs.saveNote.textContent = "";
+        }
         if (reply?.ok === false && !reply.cancelled) {
           refs.saveNote.textContent = t("newSavePickerFailed", activeLanguage());
         }
       } catch {
-        if (refs) refs.saveNote.textContent =
-          t("newSavePickerFailed", activeLanguage());
+        if (stillCurrent()) refs.saveNote.textContent = t("newSavePickerFailed", activeLanguage());
       } finally {
-        browseSave.disabled = false;
+        if (ticket === nativePickerEpoch && !startBusy) browseSave.disabled = false;
       }
     },
   });
@@ -1212,21 +1572,39 @@ function buildDom() {
       }
     },
   });
+  // Keep the selection header and action bar outside the scrollable results.
+  dedupSortLabel.className = "nw-sr-only";
+  dedupNamingToggle.setAttribute("aria-controls", "nw-picker-naming");
   wiz2.append(
-    progWrap,
-    el("div", { class: "nw-toolbar" }, [
-      el("div", { class: "nw-searchbox" }, [
-        el("span", { class: "nw-search-ico", "aria-hidden": "true", text: "⌕" }),
-        vsearch,
+    el("header", {class:"nw-picker-head"}, [
+      el("div", {class:"nw-picker-title"}, [
+        el("span",{class:"nw-picker-kicker",text:t("skydiveUi18"),"data-i18n":"skydiveUi18"}),
+        el("h2",{text:t("skydiveUi21"),"data-i18n":"skydiveUi21"}),
       ]),
-      el("div", { class: "nw-selact" }, [selAllBtn, clearBtn]),
-      el("label", { class: "nw-sr-only", for: "nw-search", text: t("skydiveUi68"), "data-i18n": "skydiveUi68" }),
+      el("div", {class:"nw-picker-nav"}, [keep,backBtn]),
     ]),
-    namingBar.el,
+    progWrap,
+    el("div", {class:"nw-picker-utility"}, [
+      el("div", { class: "nw-toolbar" }, [
+        el("div", { class: "nw-searchbox" }, [
+          el("span", { class: "nw-search-ico", "aria-hidden": "true", text: "⌕" }),
+          vsearch,
+        ]),
+        el("label", { class: "nw-sr-only", for: "nw-search", text: t("skydiveUi68"), "data-i18n": "skydiveUi68" }),
+      ]),
+      el("label",{class:"nw-dedup-sort"},[dedupSortLabel,dedupSort]),
+      dedupNamingToggle,
+      (dedupNamingShell=el("div",{class:"nw-dedup-naming-shell",id:"nw-picker-naming"},[
+        el("div",{class:"nw-dedup-naming-content"},[namingBar.el])
+      ])),
+    ]),
+    dedupToolbar,
     list,
     startStatus,
     el("div", { class: "nw-actions nw-actions--between" }, [
-      backBtn,
+      el("div", {class:"nw-picker-foot-left"}, [
+        el("div", { class: "nw-selact" }, [selAllBtn, clearBtn]),
+      ]),
       el("div", { class: "nw-start-box nw-save-actions" }, [customSave, startBtn]),
     ])
   );
@@ -1243,10 +1621,12 @@ function buildDom() {
     advHint: advBtn.querySelector(".nw-hint"),
     durationLabel: advPanel.querySelector(".nw-field--duration .nw-label"),
     searchBtn: searchBtn, errBox: errBox, noteBox: noteBox,
+    keep, resume, forget, resumeHint, draftOffer,
     modeSeg: modeSeg, scopeSeg: scopeSeg, sortSeg: sortSeg,
     progWrap: progWrap, prog: prog, cancelBtn: cancelBtn,
     phaseBox: phaseBox, countsBox: countsBox, pnoteBox: pnoteBox,
     vsearch: vsearch, selAllBtn: selAllBtn, clearBtn: clearBtn,
+    dedupExact,dedupSuspected,dedupExactLabel,dedupSuspectedLabel,dedupSort,dedupSortLabel,dedupCount,dedupNamingToggle,dedupManualReset,dedupNamingShell,
     list: list, backBtn: backBtn, startBtn: startBtn, selCount: selCount, startStatus: startStatus,
     customSave: customSave, customPanel: customPanel, customBack: customBack,
     customPanelTitle: customPanelTitle,
@@ -1264,6 +1644,11 @@ function buildDom() {
   return root;
 }
 
+function cancelNativePicker() {
+  ++nativePickerEpoch;
+  if (refs && !startBusy) refs.browseSave.disabled = false;
+}
+
 function setCustomSaveMode(mode) {
   if (!refs) return;
   if (startBusy) {
@@ -1272,7 +1657,10 @@ function setCustomSaveMode(mode) {
     return;
   }
   const smb = mode === "smb";
-  if (refs.smbList.hidden === smb) closeCustomFolderBrowser();
+  if (refs.smbList.hidden === smb) {
+    closeCustomFolderBrowser();
+    cancelNativePicker();
+  }
   refs.localSave.hidden = smb;
   refs.smbList.hidden = !smb;
   refs.localSaveConfirm.hidden = smb;
@@ -1400,6 +1788,7 @@ function openCustomFolderBrowser(trigger, mode = "local") {
       } else {
         refs.customSavePath.value = choice;
       }
+      refs.saveNote.textContent = "";
     }, onClose() { ++gen; choice = null; },
   });
   customFolderOverlay = ov;
@@ -1435,8 +1824,9 @@ function openCustomFolderBrowser(trigger, mode = "local") {
       list.replaceChildren(...dirs.map(row => el("button", {class:"u-btn u-btn--ghost nw-folder-row",type:"button",text:"📁  "+row.name,onclick:()=>void browse(row.path)})));
       if (!dirs.length) list.append(el("p",{ class:"u-card-sub",text:T("newFolderEmpty") }));
       setChoice(smb ? customSmbFolderChoice(reply, profile.id) : customFolderChoice(reply));
-      status.textContent = T(smb ? (reply.truncated ? "newSmbFolderTruncated" : "newSmbFolderSelectable")
-        : (choice ? "newFolderWritable" : "newFolderReadonly"));
+      const message = smb ? (choice ? "newSmbFolderSelectable" : "newSmbFolderNotSelectable")
+        : (choice ? "newFolderWritable" : "newFolderReadonly");
+      status.textContent = (smb && reply.truncated ? T("newSmbFolderTruncated") + " " : "") + T(message);
     } catch { if (stillCurrent()) status.textContent = T("newFolderReadFailed"); }
     finally { if (stillCurrent()) list.removeAttribute("aria-busy"); }
   }
@@ -1470,6 +1860,7 @@ function closeCustomSaveStep(restoreScroll) {
 }
 
 function resetCustomSaveSelection() {
+  cancelNativePicker();
   closeCustomFolderBrowser();
   customFolderMode = null;
   ++customSaveEpoch;
@@ -1572,8 +1963,8 @@ function toast(type, text) {
 // ============================================================
 // 开始搜索（app.js:741-771 doPreview）
 // ============================================================
-async function doPreview() {
-  if (!refs) return;
+async function doPreview(savedChoices = null) {
+  if (!refs || previewRequest || startBusy) return;
   resetCustomSaveSelection();
   refs.errBox.textContent = "";              // app.js:744
   refs.noteBox.textContent = "";
@@ -1593,9 +1984,13 @@ async function doPreview() {
   // T64b：命名档位并入既有 name_wide 参数（RPC 签名不变）
   r0.params.name_wide = nameWideParam(nameMode);
   scannedMode = normalizeMode(nameMode);
-  await cancelSearchJobQuietly();            // app.js:749 T48 旧作业先取消
-  refs.noteBox.textContent =
-    "正在扫描频道历史消息，频道消息较多时可能需要等待几十秒…"; // app.js:750-751
+  ++draftEpoch;
+  const request = previewRequest = {events: [], scan: !!scanFlow};
+  await cancelSearchJobQuietly();
+  if (previewRequest !== request) return;
+  refs.noteBox.textContent = tr("正在扫描频道历史消息，可能需要几十秒…",
+    "Searching the channel history. This can take a little while…",
+    "チャンネルの履歴を検索中です。しばらくお待ちください…");
   const btn = refs.searchBtn;
   const oldText = btn.textContent;
   btn.disabled = true;
@@ -1604,27 +1999,40 @@ async function doPreview() {
   try {
     const ready = await ensureApi();            // 布尔就绪，非桥对象（见 ensureApi 不变量）
     if (!ready) throw new Error("bridge not ready");
+    if (request !== previewRequest) return;
     r = await window.pywebview.api.preview(r0.params); // 同步直调（旧壳 app.js:5）
   } catch (e) {
-    btn.disabled = false; btn.textContent = oldText;
-    refs.noteBox.textContent = "";
-    return;                                  // app.js:755 网络异常静默返回
+    if (request === previewRequest) refs.errBox.textContent =
+      tr("搜索连接中断，请重试。", "Search was interrupted. Try again.", "検索が中断されました。もう一度お試しください。");
+    return;
+  } finally {
+    if (request === previewRequest || !previewRequest) {
+      btn.disabled = false;
+      btn.textContent = oldText;
+      refs.noteBox.textContent = "";
+    }
+    if (request === previewRequest) previewRequest = null;
+    else request.stale = true;
   }
-  btn.disabled = false;
-  btn.textContent = oldText;
-  refs.noteBox.textContent = "";
+  if (request.stale) {
+    if (request.scan) rememberClosedScan(r?.job_id);
+    if (r?.ok && r.job_id) window.pywebview.api.preview_cancel(r.job_id).catch(() => {});
+    return;
+  }
   const c = classifyPreviewAck(r);
   if (c.kind === "needLogin") {
     // T46：need_login:true（app.js:757）→ 登录弹层 + 卡内受控提示
     //（2.1 showLoginCard(notice) 口径：提示随卡呈现，不另发 toast）
-    navigate("/login", { force: true, notice: "该功能需要登录，登录后将自动继续刚才的操作" });
+    navigate("/login", { force: true, notice: tr("请登录后继续搜索。", "Sign in to continue searching.", "検索を続けるにはログインしてください。") });
     return;
   }
   if (c.kind === "error") {
     refs.errBox.textContent = c.error;       // app.js:758 内联显错
     return;
   }
+  writeTabChoices(null, null);
   // ACK {ok,job_id}：立即进步骤 2，初始化流式等待态（app.js:759-770）
+  resetDedupSession();
   resetCustomSaveSelection();
   previewData = {
     items: [], channel: r0.params.channel, title: r0.params.channel,
@@ -1632,11 +2040,18 @@ async function doPreview() {
   };
   selected = new Set(defaultSelection(previewData.items));
   arrivedKeys = new Set();
-  searchJob = { job_id: c.jobId, streaming: true };
+  searchJob = { job_id: c.jobId, streaming: true, savedChoices };
+  refs.startStatus.textContent = "";
   refs.vsearch.value = "";
   resetSearchProgress();
   gotoStep(2);
   renderPreview();
+  for (const [handler, detail] of request.events) {
+    if (detail.job_id === c.jobId) handler(detail);
+  }
+  if (searchJob.streaming && window.__TVG_LAST_STATE_SNAPSHOT) {
+    restoreSearchSnapshot(window.__TVG_LAST_STATE_SNAPSHOT);
+  }
 }
 
 // ============================================================
@@ -1671,9 +2086,38 @@ export function settledStartSelection(selectedKeys, dispatchedKeys, result) {
   return { remaining, acknowledged };
 }
 
+function paintPreviewThumb(button,key) {
+  const entry=previewThumbs.peek(key);
+  const label=({
+    idle:tr("加载封面","Load cover","カバーを読み込む"),
+    loading:tr("加载中…","Loading…","読み込み中…"),
+    ready:tr("视频封面","Video cover","動画カバー"),
+    unavailable:tr("无可用封面","No cover available","カバーなし"),
+    busy:tr("稍后重试","Try again shortly","少し待って再試行"),
+    error:tr("加载失败，重试","Could not load. Retry","読込失敗・再試行"),
+  })[entry.state]||"";
+  button.setAttribute("aria-label",label);
+  button.setAttribute("aria-busy",String(entry.state==="loading"));
+  button.dataset.thumbState=entry.state;
+  button.title=label;
+  // Actual image bytes only: no fake generated cover and no background fetch.
+  button.replaceChildren(entry.state==="ready"?
+    el("img",{class:"nw-preview-thumb-img",src:entry.url,alt:"",draggable:"false"}):
+    el("span",{class:entry.state==="idle"?"nw-cover-placeholder":"nw-preview-thumb-label",
+      "aria-hidden":"true",text:entry.state==="idle"?"":label}));
+}
+function createPreviewThumb(it,key){
+  const button=el("button",{class:"nw-preview-thumb",type:"button",
+    onclick:ev=>{ev.stopPropagation();if(!startBusy)void previewThumbs.load(key,it.src,it.mid);},
+    onkeydown:ev=>ev.stopPropagation()});
+  paintPreviewThumb(button,key);
+  return button;
+}
+
 function buildRow(it) {
-  const k = keyOf(it.src, it.mid);
-  const on = selected.has(k);
+  const k = previewIdentity(it) || keyOf(it.src, it.mid);
+  const grp=currentDedupView?.groupByKey.get(k);
+  const on=grp?currentDedupView.statuses.get(grp.id).chosenKey===k:selected.has(k);
   const eff = rnEffective(k, it);
   const useRn = participates(nameMode, renameOff, k, eff);
   const nameWrap = el("div", { class: "nw-name" });
@@ -1738,8 +2182,11 @@ function buildRow(it) {
       if (expandedKeys.has(k)) expandedKeys.delete(k); else expandedKeys.add(k);
       const row0 = rowByKey.get(k);
       const fresh = buildRow(it);
+      const actions = row0?.querySelector(".nw-dedup-actions");
+      if (actions) fresh.querySelector(".nw-side").append(actions);
       if (row0 && row0.parentNode) row0.parentNode.replaceChild(fresh, row0);
       rowByKey.set(k, fresh);
+      fresh.querySelector(".nw-det-btn")?.focus({preventScroll:true});
     },
   });
   // T64b：行内两态标签（已改名（已下载）/ 已登记（未下载））
@@ -1755,23 +2202,16 @@ function buildRow(it) {
       el("span", { class: "nw-rename-label", text: t("namingField"), "data-i18n": "namingField" }),
       rnInput, stateTag);
   }
-  rnWrap.append(detBtn);
   const sub = el("div", { class: "nw-sub" });
-  if (it.ref_text) sub.title = String(it.ref_text);       // title 全文悬浮 app.js:903
-  sub.append(document.createTextNode(
-    (it.date ? it.date + " · " : "") + String(it.text || "").slice(0, 70))); // app.js:911
-  if (it.ref_text) {
-    sub.append(el("span", {
-      class: "nw-refinline",                  // 行内截断 app.js:904-905
-      text: " " + String(it.ref_text).slice(0, 60),
-    }));
-  }
-  if (it.duration != null && Number.isFinite(Number(it.duration)) && Number(it.duration) >= 0) {
-    sub.append(el("span", {
-      class: "nw-duration",
-      text: " · " + formatDuration(it.duration),
-    }));
-  }
+  const meta = [
+    [it.date || "—", "date"], [formatDuration(it.duration) || "—", "duration"],
+    [human(it.size) || "—", "size"], [sourceLabel(it.src), "source"],
+  ];
+  const snippet = [it.text, it.ref_text].filter(Boolean).join(" · ");
+  nameWrap.title = String(it.name || "");
+  sub.replaceChildren(...meta.map(([text, cls]) => el("span", {class:"nw-meta-"+cls, text})),
+    el("span", {class:"nw-meta-snippet", text:snippet}));
+  sub.title = meta.map(x=>x[0]).join(" · ") + (snippet ? " · "+snippet : "");
   // 高级详情块（2.3）：展开展示完整信息
   const detWrap = exp ? el("div", { class: "nw-det" }, [
     el("div", {
@@ -1781,7 +2221,7 @@ function buildRow(it) {
     el("div", {
       class: "nw-det-line nw-det-meta",
       text: [it.date || "", human(it.size), formatDuration(it.duration),
-        String(it.src || ""),
+        sourceLabel(it.src),
         "id " + it.mid].filter(Boolean).join(" · "),
     }),
     it.text ? el("div", {
@@ -1800,15 +2240,13 @@ function buildRow(it) {
     tabindex: "0",
     onclick: function () { toggleVideo(k); },
     onkeydown: function (e) {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleVideo(k); }
+      if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); toggleVideo(k); }
     },
   }, [
     el("div", { class: "nw-cbox", "aria-hidden": "true", text: on ? "✓" : "" }),
-    el("div", { class: "nw-info" }, [nameWrap, rnWrap, sub, detWrap]),
-    el("div", { class: "nw-side" }, [
-      el("span", { class: "nw-size", text: human(it.size) }),
-      el("span", { class: "nw-srctag", text: String(it.src || "") }),
-    ]),
+    el("div",{class:"nw-cover-slot"},[createPreviewThumb(it,k)]),
+    el("div", { class: "nw-info" }, [nameWrap, sub, rnWrap, detWrap]),
+    el("div", { class: "nw-side" }, [detBtn]),
   ]);
   return row;
 }
@@ -1824,12 +2262,12 @@ function formatDuration(seconds) {
   return hours ? hours + ":" + mmss : mmss;
 }
 
-function appendRow(it) {
+function appendRow(it, host=refs.list) {
   const ph = refs.list.querySelector(".u-empty");
   if (ph) ph.remove();                        // 首批到达清等待/空态占位 app.js:922-924
   const row = buildRow(it);
-  refs.list.append(row);
-  rowByKey.set(keyOf(it.src, it.mid), row);
+  host.append(row);
+  rowByKey.set(previewIdentity(it)||keyOf(it.src,it.mid),row);
 }
 
 // 2.3 智能重命名：行内拟命名编辑登记（仅记录，随 doStart 统一下发）
@@ -1851,13 +2289,158 @@ function renderEmpty(state) {
   refs.list.append(state);
 }
 
+// 3.1.1 dedup is a projection of the entire current loaded set. Filtering and
+// independent result ordering are presentation only; upstream params stay RC3.
+function resetDedupSession() {
+  cancelPositionRestore();
+  returnAfterStartScroll = null;
+  previewThumbs.clear();
+  dedupState = createDedupState();
+  currentDedupView = null;
+}
+function effectiveDedupView(filtered = previewData.items) {
+  return buildDedupView(previewData.items, dedupState, selected, filtered, activeLanguage());
+}
+function dedupText(zh,en,ja){return tr(zh,en,ja);}
+function sourceLabel(src){return src==="频道"||src==="channel"?dedupText("频道","Channel","チャンネル"):src==="评论"||src==="cmt"?dedupText("评论","Comment","コメント"):String(src||"");}
+function namingDisclosureText(open) {
+  return (open ? "− " : "+ ") + dedupText("命名", "Naming", "命名");
+}
+function refreshDedupToolbar(view) {
+  refs.keep.hidden = !window.pywebview?.previewChoices || !!scanFlow || !!previewData.params?.scan_task_id ||
+    !previewData.items.length || previewData.items.length > 10000 || !searchJob ||
+    searchJob.streaming || refs.progWrap.dataset.state !== "done";
+  refs.dedupExact.checked = dedupState.options.mergeExact;
+  refs.dedupSuspected.checked = dedupState.options.mergeSuspected;
+  refs.dedupExactLabel.textContent = dedupText("合并相似视频","Merge matching videos","同じ動画をまとめる");
+  refs.dedupSuspectedLabel.textContent = dedupText("合并疑似重复","Merge suspected duplicates","重複の可能性がある動画をまとめる");
+  refs.dedupSortLabel.textContent = dedupText("结果排序","Result order","結果の並び順");
+  refs.dedupNamingToggle.textContent=namingDisclosureText(refs.dedupNamingToggle.getAttribute("aria-expanded")==="true");
+  for(const opt of refs.dedupSort.options){
+    opt.textContent = ({
+      original:dedupText("默认顺序","Original order","元の順序"),
+      date:dedupText("最新优先","Newest first","新しい順"),
+      size:dedupText("体积最大","Largest first","容量が大きい順"),
+      duration:dedupText("时长最长","Longest first","再生時間の長い順"),
+      name:dedupText("文件名","File name","ファイル名"),
+    })[opt.value];
+  }
+  refs.dedupSort.value=dedupState.sort;
+  if(!startBusy)refs.startBtn.replaceChildren(dedupText("开始下载 (","Start download (","ダウンロード開始 ("),refs.selCount,")");
+  const count = view.projection.counts;
+  const n = view.plan.chosenKeys.length;
+  refs.dedupCount.textContent = dedupText(
+    "已加载 "+count.sourceRows+" 个来源 · "+count.visibleRows+" 组 · 已选 "+n+" 个",
+    count.sourceRows+" loaded sources · "+count.visibleRows+" groups · "+n+" selected",
+    count.sourceRows+" 件読込済み · "+count.visibleRows+" グループ · "+n+" 件選択");
+  refs.dedupManualReset.hidden=!view.projection.issues.length;
+  refs.dedupManualReset.textContent=dedupText("清除手动合并","Clear manual groups","手動グループを解除");
+  if(!view.plan.ok)refs.dedupCount.append(" · "+dedupText(
+    "部分选择已失效，请重新选择","Some selections are no longer valid; select again","無効な選択があります。選び直してください"));
+}
+function rerenderDedup(focusKey = null, action = null) {
+  if(!refs)return;
+  const top=refs.list.scrollTop;
+  renderPreview();
+  refs.list.scrollTop=top;
+  if(!focusKey)return;
+  const group=currentDedupView?.groupByKey.get(focusKey);
+  const host=group&&Array.from(refs.list.querySelectorAll(".nw-dedup-group")).find(x=>x.dataset.groupId===group.id);
+  const target=action&&host?.querySelector('[data-action="'+action+'"]') ||
+    rowByKey.get(focusKey) || host?.querySelector(".nw-row");
+  target?.focus({preventScroll:true});
+}
+function dedupAction(label,action,cb) {
+  return el("button",{class:"u-btn u-btn--ghost nw-dedup-action",type:"button",
+    dataset:{action},text:label,onclick:function(){if(!startBusy)cb();}});
+}
+function appendDedupGroup(view,g) {
+  const row=groupDisplayRow(previewData.items,view,g);
+  const primary=previewIdentity(row);
+  const merged=g.memberIndices.length>1;
+  const host=el("div",{class:"nw-dedup-group"+(merged?" is-merged":""),
+    dataset:{"group-id":g.id,similarity:g.similarity||"none"}});
+  if(!g.selectable){
+    // Ambiguous or invalid identity is visible, but it cannot become a key
+    // or be dispatched; do not reuse an existing valid row's key.
+    host.append(el("div",{class:"nw-row",role:"status","aria-disabled":"true"},[
+      el("div",{class:"nw-info"},[
+        el("div",{class:"nw-name",text:String(row?.name||"")}),
+        el("div",{class:"nw-sub",text:dedupText("来源信息无效，无法选择","Invalid source identity; cannot select","ソース情報が無効なため選択できません")})
+      ])
+    ]));
+    refs.list.append(host);
+    return;
+  }
+  if(merged && dedupState.open.has(g.id)){
+    for(const idx of g.memberIndices) appendRow(previewData.items[idx],host);
+  }else appendRow(row,host);
+  const actions=el("div",{class:"nw-dedup-actions"});
+  if(merged){
+    const open=dedupState.open.has(g.id);
+    const label=(g.similarity==="suspected"?
+      dedupText("疑似重复","Suspected duplicate","重複の可能性") :
+      dedupText("已合并","Merged","まとめ済み"))+" · "+dedupText(
+      g.memberKeys.length+" 个来源",g.memberKeys.length+" sources",g.memberKeys.length+" 件のソース");
+    const badge=dedupAction(label,"expand",()=>{
+      if(open)dedupState.open.delete(g.id);else dedupState.open.add(g.id);
+      rerenderDedup(primary,"expand");
+    });
+    badge.setAttribute("aria-expanded",String(open));
+    actions.append(badge);
+    if(open)actions.append(dedupAction(dedupText("取消合并","Split group","まとめを解除"),"split",()=>{
+      splitDedupGroup(dedupState,g);rerenderDedup(primary,"restore");
+    }));
+  }else{
+    if(g.hasSuspected)actions.append(el("span",{class:"nw-dedup-suspect",text:dedupText("疑似重复","Suspected duplicate","重複の可能性")}));
+    const split=dedupState.splits.get(primary);
+    if(split)actions.append(dedupAction(dedupText("恢复合并","Restore grouping","まとめを復元"),"restore",()=>{
+      restoreDedupGroup(dedupState,split);rerenderDedup(primary,"expand");
+    }));
+    const loose=view.resumeAuto.get(primary);
+    if(loose)actions.append(dedupAction(dedupText(
+      "恢复自动规则（"+loose.length+"）","Use auto rules ("+loose.length+")","自動判定に戻す（"+loose.length+"）"),"resume-auto",()=>{
+      restoreDedupGroup(dedupState,loose);rerenderDedup(primary,"expand");
+    }));
+    if(!dedupState.options.mergeExact&&!dedupState.options.mergeSuspected){
+      const keys=manualCandidateKeys(previewData.items,view,g);
+      if(keys.length>1)actions.append(dedupAction(dedupText(
+        "合并此组（"+keys.length+"）","Merge group ("+keys.length+")","このグループをまとめる（"+keys.length+"）"),"manual",()=>{
+        if(addManualDedupGroup(dedupState,previewData.items,view,g))rerenderDedup(primary,"expand");
+      }));
+    }
+  }
+  if(actions.childElementCount) {
+    actions.addEventListener("click", ev => ev.stopPropagation());
+    host.querySelector(".nw-side").append(actions);
+  }
+  refs.list.append(host);
+}
+// Coalesce append-only frames to one rendering per frame. Terminal frames are
+// immediately reconciled; a new search invalidates the pending callback.
+function scheduleDedupRender(){
+  if(dedupRenderScheduled)return;
+  const owner=previewData;
+  dedupRenderScheduled=true;
+  const run=()=>{
+    dedupRenderScheduled=false;
+    if(owner===previewData&&refs&&searchJob?.streaming)rerenderDedup();
+  };
+  if(typeof requestAnimationFrame==="function")requestAnimationFrame(run);else setTimeout(run,0);
+}
+
 function renderPreview() {
   if (!refs) return;
+  previewThumbs.setJob(String(previewData.job_id||""));
   refreshNamingNote();                 // T64b：档位/提示随结果集刷新
   const q = refs.vsearch.value.trim().toLowerCase(); // app.js:788
   const searchParams = previewData.params || {};
   const durationRows = filterRowsByDuration(
     previewData.items, searchParams.min_duration, searchParams.max_duration);
+  const filtered = filterRows(durationRows,q);
+  currentDedupView=effectiveDedupView(filtered);
+  refreshDedupToolbar(currentDedupView);
+  const effectiveCount=currentDedupView.plan.chosenKeys.length;
   const streamingEmpty = !previewData.items.length && searchJob && searchJob.streaming;
   if (streamingEmpty) {
     // T48 流式等待空态（app.js:790-799）：⌛ 等待，绝不能显示"没有视频"
@@ -1887,7 +2470,7 @@ function renderPreview() {
     setSelCount(0);
     return;
   }
-  const rows = filterRows(durationRows, q);
+  const rows = filtered;
   if (!rows.length) {
     if (previewData.items.length && !durationRows.length) {
       clearList();
@@ -1907,14 +2490,14 @@ function renderPreview() {
           onclick: function () { gotoStep(1); },
         }),
       ]));
-      setSelCount(selected.size);
+      setSelCount(effectiveCount);
       return;
     }
     // 有关键词但筛不出（app.js:814-823）
     clearList();
     const st = el("div", { class: "u-empty", role: "status" }, [
       el("div", { class: "u-empty-ico", "aria-hidden": "true", text: "⌕" }),
-      el("h3", { class: "u-empty-title", text: "没有匹配“" + q + "”的视频" }),
+      el("h3", { class: "u-empty-title", text: dedupText("没有匹配“"+q+"”的视频","No videos match “"+q+"”","「"+q+"」に一致する動画はありません") }),
       el("button", {
         class: "u-btn u-btn--ghost", type: "button",
         text: t("qaUi2_61"), "data-i18n": "qaUi2_61",
@@ -1922,41 +2505,37 @@ function renderPreview() {
       }),
     ]);
     renderEmpty(st);
-    setSelCount(selected.size);
+    setSelCount(effectiveCount);
     return;
   }
   clearList();
-  for (let i = 0; i < rows.length; i++) appendRow(rows[i]);
-  setSelCount(selected.size);
+  for(const group of currentDedupView.groups)appendDedupGroup(currentDedupView,group);
+  setSelCount(effectiveCount);
 }
 
 // ============================================================
 // 勾选（app.js:827-838 行内更新 / 843-850 selectAll）
 // ============================================================
 function toggleVideo(k) {
-  if (selected.has(k)) selected.delete(k); else selected.add(k); // app.js:828
-  const on = selected.has(k);
-  // T48 流式追加期间行内更新，不全量重绘（app.js:829-836）
-  const row = rowByKey.get(k);
-  if (row) {
-    row.classList.toggle("is-sel", on);
-    const cb = row.querySelector(".nw-cbox");
-    if (cb) cb.textContent = on ? "✓" : "";
-    row.setAttribute("aria-checked", on ? "true" : "false");
-  }
-  setSelCount(selected.size);
+  if(startBusy)return;
+  const view=currentDedupView;
+  const group=view?.groupByKey.get(k);
+  if(!group)return; // ambiguous or invalid IDs do not create a selection
+  const state=view.statuses.get(group.id);
+  if(group.memberIndices.length>1&&dedupState.open.has(group.id)){
+    selected=chooseGroupSource(selected,group,k,state.chosenKey);
+  }else selected=selectGroupForDisplay(selected,group,k,!state.checked);
+  rerenderDedup(k);
 }
 
 function selectAll(v) {
-  const q = refs.vsearch.value.trim().toLowerCase();
-  const patch = selectAllPatch(previewData.items, q, v).filter(function (k) {
-    if (submittedForCurrent(k)) return false;
-    if (!scanFlow) return true;
-    const it = previewData.items.find(function (x) { return keyOf(x.src, x.mid) === k; });
-    return !(it && it.in_task);
-  });
-  selected = new Set(patch); // 可见集语义 app.js:843-849；扫新 in_task 默认不选
-  renderPreview();
+  if(startBusy)return;
+  // Preserve RC's full FILTERED loaded-result replacement/clear semantics,
+  // not merely the viewport, and don't select a hidden alternative.
+  const view=currentDedupView||effectiveDedupView();
+  selected=v?selectVisibleGroups(previewData.items,view,it=>
+    !submittedForCurrent(previewIdentity(it))&&!(scanFlow&&it.in_task),submittedForCurrent):new Set();
+  rerenderDedup();
 }
 
 // 2.3：命名一键全选/取消全选（可见集语义；取消=使用并展示原文件名）
@@ -1965,7 +2544,8 @@ function renameAll(v) {
   if (!isRenameOn(nameMode)) return;
   const rows = filterRows(previewData.items, refs.vsearch.value.trim().toLowerCase());
   for (let i = 0; i < rows.length; i++) {
-    const k = keyOf(rows[i].src, rows[i].mid);
+    const k = previewIdentity(rows[i]);
+    if(!k)continue;
     if (v) renameOff.delete(k); else renameOff.add(k);
   }
   renderPreview();
@@ -1986,6 +2566,7 @@ function onSearchItems(detail) {
   if (!refs) return;
   if (!detail || typeof detail.job_id !== "string") return;
   if (!searchJob || detail.job_id !== searchJob.job_id) return; // 非当前作业忽略 app.js:940
+  if (searchJob.final) return;
   const data = (detail && detail.data) || {};
   if (data.final === true) { finalizeSearch(data); return; }    // app.js:943
   const m = mergeItems(
@@ -1994,12 +2575,12 @@ function onSearchItems(detail) {
   previewData.items = m.state.items;
   arrivedKeys = new Set(m.state.arrivedKeys);
   if (m.fresh.length && searchJob.streaming) {
-    for (let i = 0; i < m.fresh.length; i++) appendRow(m.fresh[i]); // 只 append 新行
-    setSelCount(selected.size);                                // app.js:954
+    scheduleDedupRender(); // coalesce current loaded grouping per frame
   }
 }
 
 function finalizeSearch(data) {
+  searchJob.final = true;
   const rec = reconcileFinal(data);
   previewData.items = rec.items;           // 权威收敛：顺序/集合重建 app.js:960-961
   arrivedKeys = new Set(rec.arrivedKeys);
@@ -2007,7 +2588,19 @@ function finalizeSearch(data) {
   if (rec.title) previewData.title = rec.title;
   searchJob.streaming = false;
   finishSearchProgress(rec.meta);
-  renderPreview();
+  const draft = searchJob.savedChoices;
+  delete searchJob.savedChoices;
+  if (draft && applyChoices(draft.choices)) {
+    keptDraft = {job:previewData.job_id, revision:draft.revision};
+    refs.startStatus.textContent = tr("已恢复未变更的条目，请核对后开始下载。",
+      "Unchanged choices restored. Review them before starting.",
+      "変更のない項目を復元しました。ダウンロード前に確認してください。");
+  } else renderPreview();
+}
+
+function scanSkipText(skipped) {
+  if (Number(skipped) === 1 && activeLanguage() === "en") return "Skipped 1 item already in the task";
+  return t("scanAlreadySkipped").replace("{0}", skipped);
 }
 
 function resetSearchProgress() {           // app.js:877-889
@@ -2021,7 +2614,7 @@ function resetSearchProgress() {           // app.js:877-889
   refs.countsBox.textContent = t("qaUi2_63");
   const initialSkipped = countInTask(previewData.items, previewData.meta);
   if (initialSkipped) refs.countsBox.textContent +=
-    " · " + t("scanAlreadySkipped").replace("{0}", initialSkipped);
+    " · " + scanSkipText(initialSkipped);
   refs.pnoteBox.textContent = "";
   refs.pnoteBox.classList.remove("warn", "error");
   refs.cancelBtn.disabled = false;
@@ -2060,7 +2653,7 @@ function finishSearchProgress(meta) {      // app.js:971-995
   refs.countsBox.textContent = bits.join(tr("，", ", ", "、"));
   const skipped = countInTask(previewData.items, meta);
   if (skipped) refs.countsBox.textContent +=
-    (refs.countsBox.textContent ? tr("，", ", ", "、") : "") + tr("已跳过 ", "Skipped ", "スキップ：") + skipped + tr(" 条已在任务", " items already in the task", " 件（タスクに追加済み）");
+    (refs.countsBox.textContent ? tr("，", ", ", "、") : "") + scanSkipText(skipped);
   refs.pnoteBox.classList.remove("error");
   // truncated/capped 黄行（文案同 TUI 口径，按 use_server/命中类型分流）
   if (meta.truncated) {
@@ -2091,11 +2684,12 @@ function finishSearchProgress(meta) {      // app.js:971-995
 
 function onSearchJobUpdate(job) {
   if (!refs) return;
-  if (!job || typeof job.job_id !== "string") return;
+  if (!job || typeof job.job_id !== "string" || closedScanJobs.has(job.job_id)) return;
   // 断线重连恢复（app.js:1004-1014）：无当前作业且收到 running/queued
   // 的 search 作业 → 重建流式态（终帧 items 兜底收敛已到内容）
   if (!searchJob && job.kind === "search" &&
       (job.state === "running" || job.state === "queued")) {
+    resetDedupSession();
     previewData = { items: [], channel: "", title: "", meta: {}, job_id: job.job_id };
     selected = new Set();
     arrivedKeys = new Set();
@@ -2123,10 +2717,11 @@ function onSearchJobUpdate(job) {
     refs.phaseBox.textContent = t("qaUi2_66");
     refs.countsBox.textContent = t("qaUi2_67") + previewData.items.length + t("qaUi2_68");
     const skipped = countInTask(previewData.items, previewData.meta || {});
-    if (skipped) refs.countsBox.textContent += " · " + t("scanAlreadySkipped").replace("{0}", skipped);
+    if (skipped) refs.countsBox.textContent += " · " + scanSkipText(skipped);
     refs.pnoteBox.textContent = "";
     refs.pnoteBox.classList.remove("warn", "error");
     hideSearchCancelBtn();
+    renderPreview();
     return;
   }
   if (cls.kind === "error") {
@@ -2140,12 +2735,14 @@ function onSearchJobUpdate(job) {
     refs.pnoteBox.classList.add("error");
     refs.pnoteBox.textContent = cls.error;
     hideSearchCancelBtn();
+    renderPreview();
     return;
   }
   if (cls.kind === "done" && searchJob.streaming) {
     // 终帧丢失的兜底（WS 抖动，app.js:1047-1051）
     searchJob.streaming = false;
     finishSearchProgress(previewData.meta || {});
+    renderPreview();
   }
 }
 
@@ -2171,18 +2768,20 @@ async function cancelSearch() {
 }
 
 async function cancelSearchJobQuietly() {  // app.js:1071-1076
-  if (searchJob && searchJob.job_id && searchJob.streaming) {
+  const leaving = searchJob;
+  if (leaving && leaving.job_id && leaving.streaming) {
     try {
-      const ready = await ensureApi();          // 布尔就绪，非桥对象（见 ensureApi 不变量）
-      if (ready) await window.pywebview.api.preview_cancel(searchJob.job_id); // 同步直调
+      const ready = await ensureApi();
+      if (ready) await window.pywebview.api.preview_cancel(leaving.job_id);
     } catch (e) { /* 静默尽力 */ }
-    searchJob.streaming = false;
+    leaving.streaming = false;
   }
 }
 
 async function backToStep1() {             // app.js:1078-1082
   await cancelSearchJobQuietly();
   gotoStep(1);
+  if (!scanFlow) checkSavedChoices();
 }
 
 // ============================================================
@@ -2197,7 +2796,7 @@ function renderAcctSeg() {
   acctSeg = createSegmented(items, {
     value: newTaskAcct,
     ariaLabel: t("skydiveUi10"), ariaKey: "skydiveUi10",
-    // 仅记录选择（app.js:3602-3605 新建页不即发 RPC，创建成功后统一下发）
+    // 仅记录选择，创建任务时统一下发。
     onChange: function (v) { newTaskAcct = v; },
   });
   refs.acctSegHost.textContent = "";
@@ -2263,8 +2862,16 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
     destination = normalized;
     saveFolder = "";
   }
-  if (!selected.size) {
-    rejectStart("请选择至少一个视频");    // app.js:855 alert 承接
+  const selectedView=effectiveDedupView();
+  const dedupPlan=submissionDedupPlan(selectedView);
+  if(!dedupPlan.ok){rejectStart(dedupText("部分选择已失效，请重新选择","Some selections are no longer valid; select again","無効な選択があります。選び直してください"));return;}
+  if (!dedupPlan.chosenKeys.length) {
+    rejectStart(dedupText("请选择至少一个视频","Select at least one video","動画を1件以上選択してください"));
+    return;
+  }
+  const dedupContract=buildDedupContract(previewData.items,dedupState,selectedView,String(previewData.job_id||""));
+  if(!dedupContract){
+    rejectStart(dedupText("当前来源信息不完整，请重新搜索","Preview identities are incomplete. Search again","ソース情報が不完全です。再検索してください"));
     return;
   }
   const batch = {
@@ -2287,18 +2894,19 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
   const lockedNameWide = String(
     (previewData.params && previewData.params.name_wide) || "");
   // 只提交"已到达且勾选"的条目（selected 只能从已到达行产生）
-  const keys = Array.from(selected).map(function (k) {
+  const keys = dedupPlan.chosenKeys.map(function (k) {
     const i = k.indexOf("|");
     return { src: k.slice(0, i), mid: k.slice(i + 1) };
   });
   const parallel = refs.parallel.value || 2; // app.js:860
+  const lockedAcct = newTaskAcct;
   // 2.3 智能重命名：拟用新名（行内编辑优先，默认 it.rename 算句结果；
   // 显式取消勾选的行不下发=保持原名；空/与原名相同不下发）
   const renames = [];
-  if (isRenameOn(nameMode)) selected.forEach(function (k) {
+  if (isRenameOn(nameMode)) dedupPlan.chosenKeys.forEach(function (k) {
     if (renameOff.has(k)) return;
     const i = k.indexOf("|");
-    const it = previewData.items.find(function (x) { return keyOf(x.src, x.mid) === k; });
+    const it = previewData.items[selectedView.indexByKey.get(k)];
     const name = ((k in renameEdits) ? renameEdits[k] : (it && it.rename) || "").trim();
     if (it && name && name !== it.name) {
       renames.push({ src: k.slice(0, i), mid: Number(k.slice(i + 1)), name: name });
@@ -2337,21 +2945,29 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
     refs.localSaveConfirm.textContent = t("newSaveStartAction", activeLanguage());
     refs.smbSaveConfirm.textContent = t("newSaveStartAction", activeLanguage());
     btn.textContent = "";
-    btn.append("开始下载 (", refs.selCount, ")");
+    btn.append(dedupText("开始下载 (","Start download (","ダウンロード開始 ("), refs.selCount, ")");
   }
   const isSmbDestination = !!destination && destination.kind === "smb";
   let r = null;
   try {
     const ready = await ensureApi();            // 布尔就绪，非桥对象（见 ensureApi 不变量）
     if (!ready) throw new Error("bridge not ready");
-    if (!startBatchIsCurrent(batch, previewData, scanFlow)) {
+    // If Save was clicked first, wait for its revision before binding Start.
+    // A later save in another window must survive this batch's completion.
+    if (pendingDraftSave) await pendingDraftSave;
+    const nextPlan=submissionDedupPlan(effectiveDedupView());
+    if (!startBatchIsCurrent(batch, previewData, scanFlow) || !nextPlan.ok || dedupPlan.signature!==nextPlan.signature) {
       restoreBtn();
       feedback.textContent = t("newSaveBatchChanged", activeLanguage());
       toast("warn", feedback.textContent);
       return;
     }
-    const startKeys = attachSmbRenamesToKeys(
+    let startKeys = attachSmbRenamesToKeys(
       keys, renames, isSmbDestination ? destination : null);
+    if (!isSmbDestination && renames.length) {
+      // Scan destinations are resolved on the server, including inherited SMB.
+      startKeys = attachRenamesToKeys(keys, renames);
+    }
     const args = buildStartDownloadArguments({
       channel: lockedChannel,
       title: lockedTitle,
@@ -2365,7 +2981,16 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
       scan: lockedScan,
       destination: lockedScan ? null : destination,
       folderName: lockedScan ? null : folderName,
+      dedup: dedupContract,
+      acctPref: lockedAcct,
     });
+    // Existing server RPC size ceiling is 1 MiB. Don't silently trim loaded
+    // identity proof or raw selection on huge deep scans.
+    if(new TextEncoder().encode(JSON.stringify({method:"start_download",params:args})).length>1024*1024){
+      restoreBtn();
+      feedback.textContent=dedupText("本次结果过多，缩小搜索范围后再创建任务","Too many results for one task request. Narrow the search and try again.","結果が多すぎます。検索範囲を絞ってから再試行してください。");
+      toast("warn",feedback.textContent);return;
+    }
     r = await window.pywebview.api.start_download(...args);
   } catch (e) {
     restoreBtn();
@@ -2377,6 +3002,8 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
   if (!r || !r.ok) {
     restoreBtn();
     feedback.textContent = actionToastText((r && r.error) || t("newSaveStartFailed", activeLanguage()));
+    if(r?.code==="preview_dedup_changed")
+      feedback.textContent=dedupText("搜索结果或分组已变化，请重新搜索或核对选择","Preview or grouping changed. Search again or review the selection.","検索結果またはグループが変更されました。再検索するか選択を確認してください。");
     toast("error", feedback.textContent);
     releaseLockedScan(batch);
     return;
@@ -2392,28 +3019,26 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
     }
     for (const key of applied.acknowledged) submittedKeys.add(key);
     selected = applied.remaining;
+    // Successful group submission clears its raw alternatives without marking
+    // them downloaded or in_task. A later explicit split may select them.
+    for(const chosen of applied.acknowledged)
+      for(const alternative of dedupPlan.acknowledgedCandidates.get(chosen)||[])selected.delete(alternative);
     closeCustomSaveStep(true);
     renderPreview();
+    if (keptDraft?.job === previewData.job_id && keptDraft.revision && window.pywebview?.previewChoices) {
+      const {revision} = keptDraft;
+      keptDraft = null;
+      saveTabChoices();
+      window.pywebview.previewChoices({action:"forget",revision}).catch(() => {});
+    }
     refs.startStatus.textContent = t("newStartCreated", activeLanguage());
     toast("success", refs.startStatus.textContent);
   } else closeCustomSaveStep(false);
   if (lockedScan) {
     const skipped = Number((r && r.skipped_in_task) || 0);
     toast("success", t("scanNewTaskCreated") + (skipped
-      ? " · " + t("scanAlreadySkipped").replace("{0}", skipped) : ""));
-    releaseLockedScan(batch);
-  }
-  // T52 任务选号承接（app.js:870 applyNewTaskAcct → 3625-3631）：本页选定的
-  // acct_pref 随 edit_task fire-and-forget 下发，失败静默（下载已开始不受影响）
-  if (r && r.task_id) {
-    Promise.resolve(window.pywebview.api.edit_task(r.task_id, { acct_pref: newTaskAcct }))
-      .catch(function (e) { console.debug("[T19a] 新任务 acct_pref 下发失败：", e); });
-    // 2.3：拟用新名随任务下发（item.rename 落盘记录，后续编辑/续传可见；
-    // 未下载条目下载完成即按此命名。失败不阻断建任务）
-    if (!isSmbDestination && renames.length) {
-      Promise.resolve(window.pywebview.api.edit_task(r.task_id, { renames: renames }))
-        .catch(function (e) { console.debug("[rename] 新任务拟用新名下发失败：", e); });
-    }
+      ? " · " + scanSkipText(skipped) : ""));
+    releaseLockedScan(batch, false);
   }
   navigate("/active");                      // app.js:871 switchView("active")
 }
