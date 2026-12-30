@@ -30,6 +30,7 @@ import host
 
 import tvd_task_application as task_application
 import tvd_job_application as job_application
+from tvd_preview_dedup import scan_binding, InvalidDedupSelection
 from tvd_search_filters import _document_duration
 import taskport
 import tg_video_dl as core
@@ -118,17 +119,36 @@ def resource_dir():
 
 _login_log = logging.getLogger("gui.login")
 _login_log.setLevel(logging.INFO)
-_login_diagnostic_path = (
-    core.DATA_DIR / "login-delivery.log" if getattr(sys, "frozen", False)
-    else None
-)
-if _login_diagnostic_path is not None:
-    with contextlib.suppress(Exception):
-        _login_diagnostic_path.parent.mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(_login_diagnostic_path, encoding="utf-8")
-        handler.setFormatter(logging.Formatter(
-            "%(asctime)s %(levelname)s %(message)s"))
+_login_file_handler = None
+
+
+class _LoginDiagnosticHandler(logging.FileHandler):
+    """Optional diagnostics must never block login, including on delayed open."""
+
+    def emit(self, record):
+        with contextlib.suppress(OSError, ValueError):
+            if self.stream is None and taskport.is_reparse_point(self.baseFilename):
+                return
+            super().emit(record)
+
+
+def _set_login_diagnostics(data_dir):
+    """Bind after runtime configuration, without creating a portable profile on import."""
+    global _login_file_handler
+    if not getattr(sys, "frozen", False):
+        return
+    if _login_file_handler is not None:
+        _login_log.removeHandler(_login_file_handler)
+        _login_file_handler.close()
+        _login_file_handler = None
+    with contextlib.suppress(OSError, ValueError):
+        path = pathlib.Path(data_dir) / "login-delivery.log"
+        if taskport.is_reparse_point(path):
+            return
+        handler = _LoginDiagnosticHandler(path, encoding="utf-8", delay=True)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         _login_log.addHandler(handler)
+        _login_file_handler = handler
 
 
 class EngineLoop:
@@ -394,6 +414,7 @@ class JobRegistry:
 
 class Api:
     def __init__(self, engine, *, delivery_resolver=None, smb_selections=None):
+        _set_login_diagnostics(core.DATA_DIR)
         self.engine = engine
         if smb_selections is not None and delivery_resolver is not None:
             raise ValueError("SMB selection and direct resolver cannot coexist")
@@ -410,6 +431,7 @@ class Api:
         # 作业 cancelled 后已到达部分仍可用其建任务（任务书 3.2）。
         self._search_previews = {}
         self._preview_lock = threading.Lock()
+        self._draft_account = (None, None)
         # 当前搜索的可序列化事件快照：用于 WebSocket 缺口后的完整重同步。
         self._search_event_state = {}
         self._last_search_job_id = ""
@@ -996,9 +1018,14 @@ class Api:
         T56 Bug3：同一处 fire-and-forget 预热小号（run_coroutine_
         threadssafe 提交即返回，绝不阻塞本方法/engine.submit 等待）。"""
         self._pool.adopt_main(self.client)
+        primary = self.client
+        self._draft_account = (None, None)
 
         async def _do():
-            u = await self.client.get_me()
+            u = await primary.get_me()
+            if self.client is not primary:
+                return
+            self._draft_account = (primary, getattr(u, "id", None))
             self._pool.me_cache[core.ACCT_MAIN] = {
                 "name": u.first_name or "", "username": u.username or "",
                 "phone": u.phone or ""}
@@ -1344,7 +1371,12 @@ class Api:
                     "phone": cached.get("phone", "")}
         async def _do():
             # 冷缓存：限时取一次；网络慢也不让登录卡无限转圈
-            return await asyncio.wait_for(self.client.get_me(), timeout=8)
+            primary = self.client
+            user = await asyncio.wait_for(primary.get_me(), timeout=8)
+            if self.client is not primary:
+                raise RuntimeError("account_changed")
+            self._draft_account = (primary, getattr(user, "id", None))
+            return user
         try:
             u = self.engine.submit(_do())
         except Exception:
@@ -1656,6 +1688,7 @@ class Api:
             return {"ok": False, "error": precheck_error}
         p = dict(params)
         scan_token = p.get("scan_token") or ""
+        dedup_scan_binding = None
         if scan_token:
             source_task = core.load_task(p.get("scan_task_id"))
             if source_task is None or source_task.get("id") != p.get("scan_task_id"):
@@ -1665,11 +1698,16 @@ class Api:
             if token_error:
                 return {"ok": False, "busy": True, "error": token_error}
             p["scan_group_info"] = info
+            try:
+                dedup_scan_binding = scan_binding(p.get("scan_task_id"), scan_token)
+            except InvalidDedupSelection:
+                return {"ok":False,"error":"Invalid scan selection."}
         try:
             channel_in = p.get("channel", "")
             channel_name, ref_mid = core.parse_channel_ref(channel_in)
         except Exception as e:
             return {"ok": False, "error": str(e)}
+        thumbnail_initial_client = self.client
         job_id, cancel_event = self.jobs.create("search")
         # 保存最近搜索的 WS 可恢复视图；原始记录仍由
         # _search_previews 按 job_id 保留，供已取消搜索继续建任务。
@@ -1700,7 +1738,11 @@ class Api:
                 "items": [],
                 "meta": {},
                 "final": False,
+                # Private object identity, never exported by events_snapshot.
+                "thumbnail_initial_client": thumbnail_initial_client,
             }
+            if dedup_scan_binding is not None:
+                self._search_event_state[job_id]["dedup_scan_binding"] = dedup_scan_binding
             # Multiple browser tabs can have concurrent active searches.
             # Keep every active search recoverable, plus the eight most recent
             # completed previews; never evict a live tab's state under load.
@@ -1833,9 +1875,10 @@ class Api:
 
         return cb
 
-    def _dl_worker(self, job_id, cancel_event, task_id, task, sess, lazy_statuses):
+    def _dl_worker(self, job_id, cancel_event, task_id, task, sess, lazy_statuses, *, client=None):
         return job_application.dl_worker(
-            job_id, cancel_event, task_id, task, sess, lazy_statuses, deps=self._job_dependencies())
+            job_id, cancel_event, task_id, task, sess, lazy_statuses,
+            deps=self._job_dependencies(), client=client)
 
     def _start_dl_cancel_watcher(self, job_id, cancel_event, task_id):
         return job_application.start_dl_cancel_watcher(
@@ -1844,9 +1887,10 @@ class Api:
     # ---------- 建任务并下载 ----------
     def start_download(self, channel, title, keys, parallel, folder="",
                        job_id="", query="", name_wide="", scan=None,
-                       destination=None, folder_name=None):
+                       destination=None, folder_name=None, dedup=None,
+                       acct_pref=None):
         """T48：job_id 非空 → 从 _search_previews[job_id] 取记录（作业已
-        cancelled 也允许用其已到达部分建任务）；job_id 空/缺失 → 走遗留
+        cancelled 也允许用其已到达部分建任务）；仅 job_id 空/缺失 → 走遗留
         全局 _preview（兼容窗口，至少保留一个版本）。其余逻辑逐行不变。"""
         if self.client is None:
             print("[GUI] need_login: start_download")
@@ -1856,11 +1900,13 @@ class Api:
                 "ok": False,
                 "error": "SMB destination is not available for scan-new batches.",
             }
-        if destination is not None:
+        if destination is not None and dedup is None:
             try:
                 destination = self._validate_smb_destination(destination)
             except (OSError, ValueError, TypeError):
                 return {"ok": False, "error": "SMB destination is unavailable."}
+        if dedup is not None and scan is not None and type(scan) is not dict:
+            return {"ok":False,"code":"preview_dedup_changed","error":"Preview selection changed. Search again or review the selected videos."}
         scan = dict(scan) if isinstance(scan, dict) else None
         if scan:
             scan["scan_token"] = scan.get("scan_token") or scan.get("token") or ""
@@ -1872,16 +1918,18 @@ class Api:
             return self._start_download_impl(
                 channel, title, keys, parallel, folder=folder,
                 job_id=job_id, query=query, name_wide=name_wide, scan=scan,
-                destination=destination, folder_name=folder_name)
+                destination=destination, folder_name=folder_name,
+                dedup=dedup, acct_pref=acct_pref)
         finally:
             if scan_token and scan.get("_token_verified"):
                 self._release_scan_token(scan_token)
 
     def _start_download_impl(self, channel, title, keys, parallel, folder="",
                              job_id="", query="", name_wide="", scan=None,
-                             destination=None, folder_name=None):
+                             destination=None, folder_name=None, dedup=None,
+                             acct_pref=None):
         renames = None
-        if destination is not None:
+        if destination is not None and dedup is None:
             renames = {
                 (item.get("src", core.SRC_CHANNEL), int(item["mid"])):
                     item["rename"]
@@ -1894,7 +1942,7 @@ class Api:
             channel, title, keys, parallel, folder=folder, job_id=job_id,
             query=query, name_wide=name_wide, scan=scan,
             destination=destination, renames=renames, folder_name=folder_name,
-            deps=self._job_dependencies())
+            deps=self._job_dependencies(), dedup=dedup, acct_pref=acct_pref)
 
     def _validate_smb_destination(self, destination):
         profiles = getattr(self, "_desktop_smb_profiles", None)
@@ -2028,6 +2076,11 @@ class Api:
 
     def _clear_search_state(self):
         """Clear both legacy and resync search state after logout/session swap."""
+        self._draft_account = (None, None)
+        drafts = getattr(self, "_preview_drafts", None)
+        if drafts is not None:
+            with contextlib.suppress(OSError, ValueError):
+                drafts.clear()
         with self._preview_lock:
             self._preview = {}
             self._search_previews = {}
@@ -2114,11 +2167,15 @@ class Api:
         return task_application.delete_task(task_id, deps=self._task_dependencies())
 
     def resume_task(self, task_id, only_failed=False, only_skipped=False):
+        return self._resume_checked(task_id, only_failed, only_skipped)
+
+    def _resume_checked(self, task_id, only_failed=False, only_skipped=False, *, source_check=None):
         from contextlib import nullcontext
         selections = getattr(self, "_smb_selections", None)
         with selections.lock if selections is not None else nullcontext():
             return job_application.resume_task(
-                task_id, only_failed=only_failed, only_skipped=only_skipped, deps=self._job_dependencies())
+                task_id, only_failed=only_failed, only_skipped=only_skipped,
+                deps=self._job_dependencies(), source_check=source_check)
 
     # ---------- 任务编辑 ----------
     def _job_dependencies(self):
@@ -2240,13 +2297,11 @@ class Api:
             sync_live_items=self._sync_live_items,
             task_counts=core.task_counts,
             task_id_exists=core.task_id_exists,
+            load_summaries=core.load_task_summaries,
         )
 
     def _load_one(self, task_id):
-        for t in core.load_tasks():
-            if t["id"] == task_id:
-                return t
-        return None
+        return core.load_task(task_id)
 
     def _sync_live_items(self, task_id, task, keys, *, title=None):
         return task_application._sync_live_items(task_id, task, keys, title=title, deps=self._task_dependencies())
@@ -3353,6 +3408,8 @@ def _run_screenshot_server():
     data_dir = pathlib.Path(
         os.environ.get("TGDL_DATA_DIR") or (core.APP_DIR / core.DATA_DIR_NAME)
     )
+    if sys.platform == "win32":
+        _hold_desktop_profile(data_dir)
     handle = server_app.start(data_dir)
     fixture_path = os.environ.get("TGDL_UI_FIXTURE", "").strip()
     try:
@@ -3418,6 +3475,46 @@ def _run_screenshot_server():
         handle.shutdown()
 
 
+def _desktop_data_dir(args):
+    """Default to the existing portable layout. Never silently change profiles."""
+    if not any(arg == "--data-dir" or arg.startswith("--data-dir=") for arg in args):
+        return None
+    if len(args) != 2 or args[0] != "--data-dir":
+        raise ValueError("profile_argument")
+    path = pathlib.Path(args[1])
+    if (not path.is_absolute() or str(path).startswith(("\\", "//"))
+            or ".." in path.parts or not path.is_dir()
+            or any(taskport.is_reparse_point(p) for p in (path, *path.parents))):
+        raise ValueError("profile_directory")
+    return path.resolve(strict=True)
+
+
+def _hold_desktop_profile(path):
+    """Lock the resolved profile, including the portable default, before startup."""
+    import atexit
+    import hashlib
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    if path is None:
+        path = core.APP_DIR / core.DATA_DIR_NAME
+    resolved = pathlib.Path(path).resolve()
+    key = hashlib.sha256(os.path.normcase(str(resolved)).encode("utf-8")).hexdigest()
+    ctypes.set_last_error(0)
+    handle = create(None, False, "Local\\TVD-profile-" + key)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        close(handle)
+        raise FileExistsError("profile_in_use")
+    atexit.register(close, handle)
+
+
 def main():
     if sys.platform != "win32":
         sys.stderr.write("v2.0 原生壳仅支持 Windows 桌面系统。\n")
@@ -3443,7 +3540,16 @@ def main():
     # 先把自身登记为 gui，保证全进程唯一模块身份（已存在则不覆盖）。
     sys.modules.setdefault("gui", sys.modules[__name__])
     import server_app
-    handle = server_app.start(None)
+    try:
+        profile = _desktop_data_dir(sys.argv[1:])
+        _hold_desktop_profile(profile)
+    except (OSError, ValueError) as exc:
+        problem = ("此数据目录已在使用，请先关闭另一个窗口。"
+                   if isinstance(exc, FileExistsError) else
+                   "无法打开数据目录。请指定一个已有的本机目录。")
+        ctypes.windll.user32.MessageBoxW(None, problem, "TVD", 0x10)
+        return 2
+    handle = server_app.start(profile)
     try:
         api = handle.api
         _mode = api.cfg.get("appearance", "dark")

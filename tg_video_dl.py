@@ -45,6 +45,12 @@ try:
 except Exception:
     pass
 
+# Local control must not initialize clients, search profiles or enter the
+# interactive login loop. Keep the original positional channel syntax intact.
+if __name__ == "__main__" and sys.argv[1:2] == ["--agent"]:
+    from tvd_agent import main as agent_main
+    raise SystemExit(agent_main(sys.argv[2:]))
+
 from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
@@ -55,6 +61,7 @@ import tvd_transfer as transfer_engine
 import tvd_download as download_orchestration
 import tvd_session as session_runtime
 import tvd_scheduler as download_scheduler
+from tvd_execution import BoundedPool, Busy
 import tvd_accounts as accounts_runtime
 import tvd_search as search_service
 import tvd_messages as message_service
@@ -64,6 +71,7 @@ import tvd_files as file_service
 import tvd_config as config_service
 import tvd_models as model_types
 import tvd_task_application as task_application
+from tvd_task_summary import SummaryCache
 import tvd_application as application_service
 import tvd_persistence as persistence_service
 import tvd_download_ui as download_ui
@@ -2420,6 +2428,20 @@ _persist_writer_main = _persistence_writer.writer_main
 
 
 _bak_rotate = task_storage._bak_rotate
+control_observer = None
+
+
+def _index_committed(task_id):
+    observer = control_observer
+    if observer is not None:
+        observer.notify(TASK_ROOT, task_id)
+
+
+_task_summaries = SummaryCache()
+
+
+def load_task_summaries():
+    return _task_summaries.rows(TASK_ROOT, _PERSIST_IO_LOCK, _load_task_path_locked, task_counts)
 
 
 def _persist_write_one_locked(task, force):
@@ -2429,6 +2451,8 @@ def _persist_write_one_locked(task, force):
         schema_version=TASK_SCHEMA_VERSION)
     if ok:
         _persistence_writer.replace_count += 1
+        _task_summaries.published(TASK_ROOT / (task["id"] + ".json"), task, task_counts)
+        _index_committed(task["id"])
     return ok
 
 
@@ -2439,9 +2463,13 @@ def _persist_write_one(task, force):
 
 def create_task(task):
     with _PERSIST_IO_LOCK:
-        return task_storage.create_task(
+        ok = task_storage.create_task(
             task, root=TASK_ROOT, exists=task_id_exists, log=_persist_log,
             schema_version=TASK_SCHEMA_VERSION)
+        if ok:
+            _task_summaries.published(TASK_ROOT / (task["id"] + ".json"), task, task_counts)
+            _index_committed(task["id"])
+        return ok
 
 
 reset_persistence = _persistence_writer.reset
@@ -2457,9 +2485,12 @@ def _read_task_payload(path, expected_id):
 
 
 def _recover_task_from_backups(path, expected_id, main_reason, main_detail=None):
-    return task_storage._recover_task_from_backups(
+    recovered = task_storage._recover_task_from_backups(
         path, expected_id, main_reason, main_detail,
         read_payload=_read_task_payload, log=_persist_log)
+    if recovered is not None:
+        _index_committed(expected_id)
+    return recovered
 
 
 def _load_task_path_locked(path, expected_id):
@@ -2594,10 +2625,15 @@ def load_task(task_id):
 
 
 def delete_task(task):
-    return _persistence_writer.delete(
+    deleted = _persistence_writer.delete(
         task["id"], lambda: task_storage.delete_task(
             task, io_lock=_PERSIST_IO_LOCK, path_for=task_file_path,
             log=_persist_log))
+    if deleted:
+        with _PERSIST_IO_LOCK:
+            _task_summaries.discard(TASK_ROOT / (task["id"] + ".json"))
+        _index_committed(task["id"])
+    return deleted
 
 
 # T23 启动对账（FR-10/AC-7）：对账允许自动变更的状态集合。
@@ -3371,6 +3407,27 @@ SESSION_TOMBSTONES = {}
 SESSION_TOMBSTONE_TTL = 3.0
 
 
+_policy_pool = BoundedPool("download-policy", 2, 8)
+
+
+async def _session_policy():
+    import sqlite3
+    from tvd_control import ControlError, ControlPlane
+
+    plane = ControlPlane(DATA_DIR, schema_version=TASK_SCHEMA_VERSION)
+
+    def read():
+        return plane.policy() if plane.db.exists() else {}
+
+    try:
+        return await _policy_pool.run(read)
+    except (Busy, ControlError, OSError, sqlite3.Error):
+        # Keep legacy downloads usable, but never exceed a configured limit
+        # we cannot currently read.
+        print("[control] policy unavailable; using one slot")
+        return {"max_parallel": 1}
+
+
 def _application_dependencies(*, deliver_verified=None):
     # Bind one trusted session delivery without changing other application instances.
     from functools import partial
@@ -3420,6 +3477,7 @@ def _application_dependencies(*, deliver_verified=None):
         tombstones=SESSION_TOMBSTONES,
         tombstone_ttl=SESSION_TOMBSTONE_TTL,
         requires_remote_delivery=deliver_verified is not None,
+        scheduling_policy=_session_policy,
     )
 
 
@@ -3813,14 +3871,19 @@ def show_task_detail(task):
         paged_view(f"{task['channel_title']} · {label}", rows)
 
 
-def _ask_acct_pref(pool, task):
-    """TUI 下载前账号偏好（§2.8）：仅当已配置 alt 时问一次；
-    1=自动（默认，回车）/ 2=主号 / 3=小号。偏好写 params.acct_pref
-    （仅 2/3 落盘；auto 时 pop；无小号时不问不写）。"""
+def _choose_acct_pref(pool):
+    """只在已配置小号时询问，返回本次批次的账号偏好。"""
     if pool is None or not pool._alt_lazy_ok():
-        return
+        return None
     raw = ask("本任务使用账号 1=自动（默认） 2=主号 3=小号", "1").strip()
-    pref = {"1": "auto", "2": "main", "3": "alt1"}.get(raw, "auto")
+    return {"1": "auto", "2": "main", "3": "alt1"}.get(raw, "auto")
+
+
+def _ask_acct_pref(pool, task):
+    """续传时更新已有任务。无小号时保留已保存的偏好。"""
+    pref = _choose_acct_pref(pool)
+    if pref is None:
+        return
     params = task.setdefault("params", {})
     if pref in ("main", "alt1"):
         params["acct_pref"] = pref
@@ -4354,6 +4417,7 @@ async def main_menu(client, pool=None):
                   f"{c['finished']}/{c['total']}  {state}")
             opts.append((str(i), t["channel_title"], True))
         opts.append(("a", "账号管理（小号分流提速）", True))
+        opts.append(("c", "本地任务概览与并发设置", True))
         opts.append(("s", "设置（下载目录、账号凭证）", True))
         opts.append(("0", "退出", True))
         raw = choose_menu("请选择", opts)
@@ -4362,6 +4426,11 @@ async def main_menu(client, pool=None):
             return False          # 退出程序（唯一退出路径）
         if raw and raw.lower() == "a":
             await account_menu(pool)          # None 时仅列主号（旧数据）
+            continue
+        if raw and raw.lower() == "c":
+            from tvd_agent import main as agent_main
+            if agent_main(["--data-dir", str(DATA_DIR), "tui", "--language", "zh"]):
+                pause()
             continue
         if raw and raw.lower() == "s":
             if await settings_menu(client, pool):
@@ -4758,14 +4827,16 @@ async def new_task_flow(client, args=None, pool=None):
         return
 
     parallel = ask_int("同时下载几路（1-8）", 1, 1, 8)
+    # Record once before splitting. Each saved task must carry the same
+    # preference, including the shards that the user will start later.
+    pref = _choose_acct_pref(pool)
+    if pref in ("main", "alt1"):
+        params = dict(params, acct_pref=pref)
     tasks, first_todo = task_application.prepare_terminal_tasks(
         channel_name, title, params, todo, parallel,
         root=get_download_root(load_config()), safe_name=safe_name,
         make_task_item=make_task_item, build_task_dicts=build_task_dicts,
         create_task=create_task, delete_task=delete_task)
-    # T51：账号偏好问在任务落盘前（params 已并入首个任务 dict 时写键）；
-    # 仅当已配置 alt 才问，无小号不问不写
-    _ask_acct_pref(pool, tasks[0])
     if len(tasks) > 1:
         print(paint(f"\n 任务较大，已自动拆分为 {len(tasks)} 个任务"
                     f"（每个约 200GB、不超过 999 条），先下载第 1 个，"
@@ -4824,6 +4895,13 @@ async def run():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--version"]:
+        # Match the desktop health endpoint without opening a data directory
+        # or entering the interactive Telegram login flow.
+        sys.modules.setdefault("tg_video_dl", sys.modules[__name__])
+        from server_config import build_info
+        print(json.dumps(build_info(), ensure_ascii=False))
+        raise SystemExit(0)
     try:
         asyncio.run(run())
     except KeyboardInterrupt:

@@ -42,6 +42,13 @@ import taskport
 import tg_video_dl as core
 import wallpaper
 from server_config import RuntimeConfig, build_info, is_loopback_host
+from tvd_control import ControlError, ControlPlane, ControlService
+from tvd_execution import Busy, ExecutionLanes
+
+from tvd_preview_thumbnail import (PreviewThumbnailService, ThumbnailRequest,
+    ThumbnailError, principal as thumbnail_principal)
+from tvd_preview_draft import MAX_BYTES as DRAFT_LIMIT, PreviewDraft
+from tvd_item_media import CopyFile, ItemMedia, ItemRequest, MediaError
 from tvd_smb import SmbProbeStatus
 from tvd_smb_registry import SmbConnector, SmbDestinationRegistry
 from tvd_smb_task_selection import SelectionConflict, SmbTaskSelections
@@ -140,6 +147,31 @@ BODY_READ_IDLE_TIMEOUT_SECS = 10.0
 BODY_READ_TOTAL_TIMEOUT_SECS = 30.0
 WALLPAPER_BODY_READ_TIMEOUT_SECS = 90.0
 EVENT_QUEUE_SIZE = 512
+
+
+def _active_delta(previous, current):
+    """Diff only the active view. Structural changes replace one task."""
+    old = {s["task_id"]: s for s in previous or ()}
+    packet = {"type": "active_delta", "reset": previous is None,
+              "order": [s["task_id"] for s in current], "tasks": []}
+    for state in current:
+        tid = state["task_id"]
+        prior = old.get(tid)
+        if prior == state:
+            continue
+        rows = state.get("items", [])
+        before = prior.get("items", []) if prior else []
+        if (prior is None or len(before) != len(rows)
+                or any((a.get("src"), a.get("mid")) != (b.get("src"), b.get("mid"))
+                       for a, b in zip(before, rows))):
+            packet["tasks"].append({"full": state})
+        else:
+            packet["tasks"].append({
+                "meta": {k: v for k, v in state.items() if k != "items"},
+                "length": len(rows),
+                "edits": [[i, row] for i, row in enumerate(rows) if row != before[i]],
+            })
+    return packet
 
 
 class _ClientGone(Exception):
@@ -402,7 +434,45 @@ class ServerHandle:
         if self._thread.is_alive():
             log.error("server thread did not exit within %ss",
                       SERVER_THREAD_JOIN_SECS)
+        _disconnect_clients(self._api, self._engine)
         _stop_engine_loop(self._engine)
+
+
+def _disconnect_clients(api, engine):
+    """Flush authorized sessions on their owning loop without logging out."""
+    loop = engine.loop
+    if not isinstance(loop, asyncio.AbstractEventLoop) or not loop.is_running():
+        return
+
+    async def disconnect():
+        manager = getattr(api, "_qr_login", None)
+        if manager is not None:
+            manager.cancel()
+        pool = getattr(api, "_pool", None)
+        if pool is not None:
+            pool.stop_sampler()
+        clients = {}
+        for client in (getattr(api, "client", None), getattr(api, "_qr_client", None)):
+            if client is not None:
+                clients[id(client)] = client
+        operations = [client.disconnect() for client in clients.values()]
+        if pool is not None:
+            operations.append(pool.shutdown_alts())
+        results = await asyncio.gather(*operations, return_exceptions=True)
+        if any(isinstance(r, BaseException) for r in results):
+            log.warning("Telegram client disconnect incomplete")
+
+    coro = disconnect()
+    try:
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+    except RuntimeError:
+        coro.close()
+        return
+    try:
+        future.result(timeout=ENGINE_STOP_SECS)
+    except Exception as exc:
+        future.cancel()
+        log.warning("Telegram shutdown interrupted (%s)", type(exc).__name__)
 
 
 def _stop_engine_loop(engine):
@@ -445,7 +515,35 @@ def _guess_media_type(name):
 
 _MEDIA_CHUNK = 64 * 1024
 _MEDIA_CONCURRENCY = 8
+_INLINE_MEDIA_IDLE = 3600
 _SINGLE_RANGE = re.compile(r"bytes=([0-9]*)-([0-9]*)", re.ASCII | re.IGNORECASE)
+
+
+class _InlineMedia:
+    """Per-app, item-scoped grants. Only touched by the ASGI event loop."""
+
+    def __init__(self):
+        self.grants = {}
+
+    def issue(self, key):
+        # Video elements cannot set Authorization. Never put the desktop
+        # RPC bearer, a file path or a message identifier in their URLs.
+        if len(self.grants) >= _MEDIA_CONCURRENCY:
+            self.grants.pop(next(iter(self.grants)))
+        ticket = secrets.token_urlsafe(32)
+        self.grants[ticket] = (key, time.monotonic() + _INLINE_MEDIA_IDLE)
+        return "/media/inline/" + ticket
+
+    def resolve(self, ticket, *, close):
+        entry = self.grants.pop(ticket, None)
+        now = time.monotonic()
+        if entry is None or entry[1] <= now:
+            return None
+        key = entry[0]
+        if not close:
+            # Scrubbing sends multiple Range requests for the same item.
+            self.grants[ticket] = (key, now + _INLINE_MEDIA_IDLE)
+        return key
 
 
 def _byte_interval(value, size):
@@ -465,10 +563,12 @@ def _byte_interval(value, size):
     return start, end
 
 
-def _open_media(api, key, config):
+def _open_media(api, key, config, *, complete=False):
     """Resolve a registered item (never a URL path); size and bytes use the same fd."""
     info = api.item_file_info(*key)
     if not info.get("exists"):
+        raise FileNotFoundError
+    if complete and (info.get("partial") or str(info["path"]).startswith(("\\\\", "//"))):
         raise FileNotFoundError
     path = pathlib.Path(info["path"])
     # Task records can outlive a change to TGDL_ALLOWED_ROOTS.
@@ -496,6 +596,27 @@ def _open_media(api, key, config):
             raise FileNotFoundError
         cleanup.pop_all()
         return file, meta, path.name
+
+
+class _CopyResponse(StreamingResponse):
+    """Hold the single copy slot until streaming ends, including disconnects."""
+    def __init__(self, result, headers):
+        self.result = result
+
+        async def chunks():
+            while data := await asyncio.to_thread(result.file.read, _MEDIA_CHUNK):
+                yield data
+
+        super().__init__(chunks(), media_type="video/mp4", headers={
+            **headers, "Content-Length": str(result.size),
+            "Content-Disposition": 'attachment; filename="video.2x.mp4"',
+        })
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.result.close()
 
 
 class _MediaFile(Response):
@@ -695,7 +816,8 @@ def _set_session_cookie(response, auth, session_token, *, max_age=None,
 
 def create_app(config, *, engine, api, token="", auth=None,
                smb_registry: SmbDestinationRegistry | None = None,
-               smb_connector: SmbConnector | None = None):
+               smb_connector: SmbConnector | None = None,
+               preview_thumbnail_provider=None):
     """Build the ASGI app without taking ownership of the process lifecycle."""
     config = config.normalized()
     core.configure_data_dir(config.data_dir)
@@ -711,6 +833,21 @@ def create_app(config, *, engine, api, token="", auth=None,
         effective_methods = effective_methods | _DESKTOP_SMB_METHODS
 
     shared = {"hub": None}
+    plane = ControlPlane(config.data_dir, schema_version=core.TASK_SCHEMA_VERSION)
+    lanes = ExecutionLanes()
+
+    def current_client():
+        if (core.DATA_DIR != plane.root or getattr(api, "guest", False)
+                or getattr(api, "_code_sent", False)
+                or getattr(api, "_qr_pending_password", False)):
+            return None
+        return getattr(api, "client", None)
+
+    preview_thumbnails = PreviewThumbnailService(provider=preview_thumbnail_provider)
+    item_media = ItemMedia()
+    preview_drafts = PreviewDraft(config.data_dir) if config.desktop_mode and config.loopback else None
+    if preview_drafts is not None:
+        api._preview_drafts = preview_drafts
 
     def _effective_cookie_secure(request):
         """TGDL_COOKIE_SECURE=1 OR a trusted proxy reporting an HTTPS hop."""
@@ -723,9 +860,20 @@ def create_app(config, *, engine, api, token="", auth=None,
         shared["hub"] = hub
         app.state.hub = hub
         api.push_event = hub.push
+        service = None
+        if callable(getattr(api, "resume_task", None)):
+            service = ControlService(plane, current_client, api.resume_task,
+                                     checked_resume=getattr(api, "_resume_checked", None))
+            core.control_observer = service
+            service.start()
         try:
             yield
         finally:
+            if service is not None:
+                if core.control_observer is service:
+                    core.control_observer = None
+                await asyncio.to_thread(service.close)
+            lanes.close()
             hub.close_all()
             api.push_event = None
             shared["hub"] = None
@@ -740,8 +888,15 @@ def create_app(config, *, engine, api, token="", auth=None,
     # One shared cap across RPC/auth JSON and image uploads. A request holds
     # one slot only while consuming its body, not while executing the handler.
     app.state.body_read_semaphore = asyncio.Semaphore(BODY_READ_CONCURRENCY)
+    app.state.execution_lanes = lanes
     # Bound open files and simultaneous offloaded NAS calls per server worker.
     media_slots = asyncio.Semaphore(_MEDIA_CONCURRENCY)
+    inline_media = _InlineMedia()
+
+    def has_inline_player():
+        return (config.desktop_mode and config.loopback and bool(token)
+                and getattr(api, "inline_media", False) is True)
+
     web_dir = gui.resource_dir()
     asset_prefix = _web_asset_prefix(web_dir)
     encoded_asset_prefix = asset_prefix.encode("ascii")
@@ -776,7 +931,7 @@ def create_app(config, *, engine, api, token="", auth=None,
             "object-src 'none'; "
             "base-uri 'none'; frame-ancestors 'none'",
         )
-        if request.url.path in ("/rpc", "/auth/status", "/auth/setup",
+        if request.url.path.startswith(("/control/v1/", "/media/inline/")) or request.url.path in ("/rpc", "/auth/status", "/auth/setup",
                              "/auth/login", "/auth/logout", "/", "/setup", "/login",
                              "/storage/smb/destinations", "/storage/smb/probe") or request.url.path.startswith("/storage/smb/task-target/"):
             response.headers["Cache-Control"] = "no-store"
@@ -787,10 +942,19 @@ def create_app(config, *, engine, api, token="", auth=None,
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    def service_build_info():
+        info = build_info()
+        # Unstamped 3.2 source runs must be identifiable to paired clients.
+        # Keep explicit versions and packaged stamps authoritative.
+        if (info["version"] == "dev" and not os.environ.get("TGDL_VERSION", "").strip()
+                and not getattr(sys, "frozen", False)):
+            return {**info, "version": "v3.2.0-dev"}
+        return info
+
     @app.get("/healthz")
     async def healthz():
         return _JsonResponse(
-            {"ok": True, "service": "tg-video-downloader", **build_info()},
+            {"ok": True, "service": "tg-video-downloader", **service_build_info()},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -812,7 +976,7 @@ def create_app(config, *, engine, api, token="", auth=None,
                 "authenticated": authenticated,
                 "auth_required": bool(config.auth_required),
                 "desktop": bool(config.desktop_mode),
-                **build_info(),
+                **service_build_info(),
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -826,7 +990,8 @@ def create_app(config, *, engine, api, token="", auth=None,
         body = await _read_json_object(request, app.state.body_read_semaphore)
         if isinstance(body, JSONResponse):
             return body
-        result = auth.setup(
+        result = await lanes.pools["cpu"].run(
+            auth.setup,
             body.get("bootstrap_token", ""),
             body.get("password", ""),
             request.headers.get("user-agent", ""),
@@ -850,7 +1015,8 @@ def create_app(config, *, engine, api, token="", auth=None,
         # Only a JSON boolean ``true`` enables the 7-day remember cookie;
         # any other value keeps the regular session TTL.
         remember = body.get("remember") is True
-        result = auth.login(
+        result = await lanes.pools["cpu"].run(
+            auth.login,
             body.get("password", ""),
             server_auth.client_key(
                 request, config.trust_proxy, config.trusted_proxies),
@@ -951,7 +1117,9 @@ def create_app(config, *, engine, api, token="", auth=None,
         ):
             return _json_error("invalid_smb_request", 400)
         try:
-            status = await asyncio.to_thread(smb_registry.probe, body["id"], smb_connector)
+            status = await lanes.pools["external"].run(smb_registry.probe, body["id"], smb_connector)
+        except Busy:
+            return _json_error("service_busy", 503, 1)
         except ValueError:
             return _json_error("unknown_smb_destination", 400)
         except Exception:
@@ -968,7 +1136,7 @@ def create_app(config, *, engine, api, token="", auth=None,
             return _json_error("smb_not_configured",404)
         try:
             if request.method == "GET":
-                return _JsonResponse(await asyncio.to_thread(choices.describe,task_id))
+                return _JsonResponse(await lanes.pools["io"].run(choices.describe, task_id))
             if request.headers.get("origin") is None or not server_auth.same_origin(request):
                 return _json_error("unauthorized_smb",401)
             raw = await _read_limited_body(request, 512, app.state.body_read_semaphore,
@@ -978,7 +1146,7 @@ def create_app(config, *, engine, api, token="", auth=None,
             body = json.loads(raw.decode("utf-8"))
             if not isinstance(body,dict) or body.keys() != {"id"}:
                 return _json_error("invalid_smb_request",400)
-            return _JsonResponse(await asyncio.to_thread(choices.assign,task_id,body["id"]))
+            return _JsonResponse(await lanes.pools["io"].run(choices.assign, task_id, body["id"]))
         except SelectionConflict:
             return _json_error("smb_task_not_assignable",409)
         except LookupError:
@@ -987,6 +1155,53 @@ def create_app(config, *, engine, api, token="", auth=None,
             return _json_error("invalid_smb_request",400)
         except (OSError,sqlite3.Error):
             return _json_error("smb_settings_unavailable",503)
+
+    @app.exception_handler(Busy)
+    async def busy(request: Request, error: Busy):
+        return _json_error("service_busy", 503, 1)
+
+    @app.post("/control/v1/{operation}")
+    async def control_read(request: Request, operation: str):
+        # Only local CLI calls can enqueue or mutate a policy. Web clients
+        # share RPC authentication and can consume a bounded read model.
+        if not _is_rpc_authorized(request, config, token, auth):
+            return _json_error("unauthorized", 401)
+        if getattr(api, "guest", False):
+            return _json_error("guest", 403)
+        commands = {
+            "capabilities": (plane.capabilities, set(), set()),
+            "policy": (plane.policy, set(), set()),
+            "snapshot": (plane.snapshot, set(), {"limit", "after", "cursor"}),
+            "show": (plane.show, {"task_id"}, set()),
+            "changes": (plane.changes, {"cursor"}, {"limit"}),
+            "request": (plane.request, {"request_id"}, set()),
+            "pending": (plane.pending, set(), {"task_id", "limit"}),
+        }
+        if operation not in commands:
+            return _json_error("unknown_operation", 404)
+        raw = await _read_limited_body(request, 4096, app.state.body_read_semaphore,
+                                       too_large_message="invalid_argument")
+        if isinstance(raw, JSONResponse):
+            return raw
+        command, required, optional = commands[operation]
+        try:
+            params = json.loads(raw.decode("utf-8"))
+            if not isinstance(params, dict) or not required <= params.keys() <= required | optional:
+                return _json_error("invalid_argument", 400)
+            result = await lanes.pools["control"].run(command, **params)
+            if not _is_rpc_authorized(request, config, token, auth) or getattr(api, "guest", False):
+                return _json_error("unauthorized", 401)
+            return _JsonResponse(result)
+        except ControlError as error:
+            code = str(error)
+            status = {"task_not_found": 404, "request_not_found": 404,
+                      "snapshot_changed": 409, "snapshot_required": 409,
+                      "unsafe_path": 503, "unsupported_index": 503}.get(code, 400)
+            return _json_error(code, status)
+        except (ValueError, RecursionError):
+            return _json_error("invalid_argument", 400)
+        except (sqlite3.Error, OSError):
+            return _json_error("control_unavailable", 503)
 
     @app.post("/rpc")
     async def rpc(request: Request):
@@ -1012,8 +1227,29 @@ def create_app(config, *, engine, api, token="", auth=None,
                 return _json_error("Invalid SMB directory request", 400)
         handler = getattr(api, method)
         try:
-            result = await asyncio.to_thread(handler, *params)
+            owner = (thumbnail_principal(request, config, token, auth, preview_thumbnails.key)
+                     if method in ("preview", "start_download") else None)
+            result = await lanes.rpc(method, handler, params)
+            if has_inline_player() and isinstance(result, dict):
+                if method == "get_settings":
+                    result = {**result, "inline_media": True}
+                elif (method == "open_item_file" and len(params) == 3
+                      and result.get("headless") and result.get("url")):
+                    # Issue only after the authenticated item resolver found
+                    # the file. The stream resolves the same registered key.
+                    key = tuple(str(value) for value in params)
+                    result = {"ok": True, "inline_media": True,
+                              "url": inline_media.issue(key)}
+            if owner is not None and type(result) is dict and result.get("ok") is True and (
+                thumbnail_principal(request,config,token,auth,preview_thumbnails.key)==owner
+            ):
+                if method == "preview":
+                    preview_thumbnails.bind(result.get("job_id"), owner)
+                elif len(params) > 5:
+                    item_media.bind(owner, result.get("task_id"), params[5])
             return _JsonResponse(result)
+        except Busy:
+            return _json_error("service_busy", 503, 1)
         except OSError as exc:
             # N-01：目录不可写/不存在等属于可预期的环境问题，按既有
             # “业务错误”语义返回 HTTP 200 + ok:false，不再统一变 500。
@@ -1076,7 +1312,12 @@ def create_app(config, *, engine, api, token="", auth=None,
             hub.unbind(queue)
             raise
 
+        active_watch = asyncio.Event()
+        watch_key = None
+        sending = asyncio.Lock()
+
         async def read_loop():
+            nonlocal watch_key
             while True:
                 message = await ws.receive()
                 if message.get("type") == "websocket.disconnect":
@@ -1088,8 +1329,21 @@ def create_app(config, *, engine, api, token="", auth=None,
                     control = json.loads(raw)
                 except (TypeError, ValueError):
                     continue
-                if not isinstance(control, dict) or control.get("type") != "resync":
+                if not isinstance(control, dict):
                     continue
+                if control.get("type") == "active_watch":
+                    check_session()
+                    if control.get("enabled") is True and callable(getattr(api, "active_states", None)):
+                        watch_key = object()
+                        active_watch.set()
+                    else:
+                        watch_key = None
+                        active_watch.clear()
+                    continue
+                if control.get("type") != "resync":
+                    continue
+                if active_watch.is_set():
+                    watch_key = object()
                 # Capture the high-water mark before reading state. Mutations
                 # after this point carry larger seq values and are retained
                 # behind the snapshot marker (or cause a second resync).
@@ -1125,8 +1379,39 @@ def create_app(config, *, engine, api, token="", auth=None,
                     raise _ClientGone
                 # Never deliver a queued event after a known revocation,
                 # even if the periodic idle-session check has not run.
+                async with sending:
+                    check_session()
+                    await ws.send_json(payload)
+
+        async def active_loop():
+            # This optional stream exists only while the active view is visible.
+            # WebSocket ordering provides continuity. Reconnect/resync resets it.
+            previous = None
+            key = None
+            heartbeat = 0.0
+            while True:
+                if not active_watch.is_set():
+                    previous = None
+                    await active_watch.wait()
                 check_session()
-                await ws.send_json(payload)
+                if key is not watch_key:
+                    key, previous = watch_key, None
+                try:
+                    states = await asyncio.to_thread(api.active_states)
+                    delta = _active_delta(previous, states)
+                except Exception:
+                    previous = None
+                    await asyncio.sleep(2)
+                    continue
+                now = asyncio.get_running_loop().time()
+                if (previous is None or previous != states or now >= heartbeat):
+                    async with sending:
+                        if key is watch_key:
+                            check_session()
+                            await ws.send_json(delta)
+                            heartbeat = now + (2 if states else 8)
+                            previous = states
+                await asyncio.sleep(1)
 
         async def session_loop():
             while True:
@@ -1134,7 +1419,7 @@ def create_app(config, *, engine, api, token="", auth=None,
                 await asyncio.sleep(WS_SESSION_CHECK_SECS)
 
         tasks = [asyncio.create_task(read_loop()),
-                 asyncio.create_task(write_loop())]
+                 asyncio.create_task(write_loop()), asyncio.create_task(active_loop())]
         if cookie_authenticated:
             tasks.append(asyncio.create_task(session_loop()))
         close_code = 1000
@@ -1168,6 +1453,209 @@ def create_app(config, *, engine, api, token="", auth=None,
             if not cancelled:
                 with contextlib.suppress(Exception, asyncio.CancelledError):
                     await ws.close(code=close_code)
+
+    @app.api_route("/media/inline/{ticket}", methods=["GET", "DELETE"])
+    async def inline_file(request: Request, ticket: str):
+        # A scoped grant can only read or retire its own item. It is never
+        # an RPC credential. Browser and Windows paths use their existing auth.
+        if (not has_inline_player() or not is_loopback_host(request.url.hostname)
+                or not server_auth.same_origin(request)
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            return Response(status_code=404)
+        close = request.method == "DELETE"
+        key = inline_media.resolve(ticket, close=close)
+        if key is None:
+            return Response(status_code=404)
+        if close:
+            return Response(status_code=204)
+        return _MediaFile(api, key, config, request.headers, media_slots)
+
+    @app.post("/preview/choices")
+    async def preview_choices(request: Request):
+        """Desktop only, opt-in, view state only. Restoring requires a fresh search."""
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                   "Cross-Origin-Resource-Policy": "same-origin"}
+
+        def reply(status=200, **fields):
+            return _JsonResponse({"ok": status == 200, **fields}, status_code=status, headers=headers)
+
+        def principal():
+            return thumbnail_principal(request, config, token, auth, preview_thumbnails.key)
+
+        owner = principal()
+        if preview_drafts is None or not owner or not _smb_desktop_authorized(request, config, token):
+            return reply(401)
+        if request.headers.getlist("content-type") != ["application/json"]:
+            return reply(400)
+        raw = await _read_limited_body(request, DRAFT_LIMIT, app.state.body_read_semaphore,
+                                       too_large_message="draft_too_large", total_timeout=5)
+        if isinstance(raw, JSONResponse):
+            return reply(raw.status_code)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            if type(body) is not dict:
+                return reply(400)
+            if body == {"action": "read"}:
+                draft = await asyncio.to_thread(preview_drafts.read, api)
+                if principal() != owner:
+                    return reply(401)
+                return reply(draft=draft)
+            if body == {"action": "forget"}:
+                await asyncio.to_thread(preview_drafts.clear)
+                return reply()
+            if set(body) == {"action", "revision"} and body["action"] == "forget":
+                removed = await asyncio.to_thread(preview_drafts.discard, api, body["revision"])
+                return reply(removed=removed)
+            if (set(body) != {"action", "job_id", "choices"} or body["action"] != "save"
+                    or type(body["job_id"]) is not str
+                    or not preview_thumbnails.owns(body["job_id"], owner)):
+                return reply(400)
+            revision = await asyncio.to_thread(preview_drafts.save, api, body["job_id"], body["choices"])
+            return reply(revision=revision)
+        except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, OverflowError):
+            return reply(409)
+        except OSError:
+            return reply(503)
+
+    @app.post("/preview/thumbnail")
+    async def preview_thumbnail(request: Request):
+        # Distinct secure fetch (no asset query token/anonymous loopback or
+        # user URL/path/file id). Only an exact bound preview owner may ask.
+        headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+                 "Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin"}
+        def error(code,status):
+            return _JsonResponse({"ok":False,"error":code},status_code=status,headers=headers)
+        owner=thumbnail_principal(request,config,token,auth,preview_thumbnails.key)
+        if owner is None:
+            return error("thumbnail_unauthorized",401)
+        content_type=request.headers.getlist("content-type")
+        if len(content_type)!=1 or content_type[0].split(";",1)[0].strip().lower()!="application/json":
+            return error("thumbnail_invalid",400)
+        raw=await _read_limited_body(request,512,app.state.body_read_semaphore,
+                                     too_large_message="thumbnail_invalid",total_timeout=3)
+        if isinstance(raw,JSONResponse):
+            return error("thumbnail_invalid",raw.status_code)
+        def unique(pairs):
+            result={}
+            for k,v in pairs:
+                if k in result: raise ValueError("duplicate_key")
+                result[k]=v
+            return result
+        try:
+            req=ThumbnailRequest.parse(json.loads(raw.decode("utf-8"),object_pairs_hook=unique))
+        except (ValueError,TypeError,UnicodeError,ThumbnailError,RecursionError):
+            return error("thumbnail_invalid",400)
+        try:
+            data=await asyncio.to_thread(preview_thumbnails.get,api,req,owner)
+        except ThumbnailError as exc:
+            code=str(exc)
+            statuses={"thumbnail_unavailable":404,"thumbnail_busy":429,
+                      "thumbnail_timeout":503,"thumbnail_invalid_image":422,
+                      "thumbnail_too_large":422}
+            return error(code if code in statuses else "thumbnail_unavailable",statuses.get(code,404))
+        # Session may be revoked while the bounded provider was pending.
+        if thumbnail_principal(request,config,token,auth,preview_thumbnails.key)!=owner:
+            return error("thumbnail_unauthorized",401)
+        return Response(data,media_type="image/jpeg",headers=headers)
+
+    @app.post("/media/item")
+    async def process_item(request: Request):
+        return await item_operation(request, finish=False)
+
+    @app.post("/media/item/copy")
+    async def finish_copy(request: Request):
+        return await item_operation(request, finish=True)
+
+    async def item_operation(request, *, finish):
+        copies = getattr(api, "_native_media_copies", None) if has_inline_player() else None
+        if finish and copies is None:
+            return _json_error("media_missing", 404)
+
+        def principal():
+            return thumbnail_principal(request, config, token, auth, preview_thumbnails.key)
+
+        owner = principal()
+        if owner is None:
+            return _json_error("media_unauthorized", 401)
+        types = request.headers.getlist("content-type")
+        if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
+            return _json_error("media_invalid", 400)
+        raw = await _read_limited_body(
+            request, 512, app.state.body_read_semaphore,
+            too_large_message="media_invalid", total_timeout=3)
+        if isinstance(raw, JSONResponse):
+            return raw
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                   "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin"}
+        if finish:
+            if principal() != owner:
+                return _json_error("media_unauthorized", 401)
+            try:
+                result = await asyncio.to_thread(copies.finish, owner, raw)
+            except (ValueError, TypeError, RecursionError):
+                return _json_error("media_invalid", 400)
+            except KeyError:
+                return _json_error("media_copy_expired", 410)
+            except BlockingIOError:
+                return _json_error("media_busy", 429)
+            except OSError:
+                return _json_error("media_save_failed", 507)
+            return _JsonResponse(result, headers=headers)
+        try:
+            req = ItemRequest.parse(raw)
+        except (ValueError, TypeError, RecursionError):
+            return _json_error("media_invalid", 400)
+
+        def open_item(key):
+            return _open_media(api, key, config, complete=True)
+
+        def preview_image(job, src, mid):
+            try:
+                return preview_thumbnails.get(api, ThumbnailRequest(job, src, mid), owner)
+            except ThumbnailError as exc:
+                code = "media_busy" if str(exc) == "thumbnail_busy" else "media_missing"
+                raise MediaError(code) from None
+
+        def discard(task):
+            if not task.cancelled() and task.exception() is None:
+                unused = task.result()
+                if isinstance(unused, CopyFile):
+                    unused.close()
+
+        cancel = threading.Event()
+        worker = asyncio.create_task(asyncio.to_thread(
+            item_media.process, req, owner, api, open_item, preview_image, cancel))
+        try:
+            while not worker.done():
+                done, _ = await asyncio.wait({worker}, timeout=0.3)
+                if not done and (await request.is_disconnected() or principal() != owner):
+                    return _json_error("media_unauthorized", 401)
+            result = worker.result()
+            if principal() != owner:
+                return _json_error("media_unauthorized", 401)
+            if isinstance(result, CopyFile):
+                if copies is not None:
+                    # The desktop retains a private descriptor. The usual
+                    # cleanup below releases the original and encoder slot.
+                    try:
+                        return _JsonResponse(copies.stage(owner, result), headers=headers)
+                    except OSError:
+                        return _json_error("media_save_failed", 507)
+                response = _CopyResponse(result, headers)
+                worker = None  # Response owns the temporary file.
+                return response
+            if isinstance(result, bytes):
+                return Response(result, media_type="image/jpeg", headers=headers)
+            return _JsonResponse(result, headers=headers)
+        except MediaError as exc:
+            code = str(exc)
+            status = {"media_busy": 429, "media_timeout": 503, "media_missing": 404,
+                      "media_changed": 409, "media_unavailable": 503}.get(code, 422)
+            return _json_error(code, status)
+        finally:
+            cancel.set()
+            if worker is not None:
+                worker.add_done_callback(discard)
 
     @app.get("/media/file")
     async def media_file(request: Request, task: str = "", src: str = "",
@@ -1513,6 +2001,7 @@ def run_blocking(config):
         server = uvicorn.Server(uv_config)
         server.run()
     finally:
+        _disconnect_clients(api, engine)
         _stop_engine_loop(engine)
 
 

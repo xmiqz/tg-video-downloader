@@ -24,8 +24,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/data \
     TGDL_DATA_DIR=/data
 
-# 构建元信息由 CI 注入；手工 docker build 不给值时保持 dev。
-ARG TGDL_VERSION=dev
+# CI supplies the release stamp. Manual builds identify the 3.2 development API.
+ARG TGDL_VERSION=v3.2.0-dev
 ARG TGDL_BUILD=dev
 ENV TGDL_VERSION="${TGDL_VERSION}" \
     TGDL_BUILD="${TGDL_BUILD}"
@@ -41,6 +41,8 @@ COPY server_app.py server_auth.py server_config.py gui.py host.py \
      tg_video_dl.py wallpaper.py taskport.py docker-entrypoint.py LICENSE /app/
 COPY telegram_login.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py /app/
 COPY tvd_smb.py tvd_smb_registry.py tvd_smb_task_selection.py tvd_smb_delivery.py tvd_smb_task_delivery.py /app/
+COPY tvd_control.py tvd_execution.py tvd_agent.py tvd_update.py /app/
+COPY tvd_preview_dedup.py tvd_preview_thumbnail.py tvd_preview_draft.py tvd_task_summary.py tvd_item_media.py /app/
 COPY web /app/web
 
 WORKDIR /app
