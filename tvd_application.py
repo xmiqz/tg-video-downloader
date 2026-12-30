@@ -7,6 +7,7 @@ from tvd_models import (
     DownloadSessionResult, PlannedItem, Task, SessionSnapshot,
     transition_item,
 )
+from tvd_execution import AdaptiveSlots
 
 import asyncio
 import collections
@@ -62,6 +63,7 @@ class ApplicationDependencies:
     tombstones: dict
     tombstone_ttl: float
     requires_remote_delivery: bool = False
+    scheduling_policy: Callable | None = None
 
 
 def active_states(*, deps) -> list[SessionSnapshot]:
@@ -208,6 +210,7 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     # 经 state["cfg"] 透传给 download_one，在循环内与 sess.task 同源解析
     # （选型：download_one 内经 sess.task 解析 + state 增 cfg 键，报告说明）。
     _cfg_snapshot = deps.load_config()
+    policy = await deps.scheduling_policy() if deps.scheduling_policy else {}
     # T25：慢任务让路配置每会话快照一次（运行中改 params 不热生效，
     # 与 parallel 键现状一致）；缺省关——enabled=0 时管理器不构造、
     # 不启动，零新代码路径执行（TR-25.2 默认态与基线零差异）。
@@ -489,6 +492,10 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             if r == "removed":
                 await sess._do_remove(key)
                 return
+            if r == "ok" or r not in FINAL_LABEL:
+                sem.observe(failed=r != "ok", queue=len(sess.resume_q) + len(sess.queue),
+                            samples=mon.order.get(key, {}).get("samples", ()))
+                mon.parallel = sem.limit
             if r in FINAL_LABEL:
                 counters[COUNT_KEY[r]] += 1
                 if r == "ok":
@@ -517,7 +524,12 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             sem.release()
             sess.wake.set()
 
-    sem = asyncio.Semaphore(mon.parallel)   # 并发路数以 Monitor 为单一来源
+    # Take the lower of task and profile ceilings. A reduction only changes
+    # admission for subsequent records, never interrupts running transfers.
+    sem = AdaptiveSlots(min(mon.parallel, policy.get("max_parallel", 8)),
+                        adaptive=policy.get("adaptive", True),
+                        low_space=free - need < min(64 * 1024**2, need // 10))
+    mon.parallel = sem.limit
 
     async def schedule():
         await deps.schedule_queue(
