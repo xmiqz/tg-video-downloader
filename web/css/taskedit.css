@@ -2335,3 +2335,8 @@ body.liquid .sheet { position: fixed; }
 /* The standalone editor uses the shared directory-picker overlay. */
 .ed-shared-confirm .u-overlay-body { white-space: pre-line; overflow-wrap: anywhere; }
 .ed-shared-confirm .u-overlay-actions { justify-content: flex-end; }
+
+.ed-row td.c-name tvd-item-media { margin-inline-end: var(--space-2); }
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  .ed-row td.c-name tvd-item-media { display: block; margin-block-end: var(--space-1); }
+}

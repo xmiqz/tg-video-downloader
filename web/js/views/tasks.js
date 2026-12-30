@@ -56,6 +56,7 @@ import {
 } from "../ui/index.js";
 import { t as translateUi } from "../i18n.js";
 import { taskViewText as local, taskStatusText } from "./task-view-locale.js";
+import { createItemMedia } from "../item-media.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
   attachEdgeBack, attachSwipeActions, attachFocusKeep, trayFromButtons,
@@ -1477,6 +1478,7 @@ function buildDetailItem(ti) {
 
   const ditem = el("div", { class: "tk-ditem" + (ex ? " is-open" : ""), role: "listitem" }, [
     el("div", { class: "tk-dmain" }, [
+      createItemMedia(sheet.taskId, ti, !!f.exists && !f.partial),
       el("div", {
         class: "tk-dinfo", role: "button", tabindex: "0",
         "aria-expanded": ex ? "true" : "false",

@@ -370,6 +370,19 @@ function edRender() {
   }
 
   tbody.innerHTML = html.join("");
+  if (window.pywebview?.itemMedia && rows.length) {
+    // The editor is a classic script. Keep the same bounded media component
+    // as the two module views, and never attach it to a newly sorted page.
+    const firstRow = tbody.firstElementChild;
+    import("./item-media.js").then(({createItemMedia}) => {
+      if (tbody.firstElementChild !== firstRow) return;
+      const cells = tbody.querySelectorAll("tr.ed-row > td.c-name");
+      cells.forEach((cell, index) => {
+        const media = createItemMedia(TASK_ID, rows[index]);
+        if (media) cell.prepend(media);
+      });
+    }).catch(() => { /* Keep the existing editor usable on older hosts. */ });
+  }
 
   const c = state.items.length;
   document.getElementById("ed2-counts").textContent =
