@@ -1,0 +1,25 @@
+# TVD 3.2 视频图、媒体信息和补帧副本
+
+## 中文
+
+在下载列表、任务详情或独立任务编辑器中，点击文件名旁的视频图或信息按钮，查看编码、画面尺寸、封装、帧率、时长、音轨、大小和比特率。已完成的本地条目进入可视区后，应用从文件解码实际画面。未下载完成的条目需要手动加载 Telegram 封面。此操作依赖创建任务时的预览、当前登录和可用的静态缩略图。预览过期或会话变化后，封面可能不可用。
+
+选择 **生成补帧副本** 后，应用在服务所在设备上混合相邻画面，将输出帧率提高到两倍，保留视频时长和支持的音轨。浏览器和 Windows 用户选择 **另存副本** 即可保存独立的 H.264 MP4。Linux 和 macOS 桌面版会保留生成结果 5 分钟。在此期间点 **保存副本**，文件会写入 `~/Downloads/TVD/`。窗口会显示实际文件名。磁盘忙、空间或权限不足时，可在原来的 5 分钟内重试保存。关闭或刷新会丢弃未保存的副本。如果已点保存，关闭或刷新后请先检查下载目录，避免重复生成。可以随时取消处理，或在保存前丢弃副本。关闭弹窗会丢弃尚未保存的结果。已经保存的副本由用户管理。原任务文件和任务状态保持不变。
+
+本地播放文件必须属于现有任务。半成品和 SMB 直写目标不参与本地解码。支持识别 MP4、MOV、Matroska、WebM 和 AVI，读取上限为 4096 × 2304 的像素总数。补帧限单路偶数尺寸的 8 位 4:2:0 视频，音轨限 AAC 或 MP3，可无声。含额外视频、封面流、字幕或附件时不生成副本。源文件上限为 4 GiB、15 分钟、30 fps 和 2,211,840 像素。一次处理一条，最长 10 分钟，输出上限为 256 MiB。文件发生变化时，请重新打开媒体信息。
+
+## English
+
+Select the frame or information button next to a filename in Downloads, task details or the task editor. The panel shows codec, dimensions, container, frame rate, duration, audio tracks, size and bit rate. Completed local videos load a decoded frame when visible. For pending items, request a Telegram thumbnail manually. A valid original preview, current session and available static thumbnail are required.
+
+Select **Create interpolated copy** to blend adjacent frames at twice the frame rate on the device running the service. The copy retains playback duration and supported audio. Choose **Save copy** for a separate H.264 MP4. On the Linux and macOS desktop apps, the copy is held for five minutes. Save it within that time to write it to `~/Downloads/TVD/` and see its filename. If the disk is busy, full or not writable, retry within the original five minutes. Closing or reloading discards unsaved copies. If you already selected **Save copy**, check the folder first to avoid creating a duplicate. Cancel during processing or discard an unsaved copy by closing the panel. Saved copies stay under your control. The original and task status remain unchanged.
+
+Only registered local videos are eligible. Partial downloads and direct SMB destinations are excluded. MP4, MOV, Matroska, WebM and AVI inspection supports up to 4096 × 2304 pixels in total. Interpolation requires a single even-sized 8-bit 4:2:0 video with AAC, MP3 or no audio. Extra video, artwork streams, subtitles and attachments prevent export. Input limits are 4 GiB, 15 minutes, 30 fps and 2,211,840 pixels. The device handles one copy at a time, with a 10-minute processing limit and 256 MiB output limit. Reopen the panel if the file changes.
+
+## 日本語
+
+ダウンロード一覧、タスク詳細、タスク編集画面でファイル名の横の画像または情報ボタンを選ぶと、コーデック、画面サイズ、コンテナ、フレームレート、再生時間、音声、容量、ビットレートを確認できます。保存済みのローカル動画は画面に表示されたときに実際のフレームを読み込みます。未完了の項目では Telegram のサムネイルを手動で取得できます。タスク作成時のプレビューと現在のセッションが有効で、静止画がある場合に限ります。
+
+**補間したコピーを作成** を選ぶと、サービスを実行している機器で隣接するフレームを合成し、フレームレートを2倍にします。再生時間と対応する音声は維持されます。**コピーを保存** で別の H.264 MP4 を保存できます。Linux と macOS のデスクトップ版では、生成されたコピーは5分間保持されます。その間に保存すると `~/Downloads/TVD/` に書き込まれ、ファイル名が表示されます。書き込み中の競合、空き容量不足、権限の問題が解消したら、当初の5分以内に保存を再試行できます。画面を閉じたり再読み込みすると未保存のコピーは破棄されます。保存を開始していた場合は、再度作成する前に保存先を確認してください。処理中は中止できます。保存前に画面を閉じるとコピーは破棄されます。保存したコピーは利用者が管理します。元のファイルとタスクの状態は変わりません。
+
+登録済みのローカル動画が対象です。未完了ファイルと SMB 直接保存先は対象外です。MP4、MOV、Matroska、WebM、AVI を認識し、読み込みは合計 4096 × 2304 画素までです。補間対象は縦横が偶数の 8 ビット 4:2:0 映像1本で、音声は AAC、MP3 または無音に対応します。追加の映像、カバー画像ストリーム、字幕、添付ファイルがある場合は書き出せません。入力上限は 4 GiB、15 分、30 fps、2,211,840 画素です。同時に1件を処理し、処理時間は10分、出力は 256 MiB までです。ファイルが変わった場合はメディア情報を開き直してください。

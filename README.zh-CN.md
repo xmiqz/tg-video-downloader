@@ -6,11 +6,25 @@
 
 **搜索、批量下载、持续整理 Telegram 视频。**
 
-[English](README.md) · **简体中文** · [日本語](README.ja.md)
+[English](README.en.md) · **简体中文** · [日本語](README.ja.md)
 
 [稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
 
 </div>
+
+## 3.2 开发版
+
+[本地任务控制台](docs/control-plane.md)通过 `--agent` 提供命令行与三语交互菜单。支持分页、增量记录、并发策略和带回执的续传。任务 JSON 仍是恢复依据，SQLite 存储本地索引、策略和回执。
+
+Windows 可从系统菜单最小化到托盘，便携程序可用[离线校验、更新和回滚](docs/portable-update.md)。[平台说明](docs/platforms.md)涵盖 Linux DEB、macOS 薄客户端、Android 手机、平板与 TV 配对，以及 DSM SPK 和 fnOS FPK。
+
+在「新建下载」中按需加载视频封面，分别控制相似视频和疑似重复的合并。可以手动合并、拆分、恢复与选择实际下载的来源。在结果列表内筛选、排序、预览名称，再选择本机目录或已验证的 Windows SMB3 连接。
+
+返回列表和刷新页面会保留有效的选择。Windows 桌面版还可主动「保留选择」24 小时。重启后点「恢复上次选择」，重新搜索并核对未变化的条目。不会自动下载。下载舞台支持查看最近 30 秒的速度历史。[媒体信息与补帧副本](docs/media.md)适用于本地已完成的视频。
+
+本分支独立开发，安装包尚未正式签名或发布。下面的示例图与公开下载入口沿用 3.1 及此前版本。
+
+Windows 图形版可用 `--data-dir "本机数据目录的绝对路径"` 打开已有目录。先退出其他实例。登录凭据留在该目录，授权有效时可以继续使用。终端版运行 `--version` 可查看程序版本与构建号。
 
 ## 下载舞台
 
@@ -25,7 +39,7 @@
 <tr><td><img src="docs/images/v3.1/tablet-stage.gif" width="652" alt="平板舞台动态示例"></td><td><img src="docs/images/v3.1/phone-stage.gif" width="346" alt="手机舞台动态示例"></td></tr>
 </table>
 
-以上动图为应用界面的示例任务。[历史版本截图](docs/screenshot-archive.md)
+以上动图使用 3.1 版的示例任务，仅用于说明舞台布局。[历史版本截图](docs/screenshot-archive.md)
 
 ## 功能
 
@@ -87,16 +101,8 @@ Windows 添加 SMB 时在系统原生连接窗口确认目标并输入账号凭�
 
 任务、配置、会话及断点状态保存于数据目录；容器默认为 `/data`，下载默认为 `/data/downloads`。Windows 便携版在程序旁保存本地数据。一个数据目录只允许一个运行实例使用。升级前停止程序、备份数据及额外下载路径，保留原镜像；升级时沿用同一挂载，并检查 `/healthz`。不要在普通更新或回滚时执行 `docker compose down -v`。任务导出是元数据，不是视频或完整备份。[数据与迁移](docs/json-persistence.md)
 
-## 版本规划
-
-- **3.1**：新一代任务库、舞台、三端交互与 Windows SMB。
-- **3.1.1**：Docker/Web SMB 直连、去重和媒体处理等改进。
-- **3.2**：完整智能体 CLI/TUI 控制、终端三语、多平台客户端、原生 NAS 应用封装。
-
-3.1 的当前预发布候选为 v3.1.0-rc.3，此前 rc.1 与 rc.2 均未完成完整桌面端发布。后续版本功能不属于当前 RC，预发布不替代稳定版。
-
 ## 反馈与开发
 
-[使用说明](docs/使用说明.md) · [桌面构建](docs/desktop-build-locks.md) · [容器构建](docs/container-build-locks.md) · [问题反馈](https://github.com/xmiqz/tg-video-downloader/issues)（请附版本、平台、复现步骤，移除私人路径、链接与账号信息）。
+[质量检查](docs/quality-checks.md) · [使用说明](docs/使用说明.md) · [桌面构建](docs/desktop-build-locks.md) · [容器构建](docs/container-build-locks.md) · [问题反馈](https://github.com/xmiqz/tg-video-downloader/issues)（请附版本、平台、复现步骤，移除私人路径、链接与账号信息）。
 
 [MIT](LICENSE) · 仅下载你有权访问和保存的内容，遵守 [Telegram 服务条款](https://telegram.org/tos) 与适用法律。

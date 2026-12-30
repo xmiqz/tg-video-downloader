@@ -6,11 +6,25 @@
 
 **Telegram の動画を検索し、まとめてダウンロード・整理。**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
+[English](README.en.md) · [简体中文](README.md) · **日本語**
 
 [安定版](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [コンテナイメージ](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [変更履歴](CHANGELOG.md)
 
 </div>
+
+## 3.2 開発版
+
+[ローカルタスク管理](docs/control-plane.md)では `--agent` で JSON CLI と三言語の対話メニューを利用できます。タスクのページ表示、変更履歴、同時実行数の調整、再開要求の結果確認に対応します。タスクは JSON を基準に復元し、SQLite には索引、設定と要求の記録を保存します。
+
+Windows のシステムメニューからトレイに格納できます。ポータブル版は[オフラインでの検証、更新と復元](docs/portable-update.md)に対応します。[プラットフォームガイド](docs/platforms.md)には Linux DEB、macOS クライアント、Android スマートフォン・タブレット・TV のペアリング、DSM SPK、fnOS FPK の説明があります。
+
+新規ダウンロード画面で必要なサムネイルを読み込み、同じ動画と重複の可能性がある動画を別々にまとめられます。手動での結合、分割、復元とダウンロード元の選択に対応します。絞り込み、並べ替え、名前の確認後に、ローカルフォルダーまたは Windows で確認済みの SMB3 接続を選びます。
+
+画面に戻ったときと再読み込み時に有効な選択を引き継ぎます。Windows の「選択を保存」は24時間有効です。再起動後に「前回の選択を復元」で再検索し、変更のない項目を復元します。ダウンロードは確認後に開始します。ステージで直近30秒の速度履歴を確認できます。[メディア情報と補間コピー](docs/media.md)は保存済みのローカル動画で利用できます。
+
+開発中のため正式な署名と公開は行っていません。以下の公開リンクと画像は3.1以前のものです。
+
+Windows の GUI は `--data-dir "既存のローカルディレクトリの絶対パス"` で起動できます。先に他のインスタンスを終了してください。認証が有効な間は同じディレクトリでログイン状態を引き継げます。端末版では `--version` でバージョンとビルド番号を確認できます。
 
 ## ダウンロードステージ
 
@@ -25,7 +39,7 @@
 <tr><td><img src="docs/images/v3.1/tablet-stage.gif" width="652" alt="タブレットのステージ"></td><td><img src="docs/images/v3.1/phone-stage.gif" width="346" alt="スマートフォンのステージ"></td></tr>
 </table>
 
-アニメーションはアプリのサンプルタスクです。[過去の画面](docs/screenshot-archive.md)
+アニメーションは 3.1 版のサンプルタスクでステージの配置を示します。[過去の画面](docs/screenshot-archive.md)
 
 ## 主な機能
 
@@ -86,16 +100,8 @@ Windows ではネイティブ接続画面で対象を確認し認証情報を入
 
 データディレクトリにはタスク、設定、セッション、途中経過が保存されます。Docker の既定は `/data`、動画は `/data/downloads`。Windows ポータブル版はプログラムの隣にデータを保存します。一つのデータディレクトリを複数インスタンスで使用しないでください。更新前に停止してデータと追加保存先をバックアップし、旧イメージを保持して同じマウントを使用します。`/healthz` で動作確認し、通常の更新・ロールバック時に `docker compose down -v` を実行しないでください。タスクエクスポートはメタデータであり動画や完全なバックアップではありません。[データと移行](docs/json-persistence.ja.md)
 
-## 今後の予定
-
-- **3.1**：新しいタスクライブラリ、ステージ、三つの画面サイズへの対応と Windows SMB。
-- **3.1.1**：Docker/Web の SMB 直接接続、重複整理、メディア処理。
-- **3.2**：エージェント向け CLI/TUI の完全操作、端末の三言語化、ネイティブクライアントと NAS アプリパッケージ。
-
-3.1 の現行リリース候補は v3.1.0-rc.3 です。以前の rc.1 と rc.2 はデスクトップ向けの完全なリリースを完了していません。後続バージョンの機能は現行 RC には含まれません。RC は安定版を置き換えません。
-
 ## フィードバックと開発
 
-[デスクトップビルド](docs/desktop-build-locks.ja.md) · [コンテナビルド](docs/container-build-locks.ja.md) · [問題報告](https://github.com/xmiqz/tg-video-downloader/issues)（バージョン、環境、再現手順を記載し、個人情報や認証情報を除いてください）。
+[品質チェック](docs/quality-checks.ja.md) · [デスクトップビルド](docs/desktop-build-locks.ja.md) · [コンテナビルド](docs/container-build-locks.ja.md) · [問題報告](https://github.com/xmiqz/tg-video-downloader/issues)（バージョン、環境、再現手順を記載し、個人情報や認証情報を除いてください）。
 
 [MIT](LICENSE) · 保存する権限があるコンテンツのみをダウンロードし、[Telegram 利用規約](https://telegram.org/tos) および適用される法令を遵守してください。

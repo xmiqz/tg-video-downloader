@@ -4,6 +4,20 @@
 
 ---
 
+## [3.2.0-dev] 开发中
+
+- 提供本地任务索引、增量日志、续传回执、并发策略和三语终端入口。参见[本地控制台](docs/control-plane.md)。
+- 新增 Windows 托盘入口、便携版文件校验与回滚。参见[便携版操作](docs/portable-update.md)。
+- Linux 和 macOS 桌面版支持在当前窗口播放视频，并在确认后将补帧副本保存到 `~/Downloads/TVD/`。
+- 引入 DEB、macOS 应用、Android 配对客户端、SPK 和 FPK 构建。安装、权限与设备限制见[平台说明](docs/platforms.md)。
+
+## [3.1.1-dev] 开发中
+
+- 新建下载支持按需获取真实封面、独立控制两类合并、手动选择来源和恢复分组。返回及刷新可恢复有效选择，Windows 可保留一份短期草稿。
+- 支持自定义本机或已验证的 Windows SMB 目标，改进小屏交互、扫新筛选和下载中状态同步。总进度栏可展开最近 30 秒速度。
+- 任务列表和编辑器支持查看本地成片信息、解码画面及生成独立补帧副本。详见[支持范围](docs/media.md)。
+- Windows 可直接使用已有独立数据目录，终端程序可用 `--version` 查看构建号。
+
 ## [3.1.0-rc.3]
 
 [English](release-notes/v3.1.0-rc.3.en.md) · [日本語](release-notes/v3.1.0-rc.3.ja.md)
