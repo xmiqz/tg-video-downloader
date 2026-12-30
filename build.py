@@ -202,6 +202,8 @@ def build_windows_gui(dist):
         "--collect-data", "certifi",
     ] + _ssl_data_args() + [
         "--hidden-import", "PIL",
+        "--collect-all", "av",
+        "--copy-metadata", "av",
         "--distpath", dist,
         "--workpath", WORK,
         "--specpath", WORK,
@@ -228,6 +230,7 @@ def build_windows_tui(dist):
         "--icon", os.path.join(HERE, "build", "tvg.ico"),
         "--collect-submodules", "telethon",
         "--collect-data", "certifi",
+        "--add-data", _write_version_stamp() + os.pathsep + "assets",
         "--runtime-hook", _write_stdio_runtime_hook(),
     ] + _ssl_data_args() + [
         "--distpath", dist,
@@ -255,6 +258,7 @@ def build_cli(dist):
         "--name", name,
         "--collect-submodules", "telethon",
         "--collect-data", "certifi",
+        "--add-data", _write_version_stamp() + os.pathsep + "assets",
         "--runtime-hook", _write_stdio_runtime_hook(),
     ] + _ssl_data_args() + [
         "--distpath", dist,
