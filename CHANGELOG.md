@@ -13,7 +13,7 @@
 
 ## [3.1.0-rc.3]
 
-[English](release-notes/v3.1.0-rc.3.en.md) · [日本語](release-notes/v3.1.0-rc.3.ja.md)
+[简体中文](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0-rc.3/release-notes/v3.1.0-rc.3.md) · [English](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0-rc.3/release-notes/v3.1.0-rc.3.en.md) · [日本語](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0-rc.3/release-notes/v3.1.0-rc.3.ja.md)
 
 ### 新增
 - 全新下载舞台：来源账号、任务和存储三节点；按账号分组、独立任务进度、Xian 传递动效、速度/状态分色及降低动效开关。

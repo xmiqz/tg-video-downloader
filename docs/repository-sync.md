@@ -21,7 +21,7 @@
 - `tg_video_dl.py` 是命令行入口。`tvd_*.py` 是共用业务模块，按下载、任务、媒体和存储命名。保留这些导入路径以兼容现有入口与打包器。
 - `build.py`、`build/tvg.ico`、`Dockerfile`、`compose.yaml` 是桌面和容器的构建、部署入口。
 - `tools/` 与 `.github/workflows/` 保留构建、覆盖率、依赖安全和发布校验。
-- `docs/` 保留现行手册。`release-notes/` 保留当前候选的正式说明。[历史版本](screenshot-archive.md)可由固定标签追溯。
+- `docs/` 保留现行手册。`release-notes/` 在创建候选或发布时存放该版的正式说明。[历史版本](screenshot-archive.md)可由固定标签追溯。
 
 ## 独立验收
 
