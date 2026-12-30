@@ -23,6 +23,7 @@ import {
 // T65 弦：任务详情头部同源 XIAN，状态由条目真实状态聚合
 import { mountXian } from "../motion/xian.js";
 import { editorOrder, labelEditorOrder } from "./editor-order-control.js";
+import { playInline } from "../ui/inline-player.js";
 
 export const path = "task/:id/edit";
 
@@ -187,6 +188,7 @@ const state = {
   loading: false,
   error: "",
   headless: false,
+  inlineMedia: false,
 };
 
 let refs = null;
@@ -446,6 +448,7 @@ async function load() {
   state.items = r.items || [];
   try {
     const settings = await window.pywebview.api.get_settings();
+      state.inlineMedia = settings?.inline_media === true;
     if (settings && settings.mode === "headless") {
       state.headless = true;
       refs.folderInput.readOnly = false;
@@ -554,8 +557,8 @@ function render() {
         el("button", {
           class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("文件"),
           title: local("打开本地文件"),
-          hidden: !!state.headless,
-          onclick: function () { openFile(k); },
+          hidden: !!state.headless && !state.inlineMedia,
+          onclick: function (event) { openFile(k, event.currentTarget, ti.name); },
         }),
         el("button", {
           class: "u-btn u-btn--ghost ev-sm", type: "button",
@@ -683,13 +686,14 @@ function oneRemove(k) {
   });
 }
 
-async function openFile(k) {
+async function openFile(k, trigger, filename) {
   const o = keyObj(k);
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
     const r = await window.pywebview.api.open_item_file(
       state.taskId, o.src, o.mid);                           // 同步直调
+    if (playInline(r, trigger, filename)) return;
     if (!r || !r.ok) toast("error", local("打开失败：") + ((r && r.error) || ""));
   } catch (e) {
     toast("error", local("打开失败：") + ((e && e.message) || e));

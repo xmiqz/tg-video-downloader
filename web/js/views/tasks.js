@@ -1,4 +1,5 @@
 import { actionToastText } from "./action-toast-locale.js";
+import { playInline } from "../ui/inline-player.js";
 import { activeLanguage as editorLanguage } from "../i18n.js";
 import { t } from "../i18n.js";
 // ============================================================
@@ -56,6 +57,7 @@ import {
 } from "../ui/index.js";
 import { t as translateUi } from "../i18n.js";
 import { taskViewText as local, taskStatusText } from "./task-view-locale.js";
+import { createItemMedia } from "../item-media.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
   attachEdgeBack, attachSwipeActions, attachFocusKeep, trayFromButtons,
@@ -1011,7 +1013,9 @@ export async function openSheet(taskId, isCurrent = () => true) {
     const setup = Promise.resolve().then(() => api.get_settings()).catch(() => null);
     let settings;
     [r, settings] = await Promise.all([api.get_task(taskId, { page: 0, filter: "all", q: "" }), setup]);
+    if (!current()) return;
     sheet.headless = settings?.mode === "headless";
+    sheet.inlineMedia = settings?.inline_media === true;
   } catch (e) {
     closeCurrentSheet();
     if (current()) toast("error", local("打开任务详情失败"), (e && e.message) || String(e)); // app.js:1830
@@ -1448,11 +1452,11 @@ function buildDetailItem(ti) {
   const stCls = statusClass(ti.status);
   // 操作面（app.js:1991-2001 浏览态条件）
   const acts = el("div", { class: "tk-dacts" });
-  if (f.exists && !sheet.headless) {
+  if (f.exists && (!sheet.headless || sheet.inlineMedia)) {
     acts.append(el("button", {
       class: "tk-mact", type: "button", title: local("播放/打开文件"), "aria-label": local("播放/打开文件"),
       text: "▶",
-      onclick: function (ev) { ev.stopPropagation(); dPlay(src, ti.msg, ev.currentTarget); },
+      onclick: function (ev) { ev.stopPropagation(); dPlay(src, ti.msg, ev.currentTarget, ti.name); },
     }));
   }
   if (ti.status === "pending" || ti.status === "failed" || ti.status === "skipped") {
@@ -1477,6 +1481,7 @@ function buildDetailItem(ti) {
 
   const ditem = el("div", { class: "tk-ditem" + (ex ? " is-open" : ""), role: "listitem" }, [
     el("div", { class: "tk-dmain" }, [
+      createItemMedia(sheet.taskId, ti, !!f.exists && !f.partial),
       el("div", {
         class: "tk-dinfo", role: "button", tabindex: "0",
         "aria-expanded": ex ? "true" : "false",
@@ -1532,7 +1537,7 @@ function openExternal(url) {
 }
 
 // app.js:2035-2050 dPlay（open_item_file；失败 toast）
-async function dPlay(src, mid, btn) {
+async function dPlay(src, mid, btn, filename) {
   const restore = busyOn(btn, null);
   let r = null;
   try {
@@ -1545,6 +1550,12 @@ async function dPlay(src, mid, btn) {
     return;
   }
   restore();
+  try {
+    if (playInline(r, btn, filename)) return;
+  } catch (e) {
+    toast("error", "打开文件失败", e.message);
+    return;
+  }
   // Headless: no server-side desktop to open on, but the file is reachable
   // over HTTP. Hand the URL to the browser so it streams/plays natively.
   if (r && r.headless && r.url) {

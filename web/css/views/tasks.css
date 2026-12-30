@@ -227,6 +227,8 @@
    （2.1 :633-638/#sheet-view 内滚分工、:684-687 .sheet-foot flex:none）。
    <768 保持底部弹层形态，同样内滚+按钮常驻（修默认窗口底部按钮排被裁）。 */
 .u-overlay.tk-sheet-ov .u-overlay-panel {
+  /* The viewport-based height includes the frame and padding on every device. */
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;                /* 面板不整滚，内区分工（2.1 :633-638） */
@@ -271,6 +273,12 @@
   overflow-y: auto;                /* 2.1 .detail-list（style.css:639-641） */
 }
 .tk-sheet-ov .tk-sfoot { flex: none; }   /* 底部按钮常驻（2.1 :686） */
+@media (max-height: 599.98px) {
+  /* A keyboard or a landscape phone can leave no room between the fixed
+     filters and actions. Let the entire body scroll in that case. */
+  .u-overlay.tk-sheet-ov .u-overlay-body { overflow-y: auto; }
+  .tk-sheet-ov .tk-dlist { flex: none; overflow: visible; }
+}
 @media (min-width: 768px) {
   .u-overlay.tk-sheet-ov {
     align-items: stretch;
@@ -551,6 +559,10 @@ html[data-theme="wallpaper"] .tk-card:hover { transform: none; }
   color: var(--color-text-muted);
   line-height: 1.65;
 }
+.tk-ditem.is-open .tk-dname {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .tk-ditem.is-open .tk-dtext {
   max-height: 160px;                   /* 旧壳 160px（style.css:683）视觉常量 */
   margin-top: var(--space-2);
@@ -606,3 +618,15 @@ html[data-theme="wallpaper"] .tk-card:hover { transform: none; }
 #sh-root[data-v22-rm="on"] .tk-mact:hover { transition: none; transform: none; }
 #sh-root[data-v22-rm="on"] .tk-ditem { transition: none; }
 #sh-root[data-v22-rm="on"] .tk-dtext { transition: none; }
+
+@media (max-width: 639.98px) {
+  .tk-dmain:has(tvd-item-media) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .tk-dmain:has(tvd-item-media) .tk-dacts {
+    grid-column: 1 / -1;
+    justify-content: end;
+    flex-wrap: wrap;
+  }
+}

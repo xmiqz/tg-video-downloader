@@ -343,7 +343,7 @@ function edRender() {
         <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
         <td class="c-act">
           <button class="mini-action" title="${esc(edTr("打开本地文件"))}"
-            onclick="edOpenFile('${esc(k)}')">${esc(edTr("文件"))}</button>
+            onclick="edOpenFile('${esc(k)}',this)">${esc(edTr("文件"))}</button>
           <button class="mini-action" title="${restoreSkipped ? edTr("恢复为未下载") : edTr("标记跳过")}"
             onclick="edOneStatus('${esc(k)}','${restoreSkipped ? "pending" : "skipped"}')">${restoreSkipped ? edTr("恢复") : (document.documentElement.lang === "en" ? "Skip" : edTr("跳过"))}</button>
           <button class="mini-action danger" title="${esc(edTr("从清单移除"))}"
@@ -370,6 +370,19 @@ function edRender() {
   }
 
   tbody.innerHTML = html.join("");
+  if (window.pywebview?.itemMedia && rows.length) {
+    // The editor is a classic script. Keep the same bounded media component
+    // as the two module views, and never attach it to a newly sorted page.
+    const firstRow = tbody.firstElementChild;
+    import("./item-media.js").then(({createItemMedia}) => {
+      if (tbody.firstElementChild !== firstRow) return;
+      const cells = tbody.querySelectorAll("tr.ed-row > td.c-name");
+      cells.forEach((cell, index) => {
+        const media = createItemMedia(TASK_ID, rows[index]);
+        if (media) cell.prepend(media);
+      });
+    }).catch(() => { /* Keep the existing editor usable on older hosts. */ });
+  }
 
   const c = state.items.length;
   document.getElementById("ed2-counts").textContent =
@@ -450,12 +463,18 @@ function openExternal(url) {
   return w;
 }
 
-function edOpenFile(k) {
+function edOpenFile(k, trigger) {
   const o = keyObj(k);
   // P1-2（QA 复核：此点为无 .then 的 fire-and-forget 形态）——补返回体
   // 检查 + rejection 兜底：{ok:false, error:"文件不存在"} 不再静默。
   api().open_item_file(TASK_ID, o.src, o.mid)
-    .then((r) => {
+    .then(async (r) => {
+      if (r && r.inline_media === true) {
+        const { playInline } = await import("./ui/inline-player.js");
+        const item = state.items.find((it) => keyOf(it) === k);
+        playInline(r, trigger, item && item.name);
+        return;
+      }
       // Headless: the server cannot open files locally, but it can serve
       // them. Let the browser play/save the item from a same-origin URL.
       if (r && r.headless && r.url) {
