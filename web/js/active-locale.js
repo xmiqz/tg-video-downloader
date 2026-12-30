@@ -11,6 +11,16 @@ globalThis.addEventListener?.("storage", () => { current = undefined; });
 // Render UI labels only. Task names, server state identifiers and messages
 // stay unchanged in data, RPC requests and action routing.
 const labels = Object.freeze({
+  "历史速度": ["Speed history", "速度履歴"],
+  "采样中": ["Sampling…", "計測中…"],
+  "暂无历史速度": ["No speed history", "速度履歴なし"],
+  "最近 30 秒": ["Last 30 seconds", "直近30秒"],
+  "当前速度": ["Current speed", "現在の速度"],
+  "近 5 秒平均": ["5 s average", "直近5秒の平均"],
+  "峰值": ["Peak", "ピーク"],
+  "平均速度": ["Average", "平均速度"],
+  "完成量 / 总量": ["Transferred / total", "転送済み / 合計"],
+  "预计剩余": ["ETA", "残り時間"],
   "下载": ["Active", "実行中"],
   "重试": ["Retry", "再試行"],
   "复制": ["Copy", "コピー"],
