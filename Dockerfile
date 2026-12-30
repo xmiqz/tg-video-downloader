@@ -4,14 +4,14 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /build
-COPY requirements-server-build-lock.txt requirements-server-lock.txt ./
+COPY requirements/server-build-lock.txt requirements/server-lock.txt ./
 # pyaes only ships source; build it with the hash-pinned backend instead of
 # letting pip resolve another build environment. All other dependencies use wheels.
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/python -m pip install --require-hashes --only-binary=:all: \
-       -r requirements-server-build-lock.txt \
+       -r server-build-lock.txt \
     && /opt/venv/bin/python -m pip install --require-hashes --no-build-isolation \
-       --only-binary=:all: --no-binary=pyaes -r requirements-server-lock.txt \
+       --only-binary=:all: --no-binary=pyaes -r server-lock.txt \
     && /opt/venv/bin/python -m pip uninstall --yes setuptools \
     && /opt/venv/bin/python -m pip check
 

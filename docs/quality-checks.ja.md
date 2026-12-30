@@ -8,7 +8,7 @@
 公開 CI では[署名付き結果](repository-sync.md)を検証し、コンパイル、静的解析、依存関係の検査を実行します。Linux x64 の品質ツール用ロックは次のコマンドで更新します。
 
 ```bash
-uv pip compile requirements-quality.txt --python-version 3.12 \
+uv pip compile requirements/quality.txt --python-version 3.12 \
   --python-platform x86_64-manylinux_2_28 --default-index https://pypi.org/simple \
-  --generate-hashes --no-header --no-annotate -c requirements-ci-lock.txt -o requirements-quality-lock.txt
+  --generate-hashes --no-header --no-annotate -c requirements/ci-lock.txt -o requirements/quality-lock.txt
 ```

@@ -8,7 +8,7 @@ Private Windows and Linux checkouts of the exact commit run Python 3.12, Node 22
 Public CI checks the [signed result](repository-sync.md), compiles the code and repeats static and dependency checks. Use the following command to update the Linux x64 quality lock.
 
 ```bash
-uv pip compile requirements-quality.txt --python-version 3.12 \
+uv pip compile requirements/quality.txt --python-version 3.12 \
   --python-platform x86_64-manylinux_2_28 --default-index https://pypi.org/simple \
-  --generate-hashes --no-header --no-annotate -c requirements-ci-lock.txt -o requirements-quality-lock.txt
+  --generate-hashes --no-header --no-annotate -c requirements/ci-lock.txt -o requirements/quality-lock.txt
 ```
