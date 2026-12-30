@@ -6,10 +6,16 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main, release/3.0]
+    branches: [main, "release/**"]
     paths:
       - ".github/workflows/build.yml"
       - "build.py"
+      - "web/**"
+      - "tvd_*.py"
+      - "server_*.py"
+      - "tg_video_dl.py"
+      - "wallpaper.py"
+      - "taskport.py"
       - "gui.py"
       - "host*.py"
       - "wv2_*.py"
@@ -25,13 +31,8 @@ on:
       - "tools/dependency_security_gate.py"
   workflow_dispatch:
     inputs:
-      publish_dev:
-        description: "Publish a public dev pre-release (default: keep Actions artifacts only)"
-        required: false
-        type: boolean
-        default: false
       release_tag:
-        description: "Existing release tag to rebuild (e.g. v2.5.1)"
+        description: "Existing release tag to rebuild after signed verification"
         required: false
         type: string
       source_ref:
@@ -91,14 +92,14 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Audit exact release source dependencies before publishing
-        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        if: steps.plan.outputs.publish == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.plan.outputs.source_sha }}
           path: audit-source
           persist-credentials: false
       - name: Enforce dependency security gate on locked commit
-        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        if: steps.plan.outputs.publish == 'true'
         timeout-minutes: 8
         working-directory: audit-source
         env:
@@ -111,7 +112,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/verify_qa.py" "$SOURCE"
           python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-details.json" --receipt "$RUNNER_TEMP/dependency-security.json"
       - name: Keep release dependency scan evidence
-        if: success() && (steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true))
+        if: success() && steps.plan.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
@@ -254,6 +255,7 @@ jobs:
           esac
 
       - name: Upload artifact
+        if: needs.preflight.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -261,7 +263,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: ${{ needs.preflight.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true) }}
+    if: ${{ needs.preflight.outputs.publish == 'true' }}
     needs: [preflight, build]
     permissions:
       contents: write
@@ -390,18 +392,3 @@ jobs:
             fi
           done
           test "$failed" = "0"
-
-      - name: Create pre-release (manual dispatch)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_dev == true && needs.preflight.outputs.publish != 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # 用 preflight 解析出的源码 SHA，而不是分支 HEAD：
-          # 手动指定 source_ref 时两者可能不同。
-          SRC="${{ needs.preflight.outputs.source_sha }}"
-          TAG="dev-${SRC:0:7}"
-          mapfile -t FILES < <(find artifacts -type f)
-          gh release create "$TAG" "${FILES[@]}" \
-            --title "开发构建 $TAG" \
-            --notes "手动触发的开发构建，包含全部 6 个平台产物。" \
-            --prerelease
