@@ -193,7 +193,16 @@ jobs:
         env:
           TGDL_VERSION: ${{ needs.preflight.outputs.release_tag || github.ref_name }}
           TGDL_BUILD: ${{ needs.preflight.outputs.source_sha }}
-        run: python build/desktop.py dist
+        run: |
+          if [[ -f build/desktop.py && -f src/tg_video_dl.py ]]; then
+            python build/desktop.py dist
+          elif [[ -f build.py && -f tg_video_dl.py && ! -e src/tg_video_dl.py ]]; then
+            # A pinned source_ref may predate the src/ layout.
+            python build.py dist
+          else
+            echo "::error::Unrecognized desktop source layout"
+            exit 1
+          fi
 
       - name: Verify Windows GUI build stamp and QR dependency
         if: runner.os == 'Windows'
