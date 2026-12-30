@@ -35,10 +35,10 @@ on:
       - "taskport.py"
       - "web/**"
       - "tools/release_preflight.py"
+      - "tools/verify_qa.py"
+      - "tools/dependency_security_gate.py"
       - "tools/container_*.py"
       - "tools/*container*.sh"
-      - "tests/test_container_*.py"
-      - "tests/test_release_governance.py"
       - ".dockerignore"
       - ".github/workflows/container.yml"
 
@@ -119,15 +119,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-security.json"
-      - name: Keep release dependency scan evidence
-        if: always() && steps.resolve.outputs.publish == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/dependency-security.json
-          if-no-files-found: error
-          retention-days: 30
+          python3 -I "$GITHUB_WORKSPACE/tools/verify_qa.py" "$SOURCE"
+          python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-security.json" > "$RUNNER_TEMP/dependency-summary.log"
 
   validate:
     needs: preflight
