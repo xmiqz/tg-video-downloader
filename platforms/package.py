@@ -43,7 +43,7 @@ class Source:
                 git("rev-parse", "HEAD").decode().strip() != commit):
             raise ValueError("Commit platform inputs before building")
         paths = ["platforms", "web", "LICENSE", "build/tvg.ico",
-                 "requirements-server-lock.txt", "gui.py", "host.py", "tg_video_dl.py",
+                 "requirements/server-lock.txt", "gui.py", "host.py", "tg_video_dl.py",
                  "taskport.py", "telegram_login.py", "wallpaper.py",
                  ":(top,glob)server_*.py", ":(top,glob)tvd_*.py"]
         archive = git("archive", "--format=tar", commit, "--", *paths)
@@ -75,7 +75,7 @@ def payload(source, target, arch, cache, fetch):
     os_name = "macos" if target == "macos" else "linux"
     for name, data, mode in runtime_files(
             os_name, arch, cache, fetch, source.files["platforms/runtime-lock.json"],
-            source.files["requirements-server-lock.txt"].decode()):
+            source.files["requirements/server-lock.txt"].decode()):
         put(files, name, data, mode)
     if PYTHON not in files or files[PYTHON][1] != EXEC:
         raise ValueError("Missing runtime executable")

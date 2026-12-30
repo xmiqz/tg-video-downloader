@@ -1,7 +1,7 @@
 # Dependency security gate (Issue #64)
 
-Release scope: all seven existing hash-locked Python environment files plus any
-new requirements*-lock.txt. Platform markers are intentionally not evaluated:
+Release scope: all seven locked Python environments in `requirements/`, any
+new `requirements/*-lock.txt` and any additional root-level `requirements*-lock.txt`. Platform markers are intentionally not evaluated:
 versions in Windows, macOS and Linux locks all get checked. Each unique pinned
 package version is queried against GitHub's reviewed global advisory endpoint
 (official API documentation: https://docs.github.com/en/rest/security-advisories/global-advisories).

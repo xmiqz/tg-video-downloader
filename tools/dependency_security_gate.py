@@ -15,10 +15,10 @@ import urllib.parse
 import urllib.request
 
 LOCKS = {
-    "requirements-build-tools-lock.txt", "requirements-ci-lock.txt",
-    "requirements-desktop-cli-lock.txt", "requirements-desktop-windows-lock.txt",
-    "requirements-quality-lock.txt", "requirements-server-build-lock.txt",
-    "requirements-server-lock.txt",
+    "requirements/build-tools-lock.txt", "requirements/ci-lock.txt",
+    "requirements/desktop-cli-lock.txt", "requirements/desktop-windows-lock.txt",
+    "requirements/quality-lock.txt", "requirements/server-build-lock.txt",
+    "requirements/server-lock.txt",
 }
 PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9.+!-]+)(?:\s*;[^\\]+)?\s*\\$")
 HASH = re.compile(r"^\s+--hash=sha256:[0-9a-f]{64}(\s*\\)?$")
@@ -28,7 +28,12 @@ BLOCKING = {"high", "critical", "unknown"}
 
 
 def inventory(root: Path):
+    directory = root / "requirements"
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError("required_dependency_lock_missing")
+    # Also audit any additional lock left at the old top-level location.
     files = {p.name for p in root.glob("requirements*-lock.txt")}
+    files.update(p.relative_to(root).as_posix() for p in directory.glob("*-lock.txt"))
     if not LOCKS <= files:
         raise ValueError("required_dependency_lock_missing")
     pairs = set()

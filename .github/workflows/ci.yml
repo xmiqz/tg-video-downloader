@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test and scan all locked Python dependency versions
+      - name: Scan all locked Python dependency versions
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
@@ -57,8 +57,8 @@ jobs:
           # the action fails before any test runs with
           # "No file in ... matched to [**/requirements.txt or **/pyproject.toml]".
           cache-dependency-path: |
-            requirements-build-tools-lock.txt
-            requirements-ci-lock.txt
+            requirements/build-tools-lock.txt
+            requirements/ci-lock.txt
 
       - uses: actions/setup-node@v4
         with:
@@ -68,8 +68,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
-          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-ci-lock.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/build-tools-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements/ci-lock.txt
           python -m pip check
 
       - name: Compile

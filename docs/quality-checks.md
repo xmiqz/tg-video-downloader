@@ -8,7 +8,7 @@
 公开 CI 复核[独立验收签名](repository-sync.md)，并直接执行编译、依赖安全和静态检查。验收环境更新质量工具时，用以下命令生成 Linux x64 锁文件。
 
 ```bash
-uv pip compile requirements-quality.txt --python-version 3.12 \
+uv pip compile requirements/quality.txt --python-version 3.12 \
   --python-platform x86_64-manylinux_2_28 --default-index https://pypi.org/simple \
-  --generate-hashes --no-header --no-annotate -c requirements-ci-lock.txt -o requirements-quality-lock.txt
+  --generate-hashes --no-header --no-annotate -c requirements/ci-lock.txt -o requirements/quality-lock.txt
 ```
