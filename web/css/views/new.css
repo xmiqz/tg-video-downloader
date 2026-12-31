@@ -378,7 +378,9 @@
     transform var(--dur-sm) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {   /* T17 去 hover 依赖 */
-  .nw-row:hover { border-color: var(--color-border-strong); transform: translateX(3px); } /* style.css:577 */
+  /* Composite only the hovered row. This also preserves the 3px offset
+     at fractional scale when adjacent result groups skip painting. */
+  .nw-row:hover { border-color: var(--color-border-strong); transform: translate3d(3px, 0, 0); } /* style.css:577 */
 }
 .nw-row:focus-visible {
   outline: none;
@@ -1002,10 +1004,28 @@
 .nw-dedup-count {margin-inline-start:auto;color:var(--nwp-muted);font-size:.76rem;font-variant-numeric:tabular-nums}
 .nw-picker .nw-list {flex:1 1 auto;max-height:none;min-height:108px;overflow:auto;overscroll-behavior:contain;padding:4px 8px;gap:0}
 .nw-dedup-group {flex:none;min-width:0}
+.nw-picker .nw-list {
+  --nwp-row-min: 64px;
+  --nwp-row-pad: 6px;
+  --nwp-row-line: 1px;
+}
+/* Ordinary desktop rows get their height from the grid minimum. Defer
+   off-screen paint only when that minimum describes the whole group.
+   Expanded rows, manual choices and compact layouts keep natural sizing.
+   Allow room for the hover offset and the keyboard focus ring. */
+@media screen and (min-width: 768px) {
+  @supports (content-visibility: auto) and (overflow-clip-margin: 10px) {
+    .nw-picker .nw-list > .nw-dedup-group.is-plain {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto calc(var(--nwp-row-min) + 2 * var(--nwp-row-pad) + var(--nwp-row-line));
+      overflow-clip-margin: 10px;
+    }
+  }
+}
 .nw-picker .nw-list .nw-row {
   display:grid;grid-template-columns:auto 111px minmax(0,1fr) auto;
-  padding:6px 8px;gap:5px 10px;align-items:center;min-width:0;min-height:64px;
-  border:0;border-bottom:1px solid var(--nwp-line);border-radius:0;background:transparent;box-shadow:none
+  padding:var(--nwp-row-pad) 8px;gap:5px 10px;align-items:center;min-width:0;min-height:var(--nwp-row-min);
+  border:0;border-bottom:var(--nwp-row-line) solid var(--nwp-line);border-radius:0;background:transparent;box-shadow:none
 }
 .nw-picker .nw-list .nw-row:focus-visible {
   outline: 2px solid var(--nwp-accent);
