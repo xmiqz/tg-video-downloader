@@ -546,6 +546,16 @@ public final class MainActivity extends Activity {
         old.destroy();
     }
 
+    private static String pageRoute(String address) {
+        if (address == null) return "";
+        android.net.Uri url = android.net.Uri.parse(address);
+        String fragment = url.getFragment();
+        if (fragment != null && fragment.startsWith("/")) {
+            return fragment.split("[?&]", 2)[0];
+        }
+        return url.getPath() == null ? "" : url.getPath();
+    }
+
     @Override public void onBackPressed() {
         if (pending != null) {
             cancelRequest();
@@ -557,8 +567,12 @@ public final class MainActivity extends Activity {
             int index = history.getCurrentIndex();
             String previous = index > 0 ? history.getItemAtIndex(index - 1).getUrl() : null;
             String home = prefs.getString(SAVED, "") + "/";
-            if (previous != null && previous.startsWith(home)
-                    && !previous.startsWith(home + "login") && !previous.startsWith(home + "setup")) {
+            String current = pageRoute(browser.getUrl());
+            String prior = pageRoute(previous);
+            // Guest mode may leave the sign-in overlay in the history stack.
+            if (!"/tasks".equals(current) && !"/".equals(current)
+                    && previous != null && previous.startsWith(home)
+                    && !"/login".equals(prior) && !"/setup".equals(prior)) {
                 browser.goBack();
             } else {
                 moveTaskToBack(true);
