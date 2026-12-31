@@ -455,7 +455,7 @@ let folderPickBusy = false;
 let openRootBusy = false;
 let saveRootBusy = false;
 let confirmOv = null;
-let segSilent = false;            // 程序化 set 分段不触发 onChange
+let appearanceRevision = 0;       // Ignore a settings read overtaken by a user choice.
 let hintBound = false;
 let hintHandler = null;
 
@@ -520,6 +520,7 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  ++appearanceRevision;
   // 全清理（任务书铁律 5）：暖机计时/弹层/事件/添加向导瞬态
   stopWarm();
   destroyConfirm();
@@ -854,15 +855,11 @@ function buildDom() {
     [acctRegion, acctErr, btnAdd, addCard.el, credHint]));
 
   // —— 卡二：界面外观（index.html:391-399）——
-  // createSegmented 构造 set(初值) 会触发 onChange（segmented.js:149→129）：
-  // 静默构造，杜绝 mount 期 set_appearance 副作用覆盖已存外观。
-  segSilent = true;
   const appearanceSeg = createSegmented(appearanceSegs(HOST_MODE), {
     value: "dark", ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
-    onChange: function (v) { onAppearanceSeg(v); },
+    onChange: onAppearanceSeg,
   });
   appearanceSeg.el.classList.add("st-appearance");
-  segSilent = false;
   // 壁纸面板：仅在选中「每日壁纸」时展开
   const wpPanel = buildWallpaperPanel();
   const reduceStage = el("input", {
@@ -1009,6 +1006,7 @@ function makeCard(label, children) {
 // 数据装载（onEnter 全量刷新；app.js switchView("settings") → loadSettings）
 // ============================================================
 async function loadAll() {
+  const revision = ++appearanceRevision;
   if (!refs) return;
   let ready = false;
   try {
@@ -1073,7 +1071,7 @@ async function loadAll() {
   // 外观引导（app.js:2585-2593 bootAppearance）
   try {
     const r = await window.pywebview.api.get_appearance();
-    if (r && r.ok && r.mode) {
+    if (revision === appearanceRevision && r && r.ok && r.mode) {
       try { localStorage.setItem("appearance", r.mode); } catch (e) {}
       applyAppearance(r.mode);
     }
@@ -1135,12 +1133,7 @@ function applyAppearance(mode) {
 function syncSeg(mode) {
   if (!refs || !refs.appearanceSeg) return;
   if (refs.appearanceSeg.get() === mode) return;
-  segSilent = true;
-  try {
-    refs.appearanceSeg.set(mode);
-  } finally {
-    segSilent = false;
-  }
+  refs.appearanceSeg.set(mode);
 }
 
 // ---------------------------------------------------------------
@@ -1363,7 +1356,7 @@ function rebuildAppearanceSeg() {
   const oldEl = refs.appearanceSeg.el;
   const fresh = createSegmented(appearanceSegs(HOST_MODE), {
     value: cur, ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
-    onChange: function (v) { onAppearanceSeg(v); },
+    onChange: onAppearanceSeg,
   });
   fresh.el.classList.add("st-appearance");
   const parent = oldEl && oldEl.parentNode;
@@ -1597,8 +1590,10 @@ async function uploadWallpaper(file) {
   refreshWallpaper(false);
 }
 
-function onAppearanceSeg(mode) {
-  if (segSilent) return;
+function onAppearanceSeg(mode, flags) {
+  // Construction, host changes and settings reads also call the component.
+  if (!flags?.byUser) return;
+  ++appearanceRevision;
   setAppearance(mode);
 }
 
