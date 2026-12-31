@@ -532,6 +532,8 @@ html body .lg-confirm.u-overlay .u-overlay-panel {
 }
 .lg-shared-overlay .u-overlay-head { position:absolute; z-index:2; top:8px; right:8px; }
 .lg-shared-overlay .u-overlay-title { display:none; }
+/* The close button is next to the card, outside its local text tokens. */
+.lg-shared-overlay .u-overlay-x { color: var(--tvg-glass-overlay-text, #fff); }
 .lg-shared-overlay .lg-view {
   position:relative; inset:auto; display:flex; padding:0;
   width:100%; max-height:88vh; overflow:auto; isolation:auto; z-index:auto;
