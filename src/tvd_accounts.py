@@ -9,6 +9,8 @@ from typing import Callable
 
 from telethon.errors import FloodPremiumWaitError
 
+from tvd_tui_locale import text as _tr
+
 
 ACCT_MAIN = "main"
 ACCT_ALT = "alt1"
@@ -246,10 +248,10 @@ class AccountPool:
         client.start(phone)、内置凭证失效换用户凭证重试一次、get_me）；
         成功后托管进池并返回 client。"""
         client = self._raw_client(ACCT_MAIN, cfg)
-        print("\n正在登录 Telegram …（首次需输入 Telegram 返回的登录验证码）")
+        print("\n" + _tr("正在登录 Telegram …（首次需输入 Telegram 返回的登录验证码）"))
 
         def ask_code():
-            return self._deps.ask("收到的 Telegram 登录验证码")
+            return self._deps.ask(_tr("收到的 Telegram 登录验证码"))
 
         async def send_code(target_client):
             info = self._deps.sent_code_delivery(
@@ -259,7 +261,7 @@ class AccountPool:
         await client.connect()
         if await client.is_user_authorized():
             me = await client.get_me()
-            print(f"已登录：{me.first_name or ''} @{me.username or ''}")
+            print(_tr("已登录：{0} @{1}", me.first_name or "", me.username or ""))
             self.clients[ACCT_MAIN] = client
             self.state[ACCT_MAIN] = "ready"
             self.me_cache[ACCT_MAIN] = {
@@ -270,10 +272,10 @@ class AccountPool:
         # companion GUI omitted the phone from its portable config.
         if not cfg.get("phone"):
             try:
-                phone = self._deps.ask("手机号（含国家区号）").strip()
+                phone = self._deps.ask(_tr("手机号（含国家区号）")).strip()
                 reason = self._deps.validate_phone(phone)
                 if reason:
-                    raise ValueError("手机号不合法，请核对国家区号和号码")
+                    raise ValueError(_tr("手机号不合法，请核对国家区号和号码"))
                 cfg["phone"] = phone
             except BaseException:
                 await client.disconnect()
@@ -296,7 +298,7 @@ class AccountPool:
             else:
                 raise
         me = await client.get_me()
-        print(f"已登录：{me.first_name or ''} @{me.username or ''}")
+        print(_tr("已登录：{0} @{1}", me.first_name or "", me.username or ""))
         self.clients[ACCT_MAIN] = client
         self.state[ACCT_MAIN] = "ready"
         self.me_cache[ACCT_MAIN] = {

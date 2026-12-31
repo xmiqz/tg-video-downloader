@@ -55,6 +55,7 @@ from telethon import TelegramClient
 from telethon.tl.types import DocumentAttributeVideo, DocumentAttributeFilename
 from telethon.errors import FloodWaitError, FileReferenceExpiredError
 import taskport
+from tvd_tui_locale import language as _language, text as _tr
 from tvd_download_errors import DeterministicDownloadError
 import tvd_retry as retry_policy
 import tvd_transfer as transfer_engine
@@ -355,7 +356,7 @@ def setup_credentials():
         cfg["api_id"] = BUILTIN_API_ID
         cfg["api_hash"] = BUILTIN_API_HASH
         cfg["builtin_api"] = True
-        print("（使用内置登录凭证，无需自行申请 API）")
+        print(_tr("（使用内置登录凭证，无需自行申请 API）"))
     # A valid existing Telegram session does not require a stored phone number.
     # The account service asks for login details only after authorization fails.
     save_config(cfg)
@@ -673,9 +674,9 @@ def sent_code_hint(info):
         "firebase_sms": "Firebase 短信",
     }.get(info.get("delivery"), "其他渠道")
     if channel == "登录邮箱设置":
-        text = "Telegram 要求先设置登录邮箱，当前验证码未发送；请在官方 Telegram App 完成设置后重试。"
+        text = _tr("Telegram 要求先设置登录邮箱，当前验证码未发送；请在官方 Telegram App 完成设置后重试。")
     else:
-        text = f"Telegram 本次通过{channel}提供验证码，请按对应渠道查看；不要只等待 Telegram App 消息。"
+        text = _tr("Telegram 本次通过{0}提供验证码，请按对应渠道查看；不要只等待 Telegram App 消息。", _tr(channel))
     next_delivery = info.get("next_delivery")
     if next_delivery and next_delivery != "unknown":
         next_channel = {
@@ -689,8 +690,8 @@ def sent_code_hint(info):
             "firebase_sms": "Firebase 短信",
         }.get(next_delivery, "其他渠道")
         timeout = info.get("timeout")
-        text += (f" 等待 {timeout} 秒后可改用{next_channel}。" if timeout
-                 else f" 后续可改用{next_channel}。")
+        text += (" " + _tr("等待 {0} 秒后可改用{1}。", timeout, _tr(next_channel)) if timeout
+                 else " " + _tr("后续可改用{0}。", _tr(next_channel)))
     return text
 
 
@@ -762,11 +763,11 @@ def reconcile_phones(cfg):
 
 def prompt_manual_api(cfg):
     """内置凭证不可用时，引导用户填写自己的凭证"""
-    print("\n内置凭证登录失败（可能被临时限制）。")
-    print("可免费自行申请：浏览器打开 https://my.telegram.org/apps 登录后创建应用")
-    print("（应用短名须用 5-32 位英文或数字，不能用中文）\n")
-    cfg["api_id"] = int(input("请输入 api_id：").strip())
-    cfg["api_hash"] = input("请输入 api_hash：").strip()
+    print("\n" + _tr("内置凭证登录失败（可能被临时限制）。"))
+    print(_tr("可免费自行申请：浏览器打开 https://my.telegram.org/apps 登录后创建应用"))
+    print(_tr("（应用短名须用 5-32 位英文或数字，不能用中文）") + "\n")
+    cfg["api_id"] = int(input(_tr("请输入 api_id：")).strip())
+    cfg["api_hash"] = input(_tr("请输入 api_hash：")).strip()
     cfg.pop("builtin_api", None)
     save_config(cfg)
 
@@ -1902,12 +1903,15 @@ class Monitor:
 
         if self.detailed:
             lines.append(
-                f"{ACCT_MARK[e.get('acct', ACCT_MAIN)]} "
-                f"[{e['n']}] 消息 #{e['mid']}   {e['status']}"
+                _tr("{0} [{1}] 消息 #{2}   {3}",
+                    _tr(ACCT_MARK[e.get('acct', ACCT_MAIN)]),
+                    e['n'],
+                    e['mid'],
+                    _tr(e['status']))
             )
-            lines += wrap_text(e["name"], w, "     文件：")
+            lines += wrap_text(e["name"], w, _tr("     文件："))
             head = (
-                f"日期：{e['date'] or '-'}    大小：{human(e['total'])}"
+                _tr("日期：{0}    大小：{1}", e['date'] or '-', human(e['total']))
             )
             lines += wrap_text(head, w, "     ")
             barw = max(8, min(24, w - 40))
@@ -1922,25 +1926,25 @@ class Monitor:
                 if e["speed"] > 0 else float("inf")
             )
             lines += wrap_text(
-                f"速度 {sp}   本视频已用 {human_secs(dur)}   剩余 {human_secs(rem)}",
+                _tr("速度 {0}   本视频已用 {1}   剩余 {2}", sp, human_secs(dur), human_secs(rem)),
                 w, "     "
             )
             if e["error"]:
-                lines += wrap_text(e["error"], w, "     备注：")
+                lines += wrap_text(e["error"], w, _tr("     备注："))
             if e.get("error_technical"):
                 lines += wrap_text(
-                    "技术信息：" + e["error_technical"], w, "     ")
+                    _tr("技术信息：") + e["error_technical"], w, "     ")
             # Telegram 对应消息原文
             if e["text"].strip():
-                lines.append("     消息内容：")
+                lines.append(_tr("     消息内容："))
                 lines += wrap_text(e["text"], w, "       ")
             else:
-                lines.append("     消息内容：（无文字）")
+                lines.append(_tr("     消息内容：（无文字）"))
         else:
             barw = max(8, min(24, w - 30))
-            tail = human_speed(e["speed"]) if active else e["status"]
+            tail = human_speed(e["speed"]) if active else _tr(e["status"])
             lines.append(
-                f"{ACCT_MARK[e.get('acct', ACCT_MAIN)]}"
+                f"{_tr(ACCT_MARK[e.get('acct', ACCT_MAIN)])}"
                 f"[{e['n']}] #{e['mid']} {_bar(pct, barw)} {pct:5.1f}% {tail}"
             )
 
@@ -1959,21 +1963,25 @@ class Monitor:
         w, h = max(20, size.columns), max(6, size.lines)
         now = snap["now"]
         el = now - self.t0
-        mode = "详细" if self.detailed else "简洁"
+        mode = _tr("详细") if self.detailed else _tr("简洁")
 
         header = [
             "=" * w,
             trunc_width(
-                f" {self.title}   模式:{mode}  已用 {human_secs(el)}", w
+                _tr(" {0}   模式:{1}  已用 {2}", self.title, mode, human_secs(el)), w
             ),
             trunc_width(
-                f" 阶段：{self.phase_detail}  （{human_secs(now - self.phase_entered)}）",
+                _tr(" 阶段：{0}  （{1}）", _tui_phase(self.phase_detail), human_secs(now - self.phase_entered)),
                 w
             ),
             trunc_width(
-                f" 并发 {self.parallel} 路 | 进行中 {len(snap['active'])} | "
-                f"完成 {snap['done']} 失败 {snap['fail']} 跳过 {snap['skip']} "
-                f"暂停 {snap['paused']}",
+                _tr(" 并发 {0} 路 | 进行中 {1} | 完成 {2} 失败 {3} 跳过 {4} 暂停 {5}",
+                    self.parallel,
+                    len(snap['active']),
+                    snap['done'],
+                    snap['fail'],
+                    snap['skip'],
+                    snap['paused']),
                 w
             ),
             "-" * w,
@@ -1981,17 +1989,20 @@ class Monitor:
         footer = [
             "-" * w,
             trunc_width(
-                f" [{PHASE_LABELS.get(self.phase, self.phase)}] "
-                f"总进度 {snap['total_bytes']/(snap['total_tot'] or 1)*100:5.1f}%  "
-                f"{human(snap['total_bytes'])}/{human(snap['total_tot'])}", w
+                _tr(" [{0}] 总进度 {1:5.1f}%  {2}/{3}",
+                    _tr(PHASE_LABELS.get(self.phase, self.phase)),
+                    snap['total_bytes'] / (snap['total_tot'] or 1) * 100,
+                    human(snap['total_bytes']),
+                    human(snap['total_tot'])), w
             ),
             trunc_width(
-                f" 总速度 {human_speed(snap['agg_speed'])}   "
-                f"剩余 {human(snap['remaining'])}   "
-                f"预计剩余 {human_secs(snap['eta'])}", w
+                _tr(" 总速度 {0}   剩余 {1}   预计剩余 {2}",
+                    human_speed(snap['agg_speed']),
+                    human(snap['remaining']),
+                    human_secs(snap['eta'])), w
             ),
             "=" * w,
-            trunc_width(" I=详细  P=暂停  R=继续  S=跳过  X=移除  Q=中止", w),
+            trunc_width(_tr(" I=详细  P=暂停  R=继续  S=跳过  X=移除  Q=中止"), w),
         ]
 
         if self.detailed:
@@ -2022,7 +2033,7 @@ class Monitor:
             body += g[:take]
             budget -= take
             if take < len(g):
-                note = "  …（本条目未显示完，放大窗口可见更多）"
+                note = _tr("  …（本条目未显示完，放大窗口可见更多）")
                 if budget > 0:
                     body.append(trunc_width(note, w))
                     budget -= 1
@@ -2030,7 +2041,7 @@ class Monitor:
 
         if hidden:
             body.append(trunc_width(
-                f"  …另有 {hidden} 项未显示：放大窗口或按 I 切换简洁模式", w
+                _tr("  …另有 {0} 项未显示：放大窗口或按 I 切换简洁模式", hidden), w
             ))
 
         lines = header + body + footer
@@ -3589,9 +3600,20 @@ async def run_download_session(client, task, sess, *, gui=None,
         deps=_application_dependencies(deliver_verified=deliver))
 
 
+def _tui_phase(detail):
+    """Translate phase labels for the terminal only. Never change stored state."""
+    phase, separator, note = detail.partition(" · ")
+    wait = re.fullmatch(r"等待 (\d+)s(?:（(\d+) 项）)?", note)
+    if wait:
+        seconds, count = wait.groups()
+        note = (_tr("等待 {0}s（{1} 项）", seconds, count)
+                if count else _tr("等待 {0}s", seconds))
+    return _tr(phase) + separator + note
+
+
 def _tui_phase_cb():
     """TUI 默认阶段回调（§3.8）：进入每阶段 print 一行（paint 着色，
-    文案即 phase_text 产物，与 GUI/WS 全链同源）；flood_wait 倒计时
+    根据终端语言展示 phase_text，不改变 GUI/WS 内容）；flood_wait 倒计时
     每秒一行递减。GUI 模式不安装（无控制台输出面板）。
     签名为 open_download_session 的 6 参 phase_cb 契约（snap 不消费）。"""
     last = [None]
@@ -3599,7 +3621,7 @@ def _tui_phase_cb():
     def cb(task_id, phase, detail, index, total, snap=None):
         if phase != last[0] or phase == "flood_wait":
             last[0] = phase
-            print(paint(f"〔{detail}〕", CYAN))
+            print(paint(f"〔{_tui_phase(detail)}〕", CYAN))
 
     return cb
 
@@ -3719,20 +3741,27 @@ def hr(ch="─", color=None):
 
 def title_bar(title, sub=""):
     w = term_size()[0]
-    head = paint(" " + title + " ", BOLD, BR_CYAN)
+    # Reserve one terminal cell at the right edge to avoid automatic wraps.
+    # Measure unstyled text in display cells, including full-width characters.
+    sub = trunc_width(sub, w - 7)
+    room = w - disp_width(sub) - (4 if sub else 3)
+    label = trunc_width(" ".join(title.splitlines()), room)
+    head = paint(" " + label + " ", BOLD, BR_CYAN)
     if sub:
-        # 标题里 ANSI 不占显示宽度，显示宽度按去 ANSI 估算
-        plain_len = len(title) + 2
-        pad = max(1, w - plain_len - len(sub) - 1)
+        pad = w - disp_width(label) - disp_width(sub) - 3
         print(head + " " * pad + paint(sub, DIM))
     else:
         print(head)
 
 
+def _tui_prompt(prompt):
+    return prompt + (": " if _language.get() == "en" else "：")
+
+
 def ask(prompt, default=""):
-    suffix = f"（回车={default}）" if default else ""
+    suffix = _tr("（回车={0}）", default) if default else ""
     try:
-        raw = input(f"{prompt}{suffix}：").strip()
+        raw = input(_tui_prompt(prompt + suffix)).strip()
     except EOFError:
         return default
     return raw if raw else default
@@ -3748,7 +3777,7 @@ def ask_int(prompt, default=0, lo=None, hi=None):
                 raise ValueError
             return v
         except ValueError:
-            print(paint(" 请输入有效数字", YELLOW))
+            print(paint(_tr(" 请输入有效数字"), YELLOW))
     return default
 
 
@@ -3758,7 +3787,7 @@ def ask_yesno(prompt, default_no=True):
 
 def pause(msg="按回车键继续 …"):
     try:
-        input(msg)
+        input(_tr(msg))
     except EOFError:
         pass
 
@@ -3772,40 +3801,40 @@ def choose_menu(title, options, prompt="请选择", *, invalid="选择无效"):
         line = f"  [{key}] {label}"
         print(line if enabled else paint(line, DIM))
     try:
-        raw = input(f"{prompt}：").strip()
+        raw = input(_tui_prompt(_tr(prompt))).strip()
     except EOFError:
         return None
     for key, _label, enabled in options:
         if enabled and raw == str(key):
             return key
-    print(paint(" " + invalid, YELLOW))
+    print(paint(" " + _tr(invalid), YELLOW))
     return None
 
 
 def paged_view(title, rows, page_mark=""):
     """rows: [(行文本)]，自动按终端高度分页；n/p 翻页，q/回车 返回。"""
     if not rows:
-        print(paint("\n 没有条目", DIM))
+        print(paint(_tr("\n 没有条目"), DIM))
         return
     per = max(3, term_size()[1] - 7)
     pages = (len(rows) + per - 1) // per
     page = 0
     while True:
         clear_screen()
-        sub = f"{page_mark} 第{page + 1}/{pages}页".strip()
+        sub = _tr("{0} 第{1}/{2}页", page_mark, page + 1, pages).strip()
         title_bar(title, sub)
         start = page * per
         for i, line in enumerate(rows[start:start + per], start + 1):
             print(f"{i:>4} {line}")
         nav = []
         if page > 0:
-            nav.append("n=上一页")
+            nav.append(_tr("n=上一页"))
         if page < pages - 1:
-            nav.append("p=下一页")
-        nav.append("q=返回")
+            nav.append(_tr("p=下一页"))
+        nav.append(_tr("q=返回"))
         print(paint("  " + "  ".join(nav), DIM))
         try:
-            raw = input("选择：").strip().lower()
+            raw = input(_tr("选择：")).strip().lower()
         except EOFError:
             return
         if raw in ("q", ""):
@@ -3830,7 +3859,7 @@ FILTER_GROUPS = [
 def _detail_row(ti, width):
     color = STATUS_COLOR.get(ti["status"], None)
     mark = paint(STATUS_MARK.get(ti["status"], "?"), color)
-    src = paint(ti["src"], MAGENTA) if ti.get("src") == SRC_COMMENT else "  "
+    src = paint(_tr(ti["src"]), MAGENTA) if ti.get("src") == SRC_COMMENT else "  "
     dur = ti.get("duration") or 0
     dur_s = f"{dur // 60}:{dur % 60:02d}" if dur else "  -- "
     left = (f"{mark} {src} #{ti['msg']}  {ti.get('date', '')}  "
@@ -3855,24 +3884,24 @@ def show_task_detail(task):
         counts = {"全部": c["total"], "已完成": c["finished"],
                   "未下载": c["pending"], "失败": c["failed"],
                   "跳过": c["skipped"]}
-        opts = [(k, f"{label}（{counts[label]}）", True)
+        opts = [(k, _tr("{0}（{1}）", _tr(label), counts[label]), True)
                 for k, label, _st in FILTER_GROUPS]
-        opts.append(("0", "返回上级", True))
-        key = choose_menu("视频明细 — 选择筛选", opts)
+        opts.append(("0", _tr("返回上级"), True))
+        key = choose_menu(_tr("视频明细 — 选择筛选"), opts)
         if key in (None, "0"):
             return
         statuses = next(st for k, _lb, st in FILTER_GROUPS if k == key)
         label = next(lb for k, lb, _st in FILTER_GROUPS if k == key)
         items = filtered_items(task, statuses)
         rows = [_detail_row(ti, term_size()[0]) for ti in items]
-        paged_view(f"{task['channel_title']} · {label}", rows)
+        paged_view(f"{task['channel_title']} · {_tr(label)}", rows)
 
 
 def _choose_acct_pref(pool):
     """只在已配置小号时询问，返回本次批次的账号偏好。"""
     if pool is None or not pool._alt_lazy_ok():
         return None
-    raw = ask("本任务使用账号 1=自动（默认） 2=主号 3=小号", "1").strip()
+    raw = ask(_tr("本任务使用账号 1=自动（默认） 2=主号 3=小号"), "1").strip()
     return {"1": "auto", "2": "main", "3": "alt1"}.get(raw, "auto")
 
 
@@ -3894,20 +3923,19 @@ async def resume_flow(client, task, statuses, pool=None):
     """statuses=('pending','failed') 继续全部；=('failed',) 只重试失败。"""
     n_sel = sum(1 for ti in task["items"] if ti["status"] in statuses)
     if not n_sel:
-        print(paint(" 没有需要下载的视频", DIM))
+        print(paint(_tr(" 没有需要下载的视频"), DIM))
         return
     stored_par = int(task.get("params", {}).get("parallel") or 1)
-    parallel = ask_int("同时下载几路（1-8）", stored_par, 1, 8)
+    parallel = ask_int(_tr("同时下载几路（1-8）"), stored_par, 1, 8)
     _ask_acct_pref(pool, task)          # T51：已配置 alt 才问
 
-    print(f"\n开始下载：共 {n_sel} 个视频，将分批从服务器核对信息，"
-          f"读到即下 …")
+    print(_tr("\n开始下载：共 {0} 个视频，将分批从服务器核对信息，读到即下 …", n_sel))
     result = await execute_downloads(client, task, [], parallel,
                                      lazy_statuses=statuses, pool=pool,
                                      event_cb=(_tui_acct_cb()
                                                if pool is not None else None))
     if isinstance(result, dict) and result.get("status") == "error":
-        print(paint(f" 下载失败：{result.get('error', '')}", RED))
+        print(paint(_tr(" 下载失败：{0}", result.get('error', '')), RED))
     pause()
 
 
@@ -3927,28 +3955,28 @@ def _open_path(p):
 
 def _pick_items(task):
     """条目管理：先选范围 → 浏览分页明细 → 输入编号；返回选中的 key 列表。"""
-    groups = {"1": (None, "全部条目"), "2": (("pending", "failed"), "未下载/失败"),
-              "3": (("pending",), "未下载"), "4": (("failed",), "失败"),
-              "5": (("skipped",), "跳过")}
+    groups = {"1": (None, _tr("全部条目")), "2": (("pending", "failed"), _tr("未下载/失败")),
+              "3": (("pending",), _tr("未下载")), "4": (("failed",), _tr("失败")),
+              "5": (("skipped",), _tr("跳过"))}
     opts = [(k, label, True) for k, (_st, label) in groups.items()]
-    opts.append(("0", "取消", True))
-    key = choose_menu("条目管理 — 先选范围", opts)
+    opts.append(("0", _tr("取消"), True))
+    key = choose_menu(_tr("条目管理 — 先选范围"), opts)
     if key in (None, "0"):
         return []
     statuses, label = groups[key]
     items = filtered_items(task, statuses)
     if not items:
-        print(paint(" 该范围没有条目", DIM))
+        print(paint(_tr(" 该范围没有条目"), DIM))
         return []
     rows = [_detail_row(ti, term_size()[0]) for ti in items]
-    paged_view(f"{task['channel_title']} · {label}", rows)
-    raw = ask("输入要操作的编号（如 1,3,5-8）")
-    if not raw:
+    paged_view(f"{task['channel_title']} · {_tr(label)}", rows)
+    raw = ask(_tr("输入要操作的编号（如 1,3,5-8）"))
+    if not raw or raw.lower() == "q":
         return []
     try:
         idxs = parse_excludes(raw, len(items))
-    except ValueError as e:
-        print(paint(f" {e}", RED))
+    except ValueError:
+        print(paint(_tr("编号无效，请输入 1 至 {0} 的编号或范围，输入 q 取消", len(items)), RED))
         return []
     return [item_key(items[i - 1]) for i in idxs]
 
@@ -3958,29 +3986,29 @@ async def item_manage_flow(client, task):
     if not keys:
         return
     opts = [
-        ("1", "标记为待下载（重新下载）", True),
-        ("2", "标记为跳过", True),
-        ("3", "从任务清单移除（保留文件）", True),
-        ("4", "从清单移除并删除本地文件", True),
-        ("5", "打开所选文件", True),
-        ("0", "取消", True),
+        ("1", _tr("标记为待下载（重新下载）"), True),
+        ("2", _tr("标记为跳过"), True),
+        ("3", _tr("从任务清单移除（保留文件）"), True),
+        ("4", _tr("从清单移除并删除本地文件"), True),
+        ("5", _tr("打开所选文件"), True),
+        ("0", _tr("取消"), True),
     ]
-    act = choose_menu(f"对 {len(keys)} 个条目执行", opts)
+    act = choose_menu(_tr("对 {0} 个条目执行", len(keys)), opts)
     if act in (None, "0"):
         return
     if act == "1":
-        print(f"已修改 {set_items_status(task, keys, 'pending')} 个")
+        print(_tr("已修改 {0} 个", set_items_status(task, keys, 'pending')))
     elif act == "2":
-        print(f"已修改 {set_items_status(task, keys, 'skipped')} 个")
+        print(_tr("已修改 {0} 个", set_items_status(task, keys, 'skipped')))
     elif act == "3":
-        print(f"已移除 {remove_items(task, keys)} 个条目")
+        print(_tr("已移除 {0} 个条目", remove_items(task, keys)))
     elif act == "4":
-        if not ask_yesno("将同时删除本地文件，确定移除所选条目？", True):
-            print(paint(" 已取消", DIM))
+        if not ask_yesno(_tr("将同时删除本地文件，确定移除所选条目？"), True):
+            print(paint(_tr(" 已取消"), DIM))
         else:
             n = file_service.remove_task_media(
                 task, keys, item_key=item_key, remove_items=remove_items)
-            print(f"已移除 {n} 个条目并删除文件")
+            print(_tr("已移除 {0} 个条目并删除文件", n))
     elif act == "5":
         n = 0
         for ti in task["items"]:
@@ -3992,7 +4020,7 @@ async def item_manage_flow(client, task):
                     continue
                 if p.exists() and _open_path(str(p)):
                     n += 1
-        print(f"已尝试打开 {n} 个文件")
+        print(_tr("已尝试打开 {0} 个文件", n))
     pause()
 
 
@@ -4034,23 +4062,23 @@ async def task_edit_flow(client, task):
     while True:
         cur_par = int(task.get("params", {}).get("parallel") or 1)
         opts = [
-            ("1", f"修改显示名称：{task['channel_title']}", True),
-            ("2", f"修改默认并行：{cur_par} 路", True),
-            ("3", f"修改保存目录：{task['folder']}", True),
-            ("0", "返回", True),
+            ("1", _tr("修改显示名称：{0}", task['channel_title']), True),
+            ("2", _tr("修改默认并行：{0} 路", cur_par), True),
+            ("3", _tr("修改保存目录：{0}", task['folder']), True),
+            ("0", _tr("返回"), True),
         ]
-        key = choose_menu("任务设置", opts)
+        key = choose_menu(_tr("任务设置"), opts)
         if key in (None, "0"):
             return
         if key == "1":
-            rename_task(task, ask("新的显示名称", task["channel_title"]))
+            rename_task(task, ask(_tr("新的显示名称"), task["channel_title"]))
         elif key == "2":
-            set_parallel(task, ask_int("默认并行路数（1-8）", cur_par, 1, 8))
+            set_parallel(task, ask_int(_tr("默认并行路数（1-8）"), cur_par, 1, 8))
         elif key == "3":
-            newp = ask("新保存目录（绝对路径）", task["folder"])
-            move = ask_yesno("把已下载文件一起搬过去", False)
+            newp = ask(_tr("新保存目录（绝对路径）"), task["folder"])
+            move = ask_yesno(_tr("把已下载文件一起搬过去"), False)
             if task["id"] in ACTIVE_SESSIONS:
-                print(paint(" 该任务正在下载中，无法移动目录", YELLOW))
+                print(paint(_tr(" 该任务正在下载中，无法移动目录"), YELLOW))
             else:
                 r = None
                 try:
@@ -4060,31 +4088,30 @@ async def task_edit_flow(client, task):
                     else:
                         r = change_folder(task, newp, False)
                 except Exception as e:
-                    print(paint(f" 修改失败：{type(e).__name__}: {e}", YELLOW))
-                    print(paint(" 未修改", DIM))
+                    print(paint(_tr(" 修改失败：{0}: {1}", type(e).__name__, e), YELLOW))
+                    print(paint(_tr(" 未修改"), DIM))
                 if r is not None:
                     if r.get("ok"):
                         if r.get("unchanged"):
-                            print("目录未变化")
+                            print(_tr("目录未变化"))
                         else:
                             if move and r.get("skipped"):
                                 print(paint(
-                                    f"（{len(r['skipped'])} 个文件已在目标"
-                                    f"目录，自动跳过）", DIM))
-                            print("已修改")
+                                    _tr("（{0} 个文件已在目标目录，自动跳过）", len(r['skipped'])), DIM))
+                            print(_tr("已修改"))
                     else:
-                        print(paint(" 移动失败：" + r.get("error", ""),
+                        print(paint(_tr(" 移动失败：") + r.get("error", ""),
                                     YELLOW))
                         if r.get("moved"):
                             print(paint(
-                                "（已搬 " + str(len(r["moved"])) + " 个："
-                                + "、".join(r["moved"][:8])
-                                + ("…" if len(r["moved"]) > 8 else "") + "）",
+                                _tr("（已搬 ") + str(len(r["moved"])) + _tr(" 个：")
+                                + _tr("、").join(r["moved"][:8])
+                                + ("…" if len(r["moved"]) > 8 else "") + _tr("）"),
                                 DIM))
                         for fn in r.get("pending") or []:
-                            print(paint("  未搬：" + fn, YELLOW))
-                        print("可再次执行，已存在文件自动跳过")
-                        print(paint(" 未修改", DIM))
+                            print(paint(_tr("  未搬：") + fn, YELLOW))
+                        print(_tr("可再次执行，已存在文件自动跳过"))
+                        print(paint(_tr(" 未修改"), DIM))
         pause()
 
 
@@ -4094,32 +4121,35 @@ async def task_menu(client, task, pool=None):
         save_task(task, force=True)
         notes = []
         if r["reset"]:
-            notes.append(f"{r['reset']} 条缺失/不符已重置为未下载")
+            notes.append(_tr("{0} 条缺失/不符已重置为未下载", r['reset']))
         if r["promote"]:
-            notes.append(f"{r['promote']} 条磁盘已有补记为已存在")
+            notes.append(_tr("{0} 条磁盘已有补记为已存在", r['promote']))
         if r["markers"] or r["stale_work"]:
-            notes.append("残留分片工件已清理")
-        print(paint(f"（对账：{'，'.join(notes)}）", YELLOW))
+            notes.append(_tr("残留分片工件已清理"))
+        print(paint(_tr("（对账：{0}）", _tr("，").join(notes)), YELLOW))
 
     while True:
         c = task_counts(task)
         clear_screen()
         title_bar(f"{task['channel_title']}  @{task['channel']}",
-                  f"{c['finished']}/{c['total']} 完成")
-        print(paint(f" 创建 {task['created']}    未下载 {c['pending']}，"
-                    f"失败 {c['failed']}，跳过 {c['skipped']}", DIM))
+                  _tr("{0}/{1} 完成", c['finished'], c['total']))
+        print(paint(_tr(" 创建 {0}    未下载 {1}，失败 {2}，跳过 {3}",
+            task['created'],
+            c['pending'],
+            c['failed'],
+            c['skipped']), DIM))
         opts = [
-            ("1", f"继续未完成（{c['unfinished']}）", bool(c["unfinished"])),
-            ("2", f"仅重试失败（{c['failed']}）", bool(c["failed"])),
-            ("3", "查看视频明细", True),
-            ("4", "条目管理（状态/删除/打开）", True),
-            ("5", "任务设置（改名/并行/目录）", True),
-            ("6", "追加视频", True),
-            ("7", "打开下载目录", True),
-            ("8", "删除任务记录（保留视频）", True),
-            ("0", "返回上级", True),
+            ("1", _tr("继续未完成（{0}）", c['unfinished']), bool(c["unfinished"])),
+            ("2", _tr("仅重试失败（{0}）", c['failed']), bool(c["failed"])),
+            ("3", _tr("查看视频明细"), True),
+            ("4", _tr("条目管理（状态/删除/打开）"), True),
+            ("5", _tr("任务设置（改名/并行/目录）"), True),
+            ("6", _tr("追加视频"), True),
+            ("7", _tr("打开下载目录"), True),
+            ("8", _tr("删除任务记录（保留视频）"), True),
+            ("0", _tr("返回上级"), True),
         ]
-        key = choose_menu("请选择操作", opts)
+        key = choose_menu(_tr("请选择操作"), opts)
         try:
             if key == "0":
                 return
@@ -4138,16 +4168,16 @@ async def task_menu(client, task, pool=None):
                 await append_flow(client, task)
             elif key == "7":
                 if not _open_path(task["folder"]):
-                    print(paint(" 目录不存在", YELLOW))
+                    print(paint(_tr(" 目录不存在"), YELLOW))
                 pause()
             elif key == "8":
-                if ask_yesno("确定删除任务记录？视频文件保留", True):
+                if ask_yesno(_tr("确定删除任务记录？视频文件保留"), True):
                     if delete_task(task):
                         return
-                    print(paint(" 任务记录删除失败，请检查权限后重试", RED))
+                    print(paint(_tr(" 任务记录删除失败，请检查权限后重试"), RED))
                     pause()
         except Exception as e:
-            print(paint(f"\n 操作中断：{type(e).__name__}: {str(e)[:120]}", RED))
+            print(paint(_tr("\n 操作中断：{0}: {1}", type(e).__name__, str(e)[:120]), RED))
             pause()
 
 
@@ -4169,9 +4199,9 @@ async def logout_flow(client, pool=None):
       登录；退出程序仍只由菜单项 0 承担。
     """
     if ACTIVE_SESSIONS or MOVING_TASKS:
-        print(paint(f" {LOGOUT_BUSY_TEXT}", YELLOW))
+        print(paint(" " + _tr(LOGOUT_BUSY_TEXT), YELLOW))
         return False
-    if not ask_yesno("确定退出当前账号？退出后可重新接收验证码登录", True):
+    if not ask_yesno(_tr("确定退出当前账号？退出后可重新接收验证码登录"), True):
         return False
     try:
         await client.log_out()
@@ -4200,7 +4230,7 @@ async def logout_flow(client, pool=None):
     if "phone" in cfg:
         cfg.pop("phone", None)
         save_config(cfg)
-    print(paint(" 已退出登录，返回登录入口（可重新登录）", GREEN))
+    print(paint(_tr(" 已退出登录，返回登录入口（可重新登录）"), GREEN))
     return True
 
 
@@ -4211,43 +4241,43 @@ async def settings_menu(client, pool=None):
         cfg = load_config()
         cur_root = cfg.get("download_root") or str(DEFAULT_DOWNLOAD_ROOT)
         clear_screen()
-        title_bar("设置")
-        print(paint(f" 数据目录：{DATA_DIR}", DIM))
-        print(paint(f" 下载目录：{cur_root}", DIM))
-        print(paint(f" api_id ：{cfg.get('api_id', '(未设置)')}", DIM))
-        masked = "(未设置)"
+        title_bar(_tr("设置"))
+        print(paint(_tr(" 数据目录：{0}", DATA_DIR), DIM))
+        print(paint(_tr(" 下载目录：{0}", cur_root), DIM))
+        print(paint(f" api_id ：{cfg.get('api_id', _tr('(未设置)'))}", DIM))
+        masked = _tr("(未设置)")
         if cfg.get("api_hash"):
             masked = cfg["api_hash"][:4] + "****" + cfg["api_hash"][-2:]
         print(paint(f" api_hash：{masked}", DIM))
-        print(paint(f" 手机号 ：{cfg.get('phone', '(未设置)')}", DIM))
+        print(paint(_tr(" 手机号 ：{0}", cfg.get('phone', _tr('(未设置)'))), DIM))
         opts = [
-            ("1", "修改下载目录", True),
-            ("2", "修改 API 凭证 / 手机号", True),
-            ("3", "恢复下载目录为默认", True),
-            ("4", "恢复使用内置登录凭证", True),
-            ("5", "退出登录", True),
-            ("0", "返回", True),
+            ("1", _tr("修改下载目录"), True),
+            ("2", _tr("修改 API 凭证 / 手机号"), True),
+            ("3", _tr("恢复下载目录为默认"), True),
+            ("4", _tr("恢复使用内置登录凭证"), True),
+            ("5", _tr("退出登录"), True),
+            ("0", _tr("返回"), True),
         ]
-        choice = choose_menu("请选择", opts)
+        choice = choose_menu(_tr("请选择"), opts)
 
         if choice == "0":
             return
         elif choice == "1":
-            raw = ask("新下载目录绝对路径（视频按频道名建子目录）")
+            raw = ask(_tr("新下载目录绝对路径（视频按频道名建子目录）"))
             if raw:
                 try:
                     p = pathlib.Path(raw).expanduser()
                     p.mkdir(parents=True, exist_ok=True)
                     cfg["download_root"] = str(p.resolve())
                     save_config(cfg)
-                    print(paint(" 已保存", GREEN))
+                    print(paint(_tr(" 已保存"), GREEN))
                 except Exception as e:
-                    print(paint(f" 目录不可用：{type(e).__name__}: {str(e)[:100]}", RED))
+                    print(paint(_tr(" 目录不可用：{0}: {1}", type(e).__name__, str(e)[:100]), RED))
             pause()
         elif choice == "2":
             raw_id = ask(f"api_id", str(cfg.get("api_id", "")))
-            raw_hash = ask("api_hash（4位+****+2位显示）", "")
-            raw_phone = ask("手机号", cfg.get("phone", ""))
+            raw_hash = ask(_tr("api_hash（4位+****+2位显示）"), "")
+            raw_phone = ask(_tr("手机号"), cfg.get("phone", ""))
             if raw_id:
                 cfg["api_id"] = int(raw_id)
             if raw_hash:
@@ -4255,20 +4285,20 @@ async def settings_menu(client, pool=None):
             if raw_phone:
                 cfg["phone"] = raw_phone
             save_config(cfg)
-            print(paint(" 已保存（更换凭证后若登录失效，重启会重新要求验证码）", GREEN))
+            print(paint(_tr(" 已保存（更换凭证后若登录失效，重启会重新要求验证码）"), GREEN))
             pause()
         elif choice == "3":
             cfg.pop("download_root", None)
             save_config(cfg)
             DEFAULT_DOWNLOAD_ROOT.mkdir(parents=True, exist_ok=True)
-            print(paint(" 已恢复默认下载目录", GREEN))
+            print(paint(_tr(" 已恢复默认下载目录"), GREEN))
             pause()
         elif choice == "4":
             cfg["api_id"] = BUILTIN_API_ID
             cfg["api_hash"] = BUILTIN_API_HASH
             cfg["builtin_api"] = True
             save_config(cfg)
-            print(paint(" 已恢复内置凭证（重启程序后生效）", GREEN))
+            print(paint(_tr(" 已恢复内置凭证（重启程序后生效）"), GREEN))
             pause()
         elif choice == "5":
             # T55：登出成功则冒泡 True（回登录入口）；被拒/取消时
@@ -4290,12 +4320,12 @@ def _tui_acct_cb():
             seq = d.get("seq")
             mid = d.get("item_msg")
             if r == "channel_private":
-                txt = f"〔回退〕seq={seq} #{mid} 小号无权限，回退主号"
+                txt = _tr("〔回退〕seq={0} #{1} 小号无权限，回退主号", seq, mid)
             elif d.get("to_acct"):
-                why = "主号限速" if r == "flood_wait" else "主号持续低速"
-                txt = f"〔切号〕seq={seq} #{mid} 主号→小号（{why}）"
+                why = _tr("主号限速") if r == "flood_wait" else _tr("主号持续低速")
+                txt = _tr("〔切号〕seq={0} #{1} 主号→小号（{2}）", seq, mid, why)
             else:
-                txt = "〔提示〕主号持续低速，登录小号可自动分流"
+                txt = _tr("〔提示〕主号持续低速，登录小号可自动分流")
             print(paint(txt, YELLOW))
         except Exception:
             pass
@@ -4318,7 +4348,7 @@ async def account_menu(pool):
     全部走 pool 同一协程（TUI/GUI 无第二套逻辑）。"""
     while True:
         clear_screen()
-        title_bar("账号管理")
+        title_bar(_tr("账号管理"))
         rows = pool.snapshot()
         for a in rows:
             st = ACCT_STATE_CN.get(a["state"], a["state"])
@@ -4326,67 +4356,72 @@ async def account_menu(pool):
             me = a.get("me") or {}
             who = (a.get("phone") or me.get("phone") or "").strip()
             nm = me.get("name") or ""
-            line = (f"  {ACCT_MARK[a['id']]} {nm}  {who}  {st}"
-                    f"  忙 {a['busy']}  {flag}")
+            line = (_tr("  {0} {1}  {2}  {3}  忙 {4}  {5}",
+                _tr(ACCT_MARK[a['id']]),
+                nm,
+                who,
+                _tr(st),
+                a['busy'],
+                _tr(flag)))
             # T59 §2.3：行尾追加 health/invalid 短词标记（既有字段与
             # 顺序零改动，只在行尾追加；展示同源 snapshot 可选键，
             # NFR-13 TUI 跟进）
             if a.get("phone_invalid"):
-                line += "  手机号异常"
+                line += _tr("  手机号异常")
             if a.get("health") == "unhealthy":
-                line += "  不健康"
+                line += _tr("  不健康")
             print(line if a["state"] == "ready" else paint(line, DIM))
         if not any(a["id"] == ACCT_ALT for a in rows):
-            print(paint("  （无小号）", DIM))
+            print(paint(_tr("  （无小号）"), DIM))
         opts = [
-            ("1", "添加小号（第二手机号登录）", True),
-            ("2", "移除小号", True),
-            ("0", "返回", True),
+            ("1", _tr("添加小号（第二手机号登录）"), True),
+            ("2", _tr("移除小号"), True),
+            ("0", _tr("返回"), True),
         ]
-        key = choose_menu("请选择", opts)
+        key = choose_menu(_tr("请选择"), opts)
         if key in (None, "0"):
             return
         if key == "1":
             try:
                 if any(a["id"] == ACCT_ALT and a["state"] == "ready"
                        for a in rows):
-                    print(paint(" 小号已存在", YELLOW))
+                    print(paint(_tr(" 小号已存在"), YELLOW))
                     pause()
                     continue
-                phone = ask("小号手机号（含国家区号，不要加 +）")
+                phone = ask(_tr("小号手机号（含国家区号，不要加 +）"))
                 if not phone:
                     continue
                 r = await pool.add_start(ACCT_ALT, phone)
                 if isinstance(r, dict) and r.get("stage") == "need_code":
                     info = r.get("delivery_info") or {}
                     print(paint(f" {sent_code_hint(info)}", YELLOW))
-                    code = ask("收到的 Telegram 登录验证码")
+                    code = ask(_tr("收到的 Telegram 登录验证码"))
                     r = await pool.add_verify_code(ACCT_ALT, code)
                 if r == "need_password":
-                    pw = ask("两步验证密码（该账号设置了 2FA）")
+                    pw = ask(_tr("两步验证密码（该账号设置了 2FA）"))
                     r = await pool.add_verify_password(ACCT_ALT, pw)
                 if r == "ready":
-                    print(paint(" 小号登录成功", GREEN))
+                    print(paint(_tr(" 小号登录成功"), GREEN))
             except Exception as e:
                 print(paint(
-                    f" 添加失败：{type(e).__name__}: {str(e)[:120]}", RED))
-                print(paint(" 可重新进入本菜单再试", DIM))
+                    _tr(" 添加失败：{0}: {1}", type(e).__name__, str(e)[:120]), RED))
+                print(paint(_tr(" 可重新进入本菜单再试"), DIM))
             pause()
         elif key == "2":
             if not any(a["id"] == ACCT_ALT for a in pool.snapshot()):
-                print(paint(" 没有小号可移除", YELLOW))
+                print(paint(_tr(" 没有小号可移除"), YELLOW))
                 pause()
                 continue
-            if ask_yesno("确定移除小号？会删除其本地登录信息", False):
+            if ask_yesno(_tr("确定移除小号？会删除其本地登录信息"), False):
                 try:
                     await pool.remove_account(ACCT_ALT)
-                    print(paint(" 小号已移除", GREEN))
+                    print(paint(_tr(" 小号已移除"), GREEN))
                 except AccountBusy:
-                    print(paint(" 小号仍有下载任务，请先中止后再移除。",
+                    print(paint(_tr(" 小号仍有下载任务，请先中止后再移除。"),
                                 YELLOW))
                 except Exception as e:
                     print(paint(
-                        f" 移除失败：{type(e).__name__}: {str(e)[:120]}",
+                        _tr(" 移除失败：{0}: {1}", type(e).__name__, str(e)[:120]),
                         RED))
             pause()
 
@@ -4394,7 +4429,15 @@ async def account_menu(pool):
 async def main_menu(client, pool=None):
     """主菜单（T55 返回值语义）：False=用户选 0 退出程序；
     True=已退出登录（冒泡给 run() 回登录入口，不退进程）。"""
-    language = config_service.portable_data_language()
+    token = _language.set(config_service.portable_data_language())
+    try:
+        return await _main_menu(client, pool)
+    finally:
+        _language.reset(token)
+
+
+async def _main_menu(client, pool):
+    language = _language.get()
 
     def tr(zh, en, ja):
         return {"zh": zh, "en": en, "ja": ja}[language]
@@ -4433,6 +4476,7 @@ async def main_menu(client, pool=None):
 
         if raw == "l":
             language = {"zh": "en", "en": "ja", "ja": "zh"}[language]
+            _language.set(language)
             continue
 
         if raw == "0":
@@ -4485,32 +4529,32 @@ def _ask_date(prompt):
             return ""
         if _parse_date(raw) is not None:
             return raw
-        print(paint(" 日期格式应为 YYYY-MM-DD", YELLOW))
+        print(paint(_tr(" 日期格式应为 YYYY-MM-DD"), YELLOW))
     return ""
 
 
 def gather_search_params():
     """交互式收集高级搜索参数（与 GUI 预览条件一一对应）。"""
     clear_screen()
-    title_bar("搜索条件")
-    params = {"query": ask("关键词（逗号分隔，词首 - 排除）")}
-    mode = ask("匹配模式 all/phrase/any/fuzzy/regex", "all").lower()
+    title_bar(_tr("搜索条件"))
+    params = {"query": ask(_tr("关键词（逗号分隔，词首 - 排除）"))}
+    mode = ask(_tr("匹配模式 all/phrase/any/fuzzy/regex"), "all").lower()
     params["mode"] = mode if mode in ("phrase", "all", "any", "fuzzy", "regex") else "all"
-    params["limit"] = ask_int("结果数量上限", 30, 1, 100000)
-    params["min_mb"] = _ask_float("只保留大于多少 MB")
-    params["max_mb"] = _ask_float("只保留小于多少 MB")
-    params["date_from"] = _ask_date("起始日期 YYYY-MM-DD")
-    params["date_to"] = _ask_date("截止日期 YYYY-MM-DD")
-    scope = ask("搜索范围 channel/comments/both", "channel").lower()
+    params["limit"] = ask_int(_tr("结果数量上限"), 30, 1, 100000)
+    params["min_mb"] = _ask_float(_tr("只保留大于多少 MB"))
+    params["max_mb"] = _ask_float(_tr("只保留小于多少 MB"))
+    params["date_from"] = _ask_date(_tr("起始日期 YYYY-MM-DD"))
+    params["date_to"] = _ask_date(_tr("截止日期 YYYY-MM-DD"))
+    scope = ask(_tr("搜索范围 channel/comments/both"), "channel").lower()
     params["scope"] = scope if scope in ("channel", "comments", "both") else "channel"
-    sort = ask("排序方式 date/size", "date").lower()
+    sort = ask(_tr("排序方式 date/size"), "date").lower()
     params["sort"] = "size" if sort == "size" else "date"
     # 深度扫描开关：仅真实交互终端（TTY）提示。管道/脚本驱动（T47/T48
     # 冻结应答序、生产 stdin 重定向）不插入额外问题——该提示位于 14 行
     # 冻结序中段（sort 与 paged_view 之间），管道下提问会吃掉后续应答
     # 造成序列错位/挂死；非 TTY 缺省 deep_scan=0（GUI/web 走参数下发）。
     if sys.stdin.isatty():
-        deep = ask("深度扫描（突破 5000 条扫描上限，大频道耗时显著变长）y/N",
+        deep = ask(_tr("深度扫描（突破 5000 条扫描上限，大频道耗时显著变长）y/N"),
                    "n").lower()
         params["deep_scan"] = 1 if deep in ("y", "yes") else 0
     else:
@@ -4617,7 +4661,7 @@ async def preview_records(client, entity, title, params, auto_all):
     interactive = ((sys.stdout.isatty() and sys.stdin.isatty())
                    or os.environ.get("TG_TUI_FORCE_INTERACTIVE") == "1")
     forced = os.environ.get("TG_TUI_FORCE_INTERACTIVE") == "1"
-    print(paint(f"\n 频道：{title}，正在搜索最多 {params['limit']} 个视频 …", DIM))
+    print(paint(_tr("\n 频道：{0}，正在搜索最多 {1} 个视频 …", title, params['limit']), DIM))
 
     stop = threading.Event()
     watch = _SearchWatch(stop)
@@ -4638,12 +4682,12 @@ async def preview_records(client, entity, title, params, auto_all):
     prev_w = 0
 
     def _progress_line(ev):
-        line = ("搜索中 ["
-                + SEARCH_PHASE_TEXT.get(ev["phase"], ev["phase"])
-                + f"] 已扫描 {ev['scanned']} · 已匹配 {ev['matched']}")
+        line = (_tr("搜索中 [")
+                + _tr(SEARCH_PHASE_TEXT.get(ev["phase"], ev["phase"]))
+                + _tr("] 已扫描 {0} · 已匹配 {1}", ev['scanned'], ev['matched']))
         if ev["earliest"]:
-            line += f" · 最早 {ev['earliest']}"
-        return line + "（q=中止）"
+            line += _tr(" · 最早 {0}", ev['earliest'])
+        return line + _tr("（q=中止）")
 
     def _clear_inline():
         nonlocal prev_w
@@ -4684,17 +4728,17 @@ async def preview_records(client, entity, title, params, auto_all):
                     partial.append(it)
                     _clear_inline()
                     m = it["msg"]
-                    mark = REF_SOURCE_MARKS.get(it.get("match_in") or "", "")
+                    mark = _tr(REF_SOURCE_MARKS.get(it.get("match_in") or "", ""))
                     print(paint("#" + str(m.id), CYAN)
                           + (paint(f" {mark}", CYAN) if mark else "")
                           + f"  {m.date:%Y-%m-%d}  {human(it['size']):>9}  "
-                          + paint(it.get("src", ""), MAGENTA) + " "
+                          + paint(_tr(it.get("src", "")), MAGENTA) + " "
                           + trunc_width(it["name"], 40))
             elif k == "done":
                 items, meta = ev["records"], ev["meta"]
     except Exception as exc:
         info = describe_exception(exc, scope="scan")
-        print(paint(f" 扫描中断：{info['message']}", YELLOW))
+        print(paint(_tr(" 扫描中断：{0}", info['message']), YELLOW))
         if partial:
             seen = set()
             items = []
@@ -4704,7 +4748,7 @@ async def preview_records(client, entity, title, params, auto_all):
                     continue
                 seen.add(key)
                 items.append(it)
-            print(paint(f" 已保留已找到的 {len(items)} 条", YELLOW))
+            print(paint(_tr(" 已保留已找到的 {0} 条", len(items)), YELLOW))
         else:
             items = []
     finally:
@@ -4712,7 +4756,7 @@ async def preview_records(client, entity, title, params, auto_all):
         _clear_inline()
 
     if stop.is_set():
-        print(paint(f" 已中止搜索，已收到 {arrived} 条", YELLOW))
+        print(paint(_tr(" 已中止搜索，已收到 {0} 条", arrived), YELLOW))
         return []
     # 文案分流判据由调用侧参数计算（内核 meta 键集合冻结不变）：
     # use_server 口径 = terms 非空且 mode 属服务端可搜（与内核同式）
@@ -4725,66 +4769,76 @@ async def preview_records(client, entity, title, params, auto_all):
     if not items:
         if meta.get("capped"):
             print(paint(
-                f" 没有找到符合条件的视频（已扫描最近 {meta.get('scan_cap')} 条消息仍触顶）",
+                _tr(" 没有找到符合条件的视频（已扫描最近 {0} 条消息仍触顶）", meta.get('scan_cap')),
                 YELLOW))
             if _use_server:
                 print(paint(
-                    " 已走服务端搜索：加词已不能扩大覆盖，可填起始日期扩大扫描范围"
-                    "，或放宽大小/日期条件", DIM))
+                    _tr(" 已走服务端搜索：加词已不能扩大覆盖，可填起始日期扩大扫描范围，或放宽大小/日期条件"), DIM))
             else:
-                print(paint(" 可改用关键词走服务端搜索，或放宽大小/日期条件", DIM))
+                print(paint(_tr(" 可改用关键词走服务端搜索，或放宽大小/日期条件"), DIM))
         else:
-            print(paint(" 没有找到符合条件的视频", YELLOW))
+            print(paint(_tr(" 没有找到符合条件的视频"), YELLOW))
         return []
     if meta.get("capped"):
-        head = (f" 本地扫描已达 {meta.get('scan_cap')} 条上限，更早的结果未覆盖："
+        head = (_tr(" 本地扫描已达 {0} 条上限，更早的结果未覆盖：", meta.get('scan_cap'))
                 if not _deep_scan else
-                f" 深度扫描已触 {meta.get('scan_cap')} 条安全上限，更早的结果未覆盖：")
+                _tr(" 深度扫描已触 {0} 条安全上限，更早的结果未覆盖：", meta.get('scan_cap')))
         if _use_server:
-            print(paint(head + "已走服务端搜索，加词已不能扩大覆盖：可填起始日期扩大扫描范围", DIM))
+            print(paint(head + _tr("已走服务端搜索，加词已不能扩大覆盖：可填起始日期扩大扫描范围"), DIM))
         elif meta.get("ref_matched") and meta.get("ref_matched") >= len(items):
             # 纯外部文本命中：关键词在引用/相册/转发原文里，服务端搜索
             # 只索引消息自身文本，加词走服务端对这类命中无效
-            print(paint(head + "命中均为外部文本（引用/相册/转发），加词走服务端搜索对这类命中无效：可填起始日期扩大扫描范围", DIM))
+            print(paint(head + _tr("命中均为外部文本（引用/相册/转发），加词走服务端搜索对这类命中无效：可填起始日期扩大扫描范围"), DIM))
         else:
-            print(paint(head + "加关键词可走服务端搜索", DIM))
+            print(paint(head + _tr("加关键词可走服务端搜索"), DIM))
     before_d = len(items)
     items = dedup_records(items)
     if len(items) < before_d:
-        print(paint(f" 同名同大小去重：{before_d} → {len(items)}（保留最新）", DIM))
+        print(paint(_tr(" 同名同大小去重：{0} → {1}（保留最新）", before_d, len(items)), DIM))
     # T47：外部文本（引用/相册/转发来源）命中汇总与补抓预算提示
     if meta.get("ref_matched"):
         print(paint(
-            f" 外部文本命中 {meta['ref_matched']} 条（引用/相册/转发；"
-            f"补抓 {meta.get('enrich_batches', 0)} 批取回 "
-            f"{meta.get('enrich_fetched', 0)} 条，"
-            f"缓存命中 {meta.get('enrich_cache_hits', 0)}）", DIM))
+            _tr(" 外部文本命中 {0} 条（引用/相册/转发；补抓 {1} 批取回 {2} 条，缓存命中 {3}）",
+                meta['ref_matched'],
+                meta.get('enrich_batches', 0),
+                meta.get('enrich_fetched', 0),
+                meta.get('enrich_cache_hits', 0)), DIM))
     if meta.get("truncated"):
         print(paint(
-            " 外部文本补抓已达批次预算上限，更早消息的引用/相册文本可能未覆盖："
-            "可填起始日期缩小扫描窗口后重试", YELLOW))
+            _tr(" 外部文本补抓已达批次预算上限，更早消息的引用/相册文本可能未覆盖：可填起始日期缩小扫描窗口后重试"), YELLOW))
     rows = []
     for it in items:
         m = it["msg"]
-        src = paint(it.get("src", ""), MAGENTA)
-        mark = REF_SOURCE_MARKS.get(it.get("match_in") or "", "")
+        src = paint(_tr(it.get("src", "")), MAGENTA)
+        mark = _tr(REF_SOURCE_MARKS.get(it.get("match_in") or "", ""))
         rows.append(
             paint("#" + str(m.id), CYAN)
             + (paint(f" {mark}", CYAN) if mark else "")
             + f"  {m.date:%Y-%m-%d}  {human(it['size']):>9}  "
             + src + " " + trunc_width(it["name"], 40)
         )
-    paged_view(f"找到 {len(items)} 个视频", rows)
+    paged_view(_tr("找到 {0} 个视频", len(items)), rows)
     if auto_all:
         return items
-    raw = ask("输入不要的编号（如 1,3,5-8，回车=全部下载）")
-    excluded = set()
-    if raw:
+    # EOF is not consent to download everything. Keep the current results
+    # available until a valid selection or an explicit cancellation.
+    while True:
         try:
+            raw = input(_tui_prompt(_tr("输入不要的编号（如 1,3,5-8，回车=全部下载，q=取消）"))).strip()
+        except EOFError:
+            return []
+        if raw.lower() == "q":
+            return []
+        if not raw:
+            return items
+        try:
+            if not all(part.strip() for part in raw.split(",")):
+                raise ValueError
             excluded = parse_excludes(raw, len(items))
-        except ValueError as e:
-            print(paint(f" {e}", RED))
-    return [it for i, it in enumerate(items, 1) if i not in excluded]
+        except ValueError:
+            print(paint(_tr("编号无效，请输入 1 至 {0} 的编号或范围，输入 q 取消", len(items)), RED))
+            continue
+        return [it for i, it in enumerate(items, 1) if i not in excluded]
 
 
 async def append_flow(client, task):
@@ -4793,14 +4847,14 @@ async def append_flow(client, task):
     added, dup = await task_application.append_from_channel(
         client, task, params, search_videos=search_videos,
         append_records=append_records)
-    print(paint(f" 已追加 {added} 个新视频（{dup} 个已在清单中）", GREEN))
+    print(paint(_tr(" 已追加 {0} 个新视频（{1} 个已在清单中）", added, dup), GREEN))
     pause()
 
 
 async def new_task_flow(client, args=None, pool=None):
     args = args or []
     channel_in = args[0] if args else ask(
-        "频道用户名（@xxx 或 t.me/xxx 链接）")
+        _tr("频道用户名（@xxx 或 t.me/xxx 链接）"))
 
     channel_name = parse_channel(channel_in)
     try:
@@ -4808,16 +4862,16 @@ async def new_task_flow(client, args=None, pool=None):
     except ValueError as e:
         info = describe_exception(e, scope="scan")
         if info["code"] == "telegram_unstable":
-            print(paint(f" 暂时无法解析频道：{info['message']}", YELLOW))
+            print(paint(_tr(" 暂时无法解析频道：{0}", info['message']), YELLOW))
         else:
             print(paint(
-                f" 找不到频道「{channel_name}」：用户名拼错或不是公开频道",
+                _tr(" 找不到频道「{0}」：用户名拼错或不是公开频道", channel_name),
                 RED))
         pause()
         return
     except Exception as e:
         info = describe_exception(e, scope="scan")
-        print(paint(f" 解析频道失败：{info['message']}", RED))
+        print(paint(_tr(" 解析频道失败：{0}", info['message']), RED))
         pause()
         return
     title = getattr(entity, "title", None) or channel_name
@@ -4840,7 +4894,7 @@ async def new_task_flow(client, args=None, pool=None):
     if not todo:
         return
 
-    parallel = ask_int("同时下载几路（1-8）", 1, 1, 8)
+    parallel = ask_int(_tr("同时下载几路（1-8）"), 1, 1, 8)
     # Record once before splitting. Each saved task must carry the same
     # preference, including the shards that the user will start later.
     pref = _choose_acct_pref(pool)
@@ -4852,16 +4906,14 @@ async def new_task_flow(client, args=None, pool=None):
         make_task_item=make_task_item, build_task_dicts=build_task_dicts,
         create_task=create_task, delete_task=delete_task)
     if len(tasks) > 1:
-        print(paint(f"\n 任务较大，已自动拆分为 {len(tasks)} 个任务"
-                    f"（每个约 200GB、不超过 999 条），先下载第 1 个，"
-                    f"其余在任务库中可随时继续。", YELLOW))
+        print(paint(_tr("\n 任务较大，已自动拆分为 {0} 个任务（每个约 200GB、不超过 999 条），先下载第 1 个，其余在任务库中可随时继续。", len(tasks)), YELLOW))
     first = tasks[0]
     result = await execute_downloads(client, first, first_todo, parallel,
                                      pool=pool,
                                      event_cb=(_tui_acct_cb()
                                                if pool is not None else None))
     if isinstance(result, dict) and result.get("status") == "error":
-        print(paint(f" 下载失败：{result.get('error', '')}", RED))
+        print(paint(_tr(" 下载失败：{0}", result.get('error', '')), RED))
     if not args:
         pause()
 
@@ -4872,7 +4924,7 @@ async def run():
     args = sys.argv[1:]
     setup_console_utf8()
     if PORTABLE_DATA_AMBIGUOUS:
-        print("发现多个已有数据目录；沿用原有优先目录，不自动合并。")
+        print(_tr("发现多个已有数据目录；沿用原有优先目录，不自动合并。"))
     ensure_dirs_and_migrate()
 
     # T51：账号池（唯一调度内核）；T55：登录入口回路——主菜单
@@ -4909,6 +4961,8 @@ async def run():
 
 
 if __name__ == "__main__":
+    if not sys.argv[1:]:
+        _language.set(config_service.portable_data_language())
     if sys.argv[1:] == ["--version"]:
         # Match the desktop health endpoint without opening a data directory
         # or entering the interactive Telegram login flow.
@@ -4919,10 +4973,10 @@ if __name__ == "__main__":
     try:
         asyncio.run(run())
     except KeyboardInterrupt:
-        print("\n已取消，已下载内容保留，重启后可在菜单中选择该任务继续")
+        print("\n" + _tr("已取消，已下载内容保留，重启后可在菜单中选择该任务继续"))
     except Exception as e:
-        print(f"\n出错：{describe_exception(e, scope='task')['message']}")
+        print("\n" + _tr("出错：{0}", describe_exception(e, scope="task")["message"]))
         try:
-            input("按回车键退出 …")
+            input(_tr("按回车键退出 …"))
         except EOFError:
             pass
