@@ -909,6 +909,14 @@ def create_app(config, *, engine, api, token="", auth=None,
             lambda m: m[1] + encoded_asset_prefix + b"/" + m[2],
             path.read_bytes(),
         )
+        # A new loopback port starts with empty browser storage. Supply only
+        # the selected built-in theme, before the document's first paint.
+        if name == "index.html" and config.desktop_mode and config.loopback:
+            prefs = getattr(api, "cfg", None)
+            mode = prefs.get("appearance", "dark") if isinstance(prefs, dict) else None
+            if mode in ("dark", "light", "liquid", "bing"):
+                body = body.replace(b'data-start-appearance=""',
+                                    b'data-start-appearance="' + mode.encode("ascii") + b'"', 1)
         return Response(body, media_type="text/html", headers={"Cache-Control": "no-store"})
 
     @app.middleware("http")

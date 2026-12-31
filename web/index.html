@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-start-appearance="">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,9 +12,12 @@
    外壳 tokens 层消费 <html data-theme>，router 启动时同源复核） */
 (function () {
   try {
-    var m = localStorage.getItem("appearance") || "dark";
-    if (m === "light")
-      document.documentElement.setAttribute("data-theme", "light");
+    var m = document.documentElement.getAttribute("data-start-appearance") ||
+            localStorage.getItem("appearance") || "dark";
+    var html = document.documentElement;
+    html.setAttribute("data-theme", m === "bing" ? "wallpaper" : m === "light" ? "light" : "dark");
+    if (html.getAttribute("data-start-appearance") === "liquid")
+      html.classList.add("liquid");
   } catch (e) {}
 })();
 </script>
