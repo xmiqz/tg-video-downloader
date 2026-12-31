@@ -1618,8 +1618,8 @@ function buildDom() {
     ]),
     dedupToolbar,
     list,
-    startStatus,
     el("div", { class: "nw-actions nw-actions--between" }, [
+      startStatus,
       el("div", {class:"nw-picker-foot-left"}, [
         el("div", { class: "nw-selact" }, [selAllBtn, clearBtn]),
       ]),

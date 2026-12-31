@@ -1075,7 +1075,7 @@
 .nw-picker .nw-actions .nw-selact {gap:5px;margin:0}
 .nw-picker .nw-actions .u-btn {font-size:.83rem;padding:6px 10px;min-height:39px}
 .nw-picker .nw-save-actions {margin-inline-start:auto}
-.nw-picker .nw-start-status {padding:4px 12px;margin:0}
+.nw-picker .nw-start-status {flex:0 0 100%;min-width:0;box-sizing:border-box;padding:4px 12px;margin:0}
 @media (max-width:767px) {
   .nw-picker-page .nw-picker {border-radius:15px}
   .nw-picker .nw-picker-head {padding:8px 9px 4px}
@@ -1113,6 +1113,8 @@
   .nw-picker .nw-picker-kicker {display:none}
   .nw-picker .nw-start-status {font-size:.78rem;line-height:1.3;overflow-wrap:anywhere}
   .nw-picker .nw-list {min-height:80px}
+  /* Keep a complete editable row between the sticky header and footer. */
+  .nw-picker:has(.nw-dedup-naming-shell.is-open) .nw-list {min-height:150px}
   .nw-picker .nw-rename:not(:empty) {
     display:grid;
     grid-template-columns:auto minmax(0,1fr) minmax(0,auto);
