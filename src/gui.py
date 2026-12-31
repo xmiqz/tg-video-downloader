@@ -2943,6 +2943,7 @@ class Api:
             return {"ok": False}
 
 
+_frame_compare = None
 if sys.platform == "win32":
     from ctypes import wintypes
 
@@ -2973,6 +2974,14 @@ if sys.platform == "win32":
     # violation（取光组件偶发初始化失败、液态玻璃“时有时无”的根因）。
     _u32 = ctypes.windll.user32
     _magf = ctypes.windll.magnification
+    # Compare under the same lock as the copy. The source is valid only
+    # during the capture callback. No additional full-screen buffer is kept.
+    try:
+        _frame_compare = ctypes.CDLL("msvcrt").memcmp
+        _frame_compare.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+        _frame_compare.restype = ctypes.c_int
+    except (AttributeError, OSError):
+        _frame_compare = None
     _EnumProcT = ctypes.WINFUNCTYPE(
         wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -3041,6 +3050,7 @@ class AmbientCapture:
         self._frame = None           # (w, h, buffer BGRA)
         self._buf = None             # 复用的全屏缓冲，避免每帧分配大块
         self.version = 0
+        self._content_version = 0
         self._cache_key = None
         self._render_lock = threading.Lock()  # RPC and push share one completed image
         self._cached_url = None
@@ -3127,7 +3137,15 @@ class AmbientCapture:
             if src and hdr.stride and hdr.width and hdr.height:
                 w, h, st = int(hdr.width), int(hdr.height), int(hdr.stride)
                 row, need = w * 4, w * 4 * h
+                if st < row:
+                    return True
                 with self._lock:
+                    if (st == row and self._frame is not None
+                            and self._frame[:2] == (w, h)
+                            and _frame_compare is not None
+                            and _frame_compare(self._buf, src, need) == 0):
+                        self.version += 1
+                        return True
                     if self._buf is None or len(self._buf) < need:
                         self._buf = ctypes.create_string_buffer(need)
                     buf = self._buf
@@ -3140,6 +3158,7 @@ class AmbientCapture:
                             ctypes.memmove(addr + yy * row, src + yy * st, row)
                     self._frame = (w, h, buf)
                     self.version += 1
+                    self._content_version = self.version
         except Exception:
             pass
         return True
@@ -3179,7 +3198,7 @@ class AmbientCapture:
                 # 拉伸 6 倍造成的缩略图/马赛克感；上下限兼容低 DPI 窗口。
                 rw = rect[2]
                 out_w = max(640, min(1600, round(rw * 0.5)))
-            key = (ver, rect, out_w, quality)
+            key = (self._content_version, rect, out_w, quality)
             if key == self._cache_key:
                 return False, self._cached_url, ver, self._cache_lum
             x, y, w, h = rect
