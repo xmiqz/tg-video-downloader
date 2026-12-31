@@ -152,8 +152,12 @@ def _container(av, file, size, copy, cancel, deadline):
     else:
         raise MediaError("media_format")
     budget = 32 * 1024**2 + (size * 2 if copy else 0)
+    # MP4 files can store the audio and video in separate regions. Large
+    # read-ahead on every track switch can exhaust the bounded input halfway
+    # through a valid copy. Keep the same byte budget and limit read-ahead.
     return av.open(
         _Input(file, budget, cancel, deadline), mode="r", format=fmt,
+        buffer_size=2048 if copy and fmt == "mov" else 32768,
         container_options=options, io_open=_deny_external, timeout=5,
         options={"max_pixels": str(MAX_PIXELS), "threads": "2"})
 
@@ -253,6 +257,8 @@ def _interpolate(av, source, video, output, cancel, deadline):
             out_ctx.sample_aspect_ratio = video.sample_aspect_ratio
         audio = {s.index: result.add_stream_from_template(s) for s in source.streams.audio}
 
+        first_audio = set(audio)
+
         def drain(frame):
             nonlocal encoded
             input_node.push(frame)
@@ -287,7 +293,19 @@ def _interpolate(av, source, video, output, cancel, deadline):
                     last_pts = frame.pts
                     drain(frame)
             elif packet.stream.index in audio and packet.dts is not None:
-                packet.stream = audio[packet.stream.index]
+                index = packet.stream.index
+                if index in first_audio:
+                    first_audio.remove(index)
+                    # Some MP4s shift only the first AAC PTS within its own
+                    # packet. Remuxing that offset creates an edit list which
+                    # trims decoded samples. Preserve real delays and pre-roll.
+                    if (source.format.name.split(",")[0] == "mov"
+                            and packet.stream.codec_context.name == "aac"
+                            and packet.dts == packet.stream.start_time
+                            and packet.pts is not None and packet.duration
+                            and 0 < packet.pts - packet.dts < packet.duration):
+                        packet.pts = packet.dts
+                packet.stream = audio[index]
                 if frame_count:
                     result.mux(packet)
                 else:
