@@ -622,31 +622,9 @@ export async function boot() {
   const doc = document;
   const win = window;
 
-  // Resolve stylesheet URLs alongside this module so the release namespace
-  // is retained when the app runs over HTTP (and previews still work).
-  ["login", "new", "active", "tasks", "settings", "editor", "xian", "stage"].forEach(function (n) {
-    const l = doc.createElement("link");
-    l.rel = "stylesheet";
-    l.href = new URL("../css/views/" + n + ".css", import.meta.url).href;
-    doc.head.appendChild(l);
-  });
-  // T10 组件库样式（t8_contract.md §7 R4-① 预授权的同型引导；随新壳
-  // 引导装载）
-  const uiCss = doc.createElement("link");
-  uiCss.rel = "stylesheet";
-  uiCss.href = new URL("../css/ui.css", import.meta.url).href;
-  doc.head.appendChild(uiCss);
-  // TVG Glass System: unified nav/panel/overlay/inset material. Loaded after
-  // the dynamic view styles so component geometry remains unchanged.
-  const glassSystem = doc.createElement("link");
-  glassSystem.rel = "stylesheet";
-  glassSystem.href = new URL("../css/glass-system.css", import.meta.url).href;
-  doc.head.appendChild(glassSystem);
-
   // —— 视觉底层三件套（对齐 2.1 旧壳 style.css:49-126）——
   // #sh-backdrop（液态玻璃背景图层）/ .sh-ambient（静态暗亮光斑）/
-  // #sh-frost（霜层面）；样式在 shell.css §0b。层元素由本壳自建（index.html
-  // 零改动，WC-4a 冻结保持绿）。
+  // #sh-frost（霜层面）；样式在 shell.css §0b。层元素由本壳自建。
   const backdropEl = doc.createElement("div");
   backdropEl.id = "sh-backdrop";
   const ambientEl = doc.createElement("div");
