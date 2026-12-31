@@ -3012,6 +3012,8 @@ if sys.platform == "win32":
     _u32.UpdateWindow.restype = wintypes.BOOL
     _u32.IsIconic.argtypes = [wintypes.HWND]
     _u32.IsIconic.restype = wintypes.BOOL
+    _u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    _u32.IsWindowVisible.restype = wintypes.BOOL
 
     _magf.MagInitialize.restype = wintypes.BOOL
     _magf.MagSetWindowFilterList.argtypes = [
@@ -3045,7 +3047,8 @@ class AmbientCapture:
         self._buf = None             # 复用的全屏缓冲，避免每帧分配大块
         self.version = 0
         self._cache_key = None
-        self._prev_bytes = None       # 上一次 JPEG 字节，用于内容去重
+        self._render_lock = threading.Lock()  # RPC and push share one completed image
+        self._cached_url = None
         self._cache_lum = None
 
     def _main_rect(self):
@@ -3159,6 +3162,16 @@ class AmbientCapture:
         """按主窗当前屏幕位置，从最新全屏帧裁剪背后区域，降采样并烘焙
         模糊，编码为 JPEG data URL。
         返回 (是否有变化, url或None, 版本号, 感知亮度)。可从任意线程调用。"""
+        with self._render_lock:
+            changed, url, version, lum = self._render_frame(out_w, quality)
+            return changed, url if changed else None, version, lum
+
+    def frame_for_push(self):
+        # A fresh document needs a complete image even if an RPC already read it.
+        with self._render_lock:
+            return self._render_frame(None, 82)[1:]
+
+    def _render_frame(self, out_w, quality):
         rect = self._main_rect()
         with self._lock:
             if self._frame is None:
@@ -3173,7 +3186,7 @@ class AmbientCapture:
                 out_w = max(640, min(1600, round(rw * 0.5)))
             key = (ver, rect, out_w, quality)
             if key == self._cache_key:
-                return False, None, ver, self._cache_lum
+                return False, self._cached_url, ver, self._cache_lum
             x, y, w, h = rect
             x0, y0 = max(0, x), max(0, y)
             x1, y1 = min(fw, x + w), min(fh, y + h)
@@ -3222,19 +3235,16 @@ class AmbientCapture:
         tint = tint.resize((cw, ch), Image.BILINEAR)
         baked = Image.blend(baked, tint, 0.10)
         lum = round(float(ImageStat.Stat(baked.convert("L")).mean[0]), 1)
-        self._cache_lum = lum
         bio = io.BytesIO()
         baked.save(bio, format="JPEG", quality=quality)
-        data = bio.getvalue()
-        if data == self._prev_bytes:
-            # 裁剪内容真正未变，不重复推送（静止画面零 JS 通信）
-            self._cache_key = key
-            return False, None, ver, lum
-        self._prev_bytes = data
         url = ("data:image/jpeg;base64,"
-               + base64.b64encode(data).decode("ascii"))
+               + base64.b64encode(bio.getvalue()).decode("ascii"))
+        changed = url != self._cached_url or lum != self._cache_lum
+        if changed:
+            self._cached_url = url
+        self._cache_lum = lum
         self._cache_key = key
-        return True, url, ver, lum
+        return changed, self._cached_url, ver, lum
 
 
 def _dpi_scale():
@@ -3277,12 +3287,15 @@ class _BackdropDriver:
         self.host_app = host_app
         self.hwnd = hwnd
         self.user32 = user32
-        self.last_ver = 0
-        self.n = 0
+        self._epoch = 0
+        self._resume_after = 0
         self.mode = "dark"
 
     def set_mode(self, mode):
         """UI 线程调用：进入液态玻璃才创建放大镜并启动泵，其余模式停止。"""
+        if mode != self.mode:
+            self._resume_after = self.cap.version if self.cap else 0
+            self._epoch += 1
         self.mode = mode
         # T19c：沉浸式标题栏随外观联动（light=浅色 caption，
         # dark/liquid=深色 caption + Mica）；失败不阻塞外观切换
@@ -3304,12 +3317,19 @@ class _BackdropDriver:
         elif self.timer is not None:
             self.timer.stop()
 
+    def _visible(self):
+        return (self.user32.IsWindowVisible(self.hwnd)
+                and not self.user32.IsIconic(self.hwnd))
+
     def on_pump(self):
         # 必须在 UI 线程：同步驱动放大镜更新最新帧
         try:
-            # 主窗最小化时不采样（保留最后一帧背景，零开销）
-            if self.cap is not None and not self.user32.IsIconic(self.hwnd):
-                self.cap.pump()
+            if self.cap is None or self.mode != "liquid":
+                return
+            if not self._visible():
+                self._resume_after = self.cap.version
+                return
+            self.cap.pump()
         except Exception as ex:
             print("[GUI] pump 失败：", ex)
 
@@ -3322,40 +3342,36 @@ class _BackdropDriver:
     # own.
     BACKDROP_REPUSH_SECS = 2.0
 
+    def _push_frame(self, sent):
+        cap, epoch = self.cap, self._epoch
+        if cap is None or self.mode != "liquid":
+            return None
+        if not self._visible():
+            self._resume_after = cap.version
+            return None
+        if cap.version <= self._resume_after:
+            return None
+        url, version, lum = cap.frame_for_push()
+        # The user may have left and reentered liquid while encoding.
+        if (not url or version <= self._resume_after or epoch != self._epoch
+                or self.mode != "liquid" or not self._visible()):
+            return None
+        now = time.monotonic()
+        if (sent and sent[:3] == (epoch, url, lum)
+                and now - sent[3] < self.BACKDROP_REPUSH_SECS):
+            return sent
+        self.api.push_event("_setBackdrop", [url, lum])
+        return epoch, url, lum, now
+
     def push_loop(self):
-        # 后台线程：编码并经 main 注入的推送句柄发出事件（不直接触碰页面）
-        last = 0
-        last_url = None
-        last_lum = None
-        last_push = 0.0
+        sent = None
         while True:
-            time.sleep(0.2)              # 5fps 推送；环境光变化缓慢，足够流畅，
-                                        # 静止画面字节去重零通信
+            time.sleep(self.PUMP_MS / 1000)
             try:
-                # A stopped timer does not stop this already-running thread.
-                # Without the mode gate it kept re-pushing the last liquid
-                # frame every 2s after the user switched to Bing wallpaper.
-                if self.cap is None or self.mode != "liquid":
-                    last_url = None
-                    last_lum = None
-                    last_push = 0.0
+                if self.mode != "liquid":
+                    sent = None
                     continue
-                if self.cap.version != last:
-                    changed, url, ver, lum = self.cap.render_jpeg()
-                    if changed and url:
-                        self.api.push_event("_setBackdrop", [url, lum])
-                        last_url = url
-                        last_lum = lum
-                        last_push = time.monotonic()
-                    last = ver
-                    continue
-                # Static scene: heartbeat re-push so a reloaded document gets
-                # its backdrop back without waiting for motion.
-                now = time.monotonic()
-                if (last_url is not None
-                        and now - last_push >= self.BACKDROP_REPUSH_SECS):
-                    self.api.push_event("_setBackdrop", [last_url, last_lum])
-                    last_push = now
+                sent = self._push_frame(sent)
             except Exception as ex:
                 print("[GUI] 背景推送失败：", ex)
                 time.sleep(0.5)
