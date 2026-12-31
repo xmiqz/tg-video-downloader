@@ -1165,13 +1165,13 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--color-surface-raise);
+    background: var(--raw-solid, Canvas);
   }
   .nw-picker > .nw-actions {
     position:sticky;
     bottom:0;
     z-index:2;
-    background:var(--color-surface-raise);
+    background:var(--raw-solid, Canvas);
   }
   .nw-picker-page .nw-picker {scroll-padding-top:54px;scroll-padding-bottom:104px}
   .nw-picker .nw-list {overscroll-behavior:auto}
