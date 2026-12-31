@@ -196,13 +196,20 @@ export function createSegmented(items, opts) {
       const on = active !== null && btns[i].dataset.value === active;
       btns[i].classList.toggle("is-active", on);
       btns[i].setAttribute("aria-selected", on ? "true" : "false");
+      btns[i].tabIndex = on || (active === null && i === 0) ? 0 : -1;
     }
     syncThumb();
   }
 
   function nav(delta) {
     const idx = nextSegmentIndex(list.length, indexOf(current), delta);
-    if (list.length) api.set(list[idx].value, { byUser: true, byKey: true });
+    if (!list.length) return;
+    const from = doc.activeElement;
+    api.set(list[idx].value, { byUser: true, byKey: true });
+    // onChange may have closed this view or handed focus to a different field.
+    if (!disposed && doc.activeElement === from && btns.includes(from)) {
+      btns[indexOf(current)].focus();
+    }
   }
 
   function indexOf(v) {
@@ -212,9 +219,11 @@ export function createSegmented(items, opts) {
   }
 
   root.addEventListener("keydown", function (e) {
-    if (disposed) return;
+    if (disposed || e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return;
     if (e.key === "ArrowLeft") { e.preventDefault(); nav(-1); }
     else if (e.key === "ArrowRight") { e.preventDefault(); nav(1); }
+    else if (e.key === "Home") { e.preventDefault(); nav(-list.length); }
+    else if (e.key === "End") { e.preventDefault(); nav(list.length); }
   });
 
   const api = {
