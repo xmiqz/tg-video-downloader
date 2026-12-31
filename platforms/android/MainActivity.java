@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private SharedPreferences prefs;
     private WebView browser;
+    private DocumentSave documentSave;
     private EditText field;
     private TextView notice;
     private CheckBox https;
@@ -429,8 +430,12 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
+        DocumentSave save = new DocumentSave(this, browser, origin);
+        documentSave = save;
+        browser.setDownloadListener((url, agent, disposition, mime, length) -> save.start(url));
         browser.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                save.finish(0);
                 // Main-frame redirects may bypass shouldInterceptRequest.
                 if (view == browser && !origin.allows(url)) {
                     view.stopLoading();
@@ -537,7 +542,18 @@ public final class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == DocumentSave.REQUEST && documentSave != null) {
+            documentSave.selected(result, data);
+        }
+    }
+
     private void destroyBrowser() {
+        if (documentSave != null) {
+            documentSave.close();
+            documentSave = null;
+        }
         if (browser == null) return;
         WebView old = browser;
         browser = null;

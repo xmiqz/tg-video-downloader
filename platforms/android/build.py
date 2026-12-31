@@ -39,7 +39,7 @@ def stage(head, root):
             if not item.isfile() or not item.name.startswith(TARGET + "/"):
                 continue
             relative = item.name[len(TARGET) + 1:]
-            if relative in ("AndroidManifest.xml", "MainActivity.java", "ServerOrigin.java") or (
+            if relative in ("AndroidManifest.xml", "MainActivity.java", "ServerOrigin.java", "DocumentSave.java") or (
                     relative.startswith("res/") and relative.endswith(".xml")):
                 dest = root / relative
                 dest.parent.mkdir(parents=True, exist_ok=True)

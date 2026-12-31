@@ -21,4 +21,6 @@
     <string name="cancel">キャンセル</string>
     <string name="back">戻る</string>
     <string name="abort">接続をキャンセル</string>
+    <string name="save_success">ファイルを保存しました</string>
+    <string name="save_error">保存できません。空き容量と保存先を確認して再試行してください。</string>
 </resources>

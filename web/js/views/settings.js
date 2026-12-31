@@ -747,7 +747,7 @@ function buildDom() {
   const smbHost = el("input", {
     id: "st-smb-host", class: "u-input st-smb-input",
     type: "text", maxlength: "253", autocomplete: "off",
-    spellcheck: "false", placeholder: "nas.local / 192.168.1.10",
+    spellcheck: "false", placeholder: "nas.local / 192.0.2.10",
     "aria-describedby": "st-smb-direct-note",
   });
   const smbPath = el("input", {

@@ -8,6 +8,8 @@
 
 本地播放文件必须属于现有任务。半成品和 SMB 直写目标不参与本地解码。支持识别 MP4、MOV、Matroska、WebM 和 AVI，读取上限为 4096 × 2304 的像素总数。补帧限单路偶数尺寸的 8 位 4:2:0 视频，音轨限 AAC 或 MP3，可无声。含额外视频、封面流、字幕或附件时不生成副本。源文件上限为 4 GiB、15 分钟、30 fps 和 2,211,840 像素。一次处理一条，最长 10 分钟，输出上限为 256 MiB。文件发生变化时，请重新打开媒体信息。
 
+Android 上，选择另存补帧副本或导出任务后，在系统文件选择器中确认保存位置和名称。保存完成前请保持页面打开。取消选择不会保存文件。部分电视设备没有文件选择器，可改用浏览器连接同一服务保存。
+
 ## English
 
 Select the frame or information button next to a filename in Downloads, task details or the task editor. The panel shows codec, dimensions, container, frame rate, duration, audio tracks, size and bit rate. Completed local videos load a decoded frame when visible. For pending items, request a Telegram thumbnail manually. A valid original preview, current session and available static thumbnail are required.
@@ -16,6 +18,8 @@ Select **Create interpolated copy** to blend adjacent frames at twice the frame 
 
 Only registered local videos are eligible. Partial downloads and direct SMB destinations are excluded. MP4, MOV, Matroska, WebM and AVI inspection supports up to 4096 × 2304 pixels in total. Interpolation requires a single even-sized 8-bit 4:2:0 video with AAC, MP3 or no audio. Extra video, artwork streams, subtitles and attachments prevent export. Input limits are 4 GiB, 15 minutes, 30 fps and 2,211,840 pixels. The device handles one copy at a time, with a 10-minute processing limit and 256 MiB output limit. Reopen the panel if the file changes.
 
+On Android, choose the destination and name in the system document picker when saving an interpolated copy or exporting tasks. Keep the page open until saving finishes. Cancelling the picker saves nothing. If a TV has no document picker, connect to the same service in a browser to save the file.
+
 ## 日本語
 
 ダウンロード一覧、タスク詳細、タスク編集画面でファイル名の横の画像または情報ボタンを選ぶと、コーデック、画面サイズ、コンテナ、フレームレート、再生時間、音声、容量、ビットレートを確認できます。保存済みのローカル動画は画面に表示されたときに実際のフレームを読み込みます。未完了の項目では Telegram のサムネイルを手動で取得できます。タスク作成時のプレビューと現在のセッションが有効で、静止画がある場合に限ります。
@@ -23,3 +27,5 @@ Only registered local videos are eligible. Partial downloads and direct SMB dest
 **補間したコピーを作成** を選ぶと、サービスを実行している機器で隣接するフレームを合成し、フレームレートを2倍にします。再生時間と対応する音声は維持されます。**コピーを保存** で別の H.264 MP4 を保存できます。Linux と macOS のデスクトップ版では、生成されたコピーは5分間保持されます。その間に保存すると `~/Downloads/TVD/` に書き込まれ、ファイル名が表示されます。書き込み中の競合、空き容量不足、権限の問題が解消したら、当初の5分以内に保存を再試行できます。画面を閉じたり再読み込みすると未保存のコピーは破棄されます。保存を開始していた場合は、再度作成する前に保存先を確認してください。処理中は中止できます。保存前に画面を閉じるとコピーは破棄されます。保存したコピーは利用者が管理します。元のファイルとタスクの状態は変わりません。
 
 登録済みのローカル動画が対象です。未完了ファイルと SMB 直接保存先は対象外です。MP4、MOV、Matroska、WebM、AVI を認識し、読み込みは合計 4096 × 2304 画素までです。補間対象は縦横が偶数の 8 ビット 4:2:0 映像1本で、音声は AAC、MP3 または無音に対応します。追加の映像、カバー画像ストリーム、字幕、添付ファイルがある場合は書き出せません。入力上限は 4 GiB、15 分、30 fps、2,211,840 画素です。同時に1件を処理し、処理時間は10分、出力は 256 MiB までです。ファイルが変わった場合はメディア情報を開き直してください。
+
+Android で補間コピーを保存したりタスクを書き出したりするときは、システムのファイル選択画面で保存先と名前を指定します。完了までページを開いたままにしてください。選択をキャンセルするとファイルは保存されません。選択画面のないテレビでは、ブラウザーから同じサービスに接続して保存できます。

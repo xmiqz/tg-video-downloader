@@ -21,4 +21,6 @@
     <string name="cancel">Cancel</string>
     <string name="back">Back</string>
     <string name="abort">Cancel connection</string>
+    <string name="save_success">File saved</string>
+    <string name="save_error">Could not save. Check available space and the destination, then retry.</string>
 </resources>
