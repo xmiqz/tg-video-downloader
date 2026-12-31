@@ -529,6 +529,9 @@ export function onLanguageChange() {
   const language = activeLanguage();
   if (renderedLanguage === language) return;
   renderedLanguage = language;
+  if (refs.errBox.firstChild === refs.channelNotice) {
+    refs.channelNotice.data = missingChannelText();
+  }
   refs.advHint.textContent = newViewText("advancedHint", language);
   refs.durationLabel.textContent = newViewText("durationLabel", language);
   updateCustomSaveCopy();
@@ -1216,9 +1219,11 @@ function buildDom() {
   ]);
 
   const errBox = el("p", { class: "nw-err", role: "alert" });
+  // Own only the local validation notice. A later service error replaces
+  // this text node, even when the translated words happen to be identical.
+  const channelNotice = document.createTextNode("");
   channel.addEventListener("input", function (event) {
-    if (!event.isComposing && errBox.textContent && channel.value.trim() &&
-        errBox.textContent === missingChannelText()) {
+    if (!event.isComposing && errBox.firstChild === channelNotice && channel.value.trim()) {
       errBox.textContent = "";
     }
   });
@@ -1633,7 +1638,7 @@ function buildDom() {
     advBtn: advBtn, advPanel: advPanel,
     advHint: advBtn.querySelector(".nw-hint"),
     durationLabel: advPanel.querySelector(".nw-field--duration .nw-label"),
-    searchBtn: searchBtn, errBox: errBox, noteBox: noteBox,
+    searchBtn: searchBtn, errBox: errBox, channelNotice, noteBox: noteBox,
     keep, resume, forget, resumeHint, draftOffer,
     modeSeg: modeSeg, scopeSeg: scopeSeg, sortSeg: sortSeg,
     progWrap: progWrap, prog: prog, cancelBtn: cancelBtn,
@@ -1989,7 +1994,11 @@ async function doPreview(savedChoices = null) {
     dateFrom: refs.dateFrom.value, dateTo: refs.dateTo.value,
     minDuration: refs.minDuration.value, maxDuration: refs.maxDuration.value,
   });
-  if (!r0.ok) { refs.errBox.textContent = r0.error; return; } // app.js:747
+  if (!r0.ok) {
+    refs.channelNotice.data = r0.error;
+    refs.errBox.replaceChildren(refs.channelNotice);
+    return;
+  }
   r0.params = mergeScanParams(r0.params, scanFlow);
   // 2.3 FIX5K P1：deep_scan 扩展键——S1 契约 params 恰 10 键冻结面不动
   // （run_seams S1-8），收集后按 T52 扩展键模式并入下发参数
