@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from tvd_config import application_directory, portable_data_directory, portable_data_language
-from tvd_control import ControlError, ControlPlane
+from tvd_control import ControlError, ControlPlane, ITEM_STATUSES
 
 
 class Parser(argparse.ArgumentParser):
@@ -35,6 +35,13 @@ def _parser():
     tasks.add_argument("--cursor")
     tasks.add_argument("--limit", default=50, type=int)
     commands.add_parser("show", help="Read one task and its revision").add_argument("task_id")
+    items = commands.add_parser("items", allow_abbrev=False,
+                                help="Read item positions, statuses and sizes for one task revision")
+    items.add_argument("task_id")
+    items.add_argument("--if-revision", required=True, help="Revision from show or list")
+    items.add_argument("--status", choices=ITEM_STATUSES)
+    items.add_argument("--after", type=int, default=0, help="Previous page's last manifest position")
+    items.add_argument("--limit", type=int, default=50)
     changes = commands.add_parser("changes", help="Replay journal entries after a cursor")
     changes.add_argument("cursor")
     changes.add_argument("--limit", default=50, type=int)
@@ -103,6 +110,9 @@ def execute(plane, options):
         return plane.snapshot(after=options.after, cursor=options.cursor, limit=options.limit)
     if cmd == "show":
         return plane.show(options.task_id)
+    if cmd == "items":
+        return plane.items(options.task_id, options.if_revision, status=options.status,
+                           after=options.after, limit=options.limit)
     if cmd == "changes":
         return plane.changes(options.cursor, limit=options.limit)
     if cmd == "pending":
@@ -121,6 +131,37 @@ def execute(plane, options):
             receipt = plane.request(options.request_id)
         return _wait(plane, receipt, options.wait)
     return plane.request(options.request_id, action=cmd)
+
+
+def _item_pages(plane, task, tr, status):
+    filters = [None, *status]
+    labels = [tr("全部", "All", "すべて"), *status.values()]
+    selected = 0
+    pages = [0]
+    while True:
+        page = plane.items(task["id"], task["revision"], status=filters[selected],
+                           after=pages[-1], limit=9)
+        print(task["id"], "·", tr("条目", "Items", "項目"), "·", labels[selected])
+        if not page["items"]:
+            print(tr("没有符合条件的条目", "No matching items", "該当する項目はありません"))
+        for row in page["items"]:
+            print(f'#{row["position"]}', status[row["status"]], f'{row["size"]:,} B')
+        for start in (0, 4):
+            print("  ".join(f"{n} {labels[n]}" for n in range(start, start + 4)))
+        raw = input(tr("数字筛选  n 下一页  p 上一页  q 返回 > ",
+                       "Filter by number  n Next  p Previous  q Back > ",
+                       "番号で絞り込み  n 次へ  p 前へ  q 戻る > ")).strip().lower()
+        if raw in ("q", ""):
+            return
+        if raw == "n" and page["after"] is not None:
+            pages.append(page["after"])
+        elif raw == "p" and len(pages) > 1:
+            pages.pop()
+        elif len(raw) == 1 and raw.isascii() and raw.isdigit() and int(raw) < len(labels):
+            selected = int(raw)
+            pages = [0]
+        else:
+            print(tr("没有可切换的页面或筛选项", "No such page or filter", "そのページまたは条件はありません"))
 
 
 def dashboard(plane, *, language=None):
@@ -150,6 +191,9 @@ def dashboard(plane, *, language=None):
     }
     reasons = {
         "revision_conflict": tr("内容已变更，请刷新", "Data changed. Refresh first.", "更新してからやり直してください"),
+        "task_not_found": tr("任务不存在", "Task not found", "タスクが見つかりません"),
+        "snapshot_required": tr("请先刷新清单", "Refresh the task list", "一覧を更新してください"),
+        "unsafe_path": tr("无法安全访问任务", "Cannot safely read task", "タスクを安全に読み込めません"),
         "parse_error": tr("无法读取清单", "Cannot read manifest", "一覧を読み込めません"),
         "invalid_shape": tr("清单格式错误", "Invalid manifest format", "一覧の形式が無効です"),
         "id_mismatch": tr("任务编号不匹配", "Task ID mismatch", "タスク ID が一致しません"),
@@ -201,6 +245,9 @@ def dashboard(plane, *, language=None):
             print(f'[{n}] {task["id"]}  {task["completed"]}/{task["total"]}',
                   tr("失败", "Failed", "失敗"), task["counts"].get("failed", 0),
                   "·", "SMB" if task["destination"] == "smb" else tr("本地", "Local", "ローカル"))
+        if page["tasks"]:
+            print(tr("输入 i 加编号查看条目，如 i1", "Type i plus a number for items, e.g. i1",
+                     "i と番号で項目を表示（例 i1）"))
         raw = input(tr("编号  n 下一页  r 刷新  p 设置  q 退出 > ",
                        "Number  n Next  r Refresh  p Settings  q Quit > ",
                        "番号  n 次へ  r 更新  p 設定  q 終了 > ")).strip().lower()
@@ -208,6 +255,18 @@ def dashboard(plane, *, language=None):
             return
         if raw == "n" and page["after"]:
             after, cursor = page["after"], page["cursor"]
+            continue
+        if len(raw) == 2 and raw[0] == "i" and raw[1] in "123456789":
+            index = int(raw[1]) - 1
+            if index < len(page["tasks"]) and page["tasks"][index]["valid"]:
+                try:
+                    _item_pages(plane, page["tasks"][index], tr, status)
+                except ControlError as exc:
+                    print(tr("无法显示条目", "Cannot show items", "項目を表示できません"),
+                          reasons.get(str(exc), fallback))
+                    after, cursor = "", None
+            else:
+                print(tr("请选择有效任务", "Choose a valid task", "有効なタスクを選択してください"))
             continue
         after, cursor = "", None
         try:

@@ -20,10 +20,12 @@ from pathlib import Path
 
 import taskport
 import tvd_storage
+from tvd_models import ItemStatus
 
 SCHEMA = 2
 APPLICATION_ID = 0x54564443  # TVDC
 MAX_PAGE = 200
+ITEM_STATUSES = tuple(status.value for status in ItemStatus)
 MAX_QUEUED = 32
 TASK_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 KEY = re.compile(r"[0-9a-f]{32}")
@@ -107,8 +109,9 @@ class ControlPlane:
             raise ValueError("invalid retention")
 
     @contextmanager
-    def _transaction(self, *, deferred=False):
-        self.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    def _transaction(self, *, deferred=False, readonly=False):
+        if not readonly:
+            self.db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _unlinked(self.db.parent, directory=True)
         info = _unlinked(self.db)
         for suffix in ("-journal", "-wal", "-shm"):
@@ -117,8 +120,14 @@ class ControlPlane:
         # versa. Give only initialization more time than a normal transaction.
         # SQLite waits for the same lock. Never replay a submitted operation.
         bootstrap = not info or info.st_size == 0
-        db = sqlite3.connect(self.db, isolation_level=None,
-                             timeout=BOOTSTRAP_SECONDS if bootstrap else BUSY_SECONDS)
+        if readonly:
+            if bootstrap:
+                raise ControlError("snapshot_required")
+            db = sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True,
+                                 isolation_level=None, timeout=BUSY_SECONDS)
+        else:
+            db = sqlite3.connect(self.db, isolation_level=None,
+                                 timeout=BOOTSTRAP_SECONDS if bootstrap else BUSY_SECONDS)
         db.row_factory = sqlite3.Row
         try:
             def header():
@@ -126,8 +135,10 @@ class ControlPlane:
                         db.execute("PRAGMA user_version").fetchone()[0])
 
             db.execute("PRAGMA trusted_schema=OFF")
-            db.execute("BEGIN DEFERRED" if deferred else "BEGIN IMMEDIATE")
+            db.execute("BEGIN DEFERRED" if deferred or readonly else "BEGIN IMMEDIATE")
             app, version = header()
+            if readonly and (app, version) != (APPLICATION_ID, SCHEMA):
+                raise ControlError("unsupported_index")
             if deferred and (app, version) in ((0, 0), (APPLICATION_ID, 1)):
                 # Initial creation/migration still requires a serialized writer.
                 # Another process could initialize the database while we wait.
@@ -280,6 +291,54 @@ class ControlPlane:
     def show(self, task_id):
         with self._transaction() as db:
             return self._task(db, _check(task_id))
+
+    def items(self, task_id, expected, *, status=None, after=0, limit=50):
+        """A bounded, metadata-only page from one validated manifest revision.
+
+        Never enqueue, repair, index or migrate on this read. The task revision
+        binds both the index epoch and the digest of the original JSON bytes.
+        Positions are one-based, in manifest order, before status filtering.
+        """
+        _check(task_id)
+        _check(expected, CURSOR)
+        _page_size(limit)
+        if type(after) is not int or after < 0:
+            raise ControlError("invalid_argument")
+        if status is not None and (type(status) is not str or status not in ITEM_STATUSES):
+            raise ControlError("invalid_argument")
+        with self._transaction(readonly=True) as db:
+            row = db.execute("SELECT revision,digest FROM task_index WHERE task_id=?",
+                             (task_id,)).fetchone()
+            if row is None:
+                raise ControlError("task_not_found")
+            if expected != f'{self._epoch(db)}:{row["revision"]}':
+                raise ControlError("revision_conflict")
+            if not isinstance(row["digest"], str) or not row["digest"].startswith("valid:"):
+                raise ControlError("invalid_task")
+            path = self.tasks / (task_id + ".json")
+            if not _unlinked(self.tasks, directory=True) or not _unlinked(path):
+                raise ControlError("task_not_found")
+            task, _, _, raw = tvd_storage._read_task_payload(
+                path, task_id, schema_version=self.schema_version)
+            if task is None or "valid:" + hashlib.sha256(raw).hexdigest() != row["digest"]:
+                raise ControlError("revision_conflict")
+
+        records = task["items"]
+        if after > len(records):
+            raise ControlError("invalid_argument")
+        result = []
+        next_after = None
+        for index in range(after, len(records)):
+            item = records[index]
+            if status is not None and item["status"] != status:
+                continue
+            if len(result) == limit:
+                next_after = result[-1]["position"]
+                break
+            # Never project the original item, name, source, IDs or diagnostics.
+            result.append({"position": index + 1, "status": item["status"], "size": item["size"]})
+        return {"id": task_id, "revision": expected, "status": status,
+                "items": result, "after": next_after}
 
     def snapshot(self, *, limit=50, after="", cursor=None):
         _page_size(limit)

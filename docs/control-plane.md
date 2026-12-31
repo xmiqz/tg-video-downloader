@@ -27,6 +27,7 @@ python src/tg_video_dl.py --agent --data-dir ./data list --limit 20
 | `list [--limit N]` | 按任务 ID 升序返回一页摘要，默认 50 条，最多 200 条 |
 | `list --after ID --cursor CURSOR` | 接续同一快照，`after` 为空表示该页已到末尾 |
 | `show ID` | 重新读取并校验指定任务，返回任务修订、状态计数、总字节和目的地类型 |
+| `items ID --if-revision REV [--status STATUS] [--after N] [--limit N]` | 按清单位置读取指定修订的条目，仅给出行号、状态与字节数 |
 | `changes CURSOR [--limit N]` | 从给定游标之后的第一条事件开始回放，`more` 为真时用结果中的新游标继续读取 |
 | `policy` | 读取并发上限、自适应状态和策略修订 |
 | `pending [--task-id ID]` | 查找排队中、派发中或结果待确认的请求 |
@@ -37,6 +38,21 @@ python src/tg_video_dl.py --agent --data-dir ./data list --limit 20
 任务控制命令以 `{"ok":true,"result":...}` 或 `{"ok":false,"error":"错误码"}` 返回结果。退出码 0 表示命令成功，2 表示参数或对象无效，3 表示修订或状态冲突，4 表示服务、目录或索引不可用，130 表示中断。续传命令成功只说明取得了回执，实际结果请检查 `result.state`。
 
 便携版离线更新由独立命令 `--agent update` 提供。通过 `--agent update --help` 查看 `check`、`stage`、`apply` 和 `rollback`。该命令使用独立的目录、清单摘要、结果和退出码，不读取控制台的 `--data-dir` 参数。
+
+### 查看条目
+
+先用 `show` 或 `list` 取得任务的 `revision`，再将下例中的 `TASK_ID` 和 `REVISION` 替换为实际值。此查询不需要在线服务或 Telegram 登录。它以只读方式打开已有控制索引，不创建或迁移索引，不修复或改写任务，不触发下载。
+
+```shell
+python src/tg_video_dl.py --agent --data-dir ./data show TASK_ID
+python src/tg_video_dl.py --agent --data-dir ./data items TASK_ID --if-revision REVISION --status failed --limit 20
+```
+
+`items` 数组中的 `position` 从 1 开始，始终是原清单中的位置。它不代表消息 ID，也不会因筛选而重新编号。每项只含 `position`、`status` 和以字节为单位的 `size`，不含文件名、路径、频道、消息正文和错误描述。省略 `--status` 时显示所有条目。可选状态为 `pending`、`done`、`exists`、`failed`、`skipped`、`downloading` 和 `cancelled`。这里显示的是已保存的清单状态，不能作为实时下载进度。
+
+每页默认 50 项，最多 200 项。首屏省略 `--after`。若结果中的 `after` 为数字，保持任务、修订和筛选条件不变，把该数字传给下一次查询的 `--after`。值为 `null` 表示已到末页。每次读取都会重新核对整份任务清单。任务内容、修订或索引版本发生变化后，先用 `show` 更新修订，再从首页开始。没有索引时返回 `snapshot_required`，修订不符时返回 `revision_conflict`。
+
+交互任务概览中，输入 `i1` 可查看本页第一个任务的条目。输入界面列出的数字切换状态筛选，`0` 查看全部，`n` 下一页，`p` 上一页，`q` 返回任务概览。筛选变化时从第一项重新显示。
 
 ## 续传与崩溃恢复
 
