@@ -1,3 +1,4 @@
+import { bindLiquidTrack } from "./ui/liquid-track.js";
 import { installWallpaperMaterial, createWallpaperTone, wallpaperTone } from "./wallpaper-material.js";
 import { createOverlay } from "./ui/overlay.js";
 // ============================================================
@@ -17,9 +18,7 @@ import { createOverlay } from "./ui/overlay.js";
 //
 // 折射技术路线（自写实现，风格借鉴 archisvaze/liquid-glass 的公开思路
 // —MIT © Archis Vaze—；未拷贝其任何代码，全部为本文件原创）：
-//   Chromium 的 backdrop-filter 不支持 SVG filter url()，故折射采用
-//   「内容快照 + filter:url(feDisplacementMap)」方案——对滚动内容快照做
-//   边缘位移，叠加在 backdrop 模糊材质之上，仅底栏胶囊一个滤镜面。
+//   透镜由当前控件的实时背景采样，静态降级保留原有导航和键盘操作。
 // 零构建、零依赖、零 CDN、零外部网络请求（滤镜贴图为 data: URI 内联）。
 // ============================================================
 
@@ -471,30 +470,6 @@ const NAV_ITEMS = [
   { name: "settings", label: "设置", ico: "⚙" },
 ];
 
-// 位移贴图（data: URI 内联 SVG，零网络请求）：
-//   基底 rgb(128,128,128) = 零位移；左右边缘窄带 R 通道偏移 128±23
-//   → feDisplacementMap scale 采样出内容向外/内挤压的折射观感；
-//   G 恒 128（不做垂直位移），贴图 preserveAspectRatio=none 拉伸到胶囊 bbox。
-function lensMapDataUri() {
-  const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="48">' +
-    '<rect width="120" height="48" fill="rgb(128,128,128)"/>' +
-    '<rect x="0" width="22" height="48">' +
-    '<linearGradient id="a" x1="0" x2="1">' +
-    '<stop offset="0" stop-color="rgb(82,128,128)"/>' +
-    '<stop offset="1" stop-color="rgb(128,128,128)"/>' +
-    "</linearGradient></rect>" +
-    '<rect x="0" width="22" height="48" fill="url(#a)"/>' +
-    '<rect x="98" width="22" height="48">' +
-    '<linearGradient id="b" x1="0" x2="1">' +
-    '<stop offset="0" stop-color="rgb(128,128,128)"/>' +
-    '<stop offset="1" stop-color="rgb(174,128,128)"/>' +
-    "</linearGradient></rect>" +
-    '<rect x="98" width="22" height="48" fill="url(#b)"/>' +
-    "</svg>";
-  return "data:image/svg+xml," + encodeURIComponent(svg);
-}
-
 const NAV_LINE_ICONS = {
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -560,21 +535,13 @@ function buildShellDom() {
   // 四槽页签 + ☰ 抽屉（含登录/账号区）；登录不进底栏（模态态路由，T11 实现）。
   const barItems =
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" data-i18n-aria="openNav" ' +
-    'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' + navLineIcon("menu") + "</button>" +
+    'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' + navLineIcon("menu") +
+    '<span class="sh-nav-label" data-i18n="phoneMenu">菜单</span></button>' +
     navLinkHtml("tasks", "任务库", navLineIcon("tasks"), "phoneTasks") +
     navLinkHtml("new", "", navLineIcon("new"), "newTaskShort", "sh-bar-fab") +
     navLinkHtml("active", "下载中", navLineIcon("active"), "phoneActive") +
     navLinkHtml("settings", "设置", navLineIcon("settings"));
   root.innerHTML =
-    // 液态玻璃折射滤镜 defs：仅新壳 DOM 存在；旧壳（开关关）零出现。
-    '<svg class="sh-svgdefs" width="0" height="0" aria-hidden="true" focusable="false">' +
-    '<defs><filter id="t8-lens" x="-10%" y="-10%" width="120%" height="120%" ' +
-    'color-interpolation-filters="sRGB">' +
-    '<feImage href="' + lensMapDataUri() + '" x="0" y="0" width="100%" height="100%" ' +
-    'preserveAspectRatio="none" result="map"/>' +
-    '<feDisplacementMap in="SourceGraphic" in2="map" scale="46" ' +
-    'xChannelSelector="R" yChannelSelector="G"/>' +
-    "</filter></defs></svg>" +
     // One sidebar component. Only the mobile bottom bar has its own shortcuts.
     '<div class="sh-drawer-mask" id="sh-drawer-mask" aria-hidden="true"></div>' +
     '<aside class="sh-side" id="sh-side" aria-label="主导航" data-i18n-aria="mainNav">' +
@@ -603,7 +570,6 @@ function buildShellDom() {
     "</div></main>" +
     // 手机悬浮液态玻璃底栏（<640）
     '<nav class="sh-bottombar" aria-label="底部导航" data-i18n-aria="bottomNav">' +
-    '<div class="sh-lens" aria-hidden="true"><div class="sh-lens-content" id="sh-lens-content"></div></div>' +
     '<div class="sh-bar-mat" aria-hidden="true"></div>' +
     '<div class="sh-bar-thumb" aria-hidden="true"></div>' +
     barItems +
@@ -864,18 +830,14 @@ export async function boot() {
   mountJobDock();
 
   // —— 能力降级三档（FR-22/NFR-8；v22degrade=1 为测试钩子模拟不支持环境）——
-  // noLens：无 SVG 滤镜能力/模拟降级 → 关折射，保材质；
+  // 实时控件自行检测 SVG 滤镜能力，降级时保留点击和键盘。
   // noFrost：无 backdrop-filter/模拟降级 → 不透明实色 nav 面（tokens --raw-solid）。
   const cs = win.CSS;
   const supportsBackdrop = !!(cs && (cs.supports("backdrop-filter", "blur(1px)") ||
     cs.supports("-webkit-backdrop-filter", "blur(1px)")));
   const forcedDegrade = /[?&#]v22degrade=1/.test(win.location.href);
-  // 底栏折射层 = 滚动内容快照 + feDisplacementMap。切视图时快照滞后，会把上一页
-  // 的文字残留在底栏里（用户实测「切换时出现别处文字」）；并且它是全栏滤镜面，
-  // 在 Adreno 上很吃 GPU。默认关闭折射，材质（底色/描边/高光/投影）保持不变。
-  const noLens = true;
   const noFrost = forcedDegrade || !supportsBackdrop;
-  if (noLens) root.setAttribute("data-v22-nolens", "on");
+  if (noFrost) root.setAttribute("data-v22-nolens", "on");
   if (noFrost) root.setAttribute("data-v22-nofrost", "on");
   const reducedMotion = !!(win.matchMedia && win.matchMedia("(prefers-reduced-motion: reduce)").matches);
   if (reducedMotion) root.setAttribute("data-v22-rm", "on");
@@ -933,7 +895,7 @@ export async function boot() {
   }
   syncAppHidden();
 
-  // —— 折射层（滚动内容快照 + feDisplacementMap，自写实现）——
+  // 光学层只采样当前控件，不复制滚动视图。
   const scrollEl = doc.getElementById("sh-scroll");
   // T64：读者滚动守卫挂主滚动容器——只有读者输入窗口内的滚动被采信，
   // 编程/布局/焦点三类滚动一律还原（点击后控件仍留在指针下）。
@@ -943,33 +905,19 @@ export async function boot() {
     win.__t8ScrollGuard = guard;  // 浏览器级断言探针（只读）
   } catch (e) { /* 守卫异常不阻塞启动 */ }
   markStill(root, reducedMotion);  // reduced-motion：抑制弹簧滑行，终态保留
-  const lensContent = doc.getElementById("sh-lens-content");
-  const lensEl = root.querySelector(".sh-lens");
-  let lensW = 0;
+  const bottom = root.querySelector(".sh-bottombar");
+  const destinations = bottom ? Array.from(bottom.querySelectorAll(".sh-bar-menu, [data-nav]")) : [];
   function refreshLens() {
-    if (!lensContent || noLens || reducedMotion) return;
-    // 仅手机底栏形态启用；桌面/平板侧面导航无折射面（恒定 1 个滤镜面）
-    if (root.getAttribute("data-shell-form") !== "bar") { lensContent.innerHTML = ""; return; }
-    // 内容快照：路由渲染完成后重建（滚动中不重建，仅同步 transform）
-    lensContent.innerHTML = scrollEl.innerHTML;
-    lensW = scrollEl.getBoundingClientRect().width;
-    lensContent.style.width = lensW + "px";
-    syncLensTransform();
+    if (!bottom) return;
+    bottom.dataset.current = root.getAttribute("data-bar-page") || "";
   }
-  function syncLensTransform() {
-    if (!lensContent || !lensContent.firstChild) return;
-    const sc = scrollEl.getBoundingClientRect();
-    const ln = lensEl.getBoundingClientRect();
-    // 位移采样节流：scroll listener passive + rAF 合帧（见下），每帧至多一次；
-    // transform 走合成器，不触发布局/重绘，不重复读 DOM。
-    lensContent.style.transform =
-      "translate(" + (sc.left - ln.left) + "px," + (sc.top - ln.top - scrollEl.scrollTop) + "px)";
+  if (bottom && !noFrost) {
+    bindLiquidTrack(bottom, destinations, {
+      bar: true,
+      selected: () => destinations.findIndex(b => b.dataset.nav === root.getAttribute("data-bar-page")),
+      activate: i => destinations[i].click(),
+    });
   }
-  let lensRaf = 0;
-  scrollEl.addEventListener("scroll", function () {
-    if (lensRaf || reducedMotion || noLens) return;
-    lensRaf = win.requestAnimationFrame(function () { lensRaf = 0; syncLensTransform(); });
-  }, { passive: true });
 
   // —— One responsive sidebar; the phone bottom bar just acts as its opener ——
   const maskEl = doc.getElementById("sh-drawer-mask");

@@ -1,3 +1,4 @@
+import { bindLiquidTrack } from "./liquid-track.js";
 // ============================================================
 // segmented.js — T10 分段控件（单选 + 手机横滑）
 //
@@ -258,6 +259,7 @@ export function createSegmented(items, opts) {
     destroy: function () {
       if (disposed) return; // 幂等
       disposed = true;
+      unbindGlass();
       if (pendingSync) {
         const win = typeof window !== "undefined" ? window : null;
         if (win && typeof win.cancelAnimationFrame === "function") {
@@ -282,6 +284,10 @@ export function createSegmented(items, opts) {
     },
   };
 
+  const unbindGlass = bindLiquidTrack(scroll, btns, {
+    selected: () => btns.findIndex(b => b.dataset.value === current),
+    activate: i => api.set(btns[i].dataset.value, { byUser: true }),
+  });
   if (o.value !== undefined) api.set(o.value, {});
   else render();
   scheduleSync();

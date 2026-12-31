@@ -205,6 +205,7 @@ const STRINGS = Object.freeze({
 
   app: ["TG 视频下载器", "TG Video Downloader", "TG 動画ダウンローダー"],
   brand: ["视频下载器", "Video Downloader", "動画ダウンローダー"],
+  phoneMenu: ["菜单", "Menu", "メニュー"],
   phoneTasks: ["任务库", "Tasks", "タスク"],
   phoneActive: ["下载中", "Active", "実行中"],
   active: ["下载中", "Downloads", "ダウンロード中"],

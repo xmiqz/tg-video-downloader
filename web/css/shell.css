@@ -1696,3 +1696,52 @@ html.app-hidden * { animation-play-state: paused !important; }
    remains independent, and closing the native panel dismisses this scrim. */
 .sh-native-smb-scrim { position:fixed; z-index:var(--z-modal); pointer-events:none; }
 .sh-native-smb-scrim.is-open { opacity:1; }
+
+.sh-bottombar.liquid-track {
+  --bar-gutter: 4px;
+  left: max(18px,env(safe-area-inset-left));
+  right: max(18px,env(safe-area-inset-right));
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  padding-block: 4px;
+  overflow: visible;
+}
+.sh-bottombar.liquid-track .sh-bar-mat::after {
+  inset: 0;
+  opacity: 1;
+  mask-image: none;
+  background: var(--lgHl,none) 0 0 / 100% 100% no-repeat;
+  border-radius: inherit;
+}
+.sh-bottombar.is-lensing .sh-bar-mat::after {
+  mask-image: radial-gradient(ellipse var(--ref-lens-rx) var(--ref-lens-ry) at var(--ref-lens-cx) var(--ref-lens-cy),transparent 95%,black 101%);
+}
+.sh-bottombar.liquid-track .sh-bar-thumb {
+  top: 4px;
+  bottom: 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgba(127, 127, 127, .16);
+  box-shadow: none;
+}
+.sh-bottombar.liquid-track .sh-bar-menu .sh-nav-label { font-size: 11px; }
+.sh-bottombar.liquid-track .sh-bar-menu svg { width: 20px; height: 20px; }
+#sh-root .sh-bottombar.is-lensing .sh-bar-thumb { opacity: 0; }
+#sh-root .sh-bottombar.liquid-track .sh-bar-fab {
+  z-index: 4;
+  width: min(48px, 100%);
+  height: 48px;
+  transform: none;
+  background: linear-gradient(135deg,var(--color-primary),var(--color-primary-strong));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.38),0 4px 12px rgba(77,78,229,.32);
+}
+.sh-bottombar.liquid-track .sh-bar-fab .sh-nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sh-bottombar.liquid-track .sh-bar-fab svg { width: 23px; height: 23px; }
+@media (max-width: 350px) {
+  #sh-root .sh-bottombar.liquid-track .sh-bar-fab { width: 44px; height: 44px; }
+}
