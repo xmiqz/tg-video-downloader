@@ -477,6 +477,7 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  taskRead++;
   sheetRequest++;
   activeSheetRequest = 0;
   cancelDetailRead();
@@ -547,7 +548,7 @@ function buildDom() {
   const search = el("input", {
     id: "tk-search", type: "text", class: "tk-input",
     placeholder: translateUi("skydiveUi2"), "data-i18n-placeholder": "skydiveUi2", autocomplete: "off",
-    oninput: function () { loadTasks(); },   // app.js:188 oninput=renderTasks
+    oninput: function () { loadTasks({filterOnly:true}); },
   });
   const filterSeg = createSegmented([
     { value: "all", label: translateUi("qaUi2_27"), labelKey: "qaUi2_27" },
@@ -579,6 +580,8 @@ function buildDom() {
 // 列表加载与渲染（app.js:1679-1735 renderTasks 等价）
 // ============================================================
 let taskSummaryRequest = null;
+let taskRead = 0;
+let gridLanguage = null;
 
 export function readTaskSummaries({ afterPending = false } = {}) {
   // A terminal event may arrive while a pre-completion read is in flight.
@@ -595,22 +598,50 @@ export function readTaskSummaries({ afterPending = false } = {}) {
   return taskSummaryRequest;
 }
 
-async function loadTasks() {
+async function loadTasks({filterOnly=false}={}) {
   if (!refs) return;
+  const request=++taskRead;
   let tasks;
   try {
     tasks = await readTaskSummaries();
   } catch (e) {
-    return showTaskListError(e);
+    if (request===taskRead) showTaskListError(e);
+    return;
   }
+  if (request!==taskRead) return;
+  const previous=filterOnly && gridLanguage===editorLanguage() ? tasksCache : null;
   tasksCache = tasks;
-  renderTasks();
+  renderTasks(previous);
   // A single actual task-list read also supplies the visible recent sidebar.
   window.dispatchEvent(new CustomEvent("tg:task_summaries", { detail: tasks }));
 }
 
-// 列表渲染（数据已到；纯本地过滤 + 卡片重建 + 相位恢复）
-function renderTasks() {
+// Reuse only cards whose entire server summary is unchanged. The grid owns
+// the visible cards. Filtered-out cards have no second cache or listeners here.
+function reconcileCards(previous,rows) {
+  const grid=refs.grid;
+  if (!previous || !grid.firstElementChild?.classList.contains("tk-card")) return false;
+  const old=new Map(previous.map(t=>[t.id,t]));
+  const next=new Map(rows.map(t=>[t.id,t]));
+  if (old.size!==previous.length || next.size!==rows.length ||
+      rows.some(t=>typeof t.id!=="string" || !t.id)) return false;
+  const kept=new Map();
+  for (const card of Array.from(grid.children)) {
+    const id=card.dataset.tid;
+    const was=old.get(id), now=next.get(id);
+    if (was && now && JSON.stringify(was)===JSON.stringify(now)) kept.set(id,card);
+    else card.remove();
+  }
+  let cursor=grid.firstElementChild;
+  for (const task of rows) {
+    const card=kept.get(task.id) || buildCard(task);
+    if (card===cursor) cursor=cursor.nextElementSibling;
+    else grid.insertBefore(card,cursor);
+  }
+  return true;
+}
+
+function renderTasks(previous=null) {
   if (!refs) return;
   const rows = filterTasks(tasksCache, refs.search.value, taskFilter);
   // T52：t.acct 种子（app.js:1694-1696；会话内手动值优先不被覆盖）
@@ -619,19 +650,28 @@ function renderTasks() {
     if (t.acct && !taskAcct.has(t.id)) taskAcct.set(t.id, t.acct);
   }
   ensureAcctAlts();
-  clearGrid();
+  gridLanguage=editorLanguage();
   if (!rows.length) {
+    clearGrid();
     // 空态（index.html:198-200：🗂 没有符合条件的任务）
     refs.grid.append(createEmptyState({
       icon: "🗂", title: translateUi("skydiveUi5"), "data-i18n-title": "skydiveUi5", hint: null,
     }).el);
     return;
   }
-  for (let i = 0; i < rows.length; i++) appendCard(rows[i]);
+  const reused=reconcileCards(previous,rows);
+  if (!reused) {
+    clearGrid();
+    for (let i = 0; i < rows.length; i++) appendCard(rows[i]);
+  }
   // T49：重建后恢复仍在进行中的阶段位（app.js:1729-1735；终态不复活）
   refs.grid.querySelectorAll(".tk-card").forEach(function (card) {
     const ph = dlPhaseByTask.get(card.dataset.tid);
     if (ph && restorablePhase(ph)) updateTaskPhaseCard(card, ph.phase, ph.detail);
+    else if (reused) {
+      const phase=card.querySelector(".tk-phase");
+      if (phase && !phase.hidden) phase.hidden=true;
+    }
   });
 }
 
@@ -811,7 +851,7 @@ function showTaskListError(v) {
 // 分段高亮由 createSegmented 组件自持，视图侧无需 DOM 对账）
 function setTaskFilter(f) {
   taskFilter = f;
-  loadTasks();          // 旧壳 setTaskFilter → renderTasks → await list_tasks（重拉）
+  loadTasks({filterOnly:true});
 }
 
 // ============================================================
