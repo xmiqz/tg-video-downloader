@@ -3243,14 +3243,15 @@ class AmbientCapture:
         baked = small.filter(ImageFilter.GaussianBlur(r_eff))
         # 提亮前提色：环境彩光在玻璃边缘的折射更生动
         baked = ImageEnhance.Color(baked).enhance(1.40)
-        # gamma 提亮暗部（指数 <1 把暗灰抬起），LUT 三通道复用
-        lut = bytes(int(255 * ((i / 255.0) ** 0.82)) for i in range(256))
-        baked = baked.point(lut * 3)
-        # 整体亮度
-        baked = ImageEnhance.Brightness(baked).enhance(1.16)
-        # 白色雾气混合：通透感的关键
-        baked = Image.blend(
-            baked, Image.new("RGB", (cw, ch), (255, 255, 255)), 0.10)
+        # Compute the original per-channel operations on the 256 possible
+        # inputs once. Pillow still determines rounding and clipping.
+        if getattr(self, "_tone_table", None) is None:
+            ramp = bytes(int(255 * ((i / 255.0) ** 0.82)) for i in range(256))
+            curve = Image.frombytes("RGB", (256, 1), bytes(v for v in ramp for _ in range(3)))
+            curve = ImageEnhance.Brightness(curve).enhance(1.16)
+            curve = Image.blend(curve, Image.new("RGB", curve.size, "white"), 0.10)
+            self._tone_table = curve.tobytes()[::3] * 3
+        baked = baked.point(self._tone_table)
         # 冷色液晶染色：左上纯蓝 (59,107,255) → 右下纯紫 (163,91,255) 的
         # 对角渐变，alpha 0.10，让灰色背景也有液晶冷调。256x256 对角掩码
         # 只生成一次并缓存，渐变层随后放大到当前帧尺寸。
