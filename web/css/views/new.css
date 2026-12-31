@@ -939,8 +939,17 @@
  .nw-picker .nw-list .nw-row:has(.nw-rn-check) .nw-rn-state.is-on{color:var(--nwp-accent)}
 }
 /* A single material surface. The results own scrolling, the action bar stays reachable. */
+.sh-scroll:has(> .sh-viewhost > .nw-picker-page > .nw-picker:not([hidden])) {
+  /* Let real banner, safe area and navigation heights determine the remainder. */
+  display: flex;
+  flex-direction: column;
+}
+.sh-scroll > .sh-viewhost:has(> .nw-picker-page > .nw-picker:not([hidden])) {
+  flex: 1 1 0;
+  min-height: 0;
+}
 .vw-new.nw-picker-page:has(.nw-picker:not([hidden])) {
-  height: calc(100dvh - 32px);
+  height: 100%;
   min-height: 0;
   gap: 7px;
   --nwp-accent: color-mix(in srgb, var(--color-primary-strong) 58%, var(--nwp-ink));
@@ -998,6 +1007,10 @@
   padding:6px 8px;gap:5px 10px;align-items:center;min-width:0;min-height:64px;
   border:0;border-bottom:1px solid var(--nwp-line);border-radius:0;background:transparent;box-shadow:none
 }
+.nw-picker .nw-list .nw-row:focus-visible {
+  outline: 2px solid var(--nwp-accent);
+  outline-offset: -2px;
+}
 .nw-picker .nw-list .nw-row.is-sel {border-radius:9px;background:var(--nwp-select);border-color:var(--color-primary)}
 .nw-picker .nw-list .nw-row[aria-disabled=true] {display:block;opacity:.8;cursor:default}
 .nw-picker .nw-info {min-width:0;overflow:hidden}
@@ -1027,13 +1040,13 @@
 .nw-picker .nw-save-actions {margin-inline-start:auto}
 .nw-picker .nw-start-status {padding:4px 12px;margin:0}
 @media (max-width:767px) {
-  .vw-new.nw-picker-page:has(.nw-picker:not([hidden])) {height:calc(100dvh - 114px)}
   .nw-picker-page .nw-picker {border-radius:15px}
   .nw-picker .nw-picker-head {padding:8px 9px 4px}
   .nw-picker .nw-picker-utility {grid-template-columns:minmax(0,1fr) auto auto;padding-inline:8px;gap:5px}
   .nw-picker .nw-dedup-naming-toggle {display:inline-flex;white-space:nowrap}
   .nw-picker .nw-dedup-naming-shell:not(.is-open) {display:none}
-  .nw-dedup-sort select {max-width:8em}
+  .nw-dedup-sort select {max-width:11em}
+  .nw-picker .nw-search-input::placeholder {text-overflow:ellipsis}
   .nw-picker .nw-dedup-toolbar {padding:4px 8px;gap:0 7px;font-size:.73rem}
   .nw-picker .nw-dedup-switch {min-height:34px}
   .nw-picker .nw-dedup-count {font-size:.72rem}
@@ -1079,6 +1092,31 @@
     grid-row:2;
     width:100%;
     box-sizing:border-box;
+  }
+}
+/* Give translated sorting choices and the query independent space.
+   Compact landscape layouts keep one row so that the list stays usable. */
+@media (max-width: 550px) and (min-height: 700px) {
+  .nw-picker .nw-picker-utility {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .nw-picker .nw-picker-utility .nw-toolbar { grid-column: 1 / -1; }
+  .nw-picker .nw-dedup-sort select { width: 100%; max-width: none; }
+  .nw-picker .nw-dedup-sort { min-width: 0; }
+  .nw-picker .nw-naming-acts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nw-picker .nw-naming-acts .u-btn {
+    min-height: 40px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
+  }
+  /* Let the outer card scroll rather than obscuring the results when
+     translated naming controls and the sticky save actions are both open. */
+  .nw-picker:has(.nw-dedup-naming-shell.is-open) .nw-list {
+    min-height: min(34vh, 234px);
   }
 }
 @media (max-width:550px), (max-height:600px) {
