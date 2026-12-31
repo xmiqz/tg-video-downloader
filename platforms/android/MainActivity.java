@@ -9,6 +9,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -73,6 +74,9 @@ public final class MainActivity extends Activity {
     private Button connect;
     private Button forget;
     private boolean tv;
+    private boolean phone;
+    private int safeTop;
+    private View shade;
     private ScrollView pairingView;
 
     @Override public void onCreate(Bundle saved) {
@@ -81,18 +85,55 @@ public final class MainActivity extends Activity {
                 == Configuration.UI_MODE_TYPE_TELEVISION;
         prefs = getSharedPreferences("pairing", MODE_PRIVATE);
         root = new FrameLayout(this);
+        phone = !tv && getResources().getConfiguration().smallestScreenWidthDp < 600;
         root.setBackgroundColor(CANVAS);
+        if (phone) {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) getWindow().setStatusBarContrastEnforced(false);
+        }
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+            v.setPadding(insets.getSystemWindowInsetLeft(), phone ? v.getPaddingTop() : insets.getSystemWindowInsetTop(),
                          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
+            if (!phone) return insets;
+            safeTop = insets.getSystemWindowInsetTop();
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                safeTop = Math.max(safeTop, insets.getDisplayCutout().getSafeInsetTop());
+                insets = insets.consumeDisplayCutout();
+            }
+            positionContent();
+            // The root already reserves system bars. Do not inset WebView twice.
+            return insets.replaceSystemWindowInsets(0, 0, 0, 0);
         });
         root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop,
                                         oldRight, oldBottom) -> resizePairing());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | (phone ? View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE : 0));
         setContentView(root);
         pairing();
+    }
+
+    private void positionContent() {
+        if (!phone) return;
+        root.setPadding(root.getPaddingLeft(), browser == null ? safeTop : 0,
+                        root.getPaddingRight(), root.getPaddingBottom());
+        if (shade != null && shade.getLayoutParams().height != safeTop + dp(12)) {
+            shade.getLayoutParams().height = safeTop + dp(12);
+            shade.requestLayout();
+        }
+        if (browser != null) applySafeTop(browser);
+    }
+
+    // Keep the backdrop behind the transparent status bar. Only the content
+    // moves down. No JavaScript interface or native credentials are exposed.
+    private void applySafeTop(WebView view) {
+        if (!phone || view != browser) return;
+        view.evaluateJavascript("(()=>{const el=document.documentElement;if(!el)return;"
+            + "let s=document.getElementById('tvd-phone-safe');"
+            + "if(!s){s=document.createElement('style');s.id='tvd-phone-safe';el.appendChild(s)}"
+            + "let h=" + safeTop + "/(window.devicePixelRatio||1);"
+            + "s.textContent='#sh-root{top:'+h+'px} .setup-shell{padding-top:max(16px,'+h+'px)}"
+            + " .sh-scroll{padding-top:14px}';})()", null);
     }
 
     private int dp(int size) {
@@ -150,20 +191,38 @@ public final class MainActivity extends Activity {
     private void pairing() {
         cancelRequest();
         destroyBrowser();
+        shade = null;
+        positionContent();
+        if (phone) {
+            root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0xffdceaff, CANVAS, 0xffedf3ff}));
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
         root.removeAllViews();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout form = new LinearLayout(this);
-        form.setGravity(Gravity.CENTER_VERTICAL);
+        form.setGravity(phone ? Gravity.TOP : Gravity.CENTER_VERTICAL);
         form.setOrientation(LinearLayout.VERTICAL);
         int padding = dp(tv ? 32 : 22);
         form.setPadding(padding, padding, padding, padding);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.icon);
-        form.addView(logo, dp(56), dp(56));
+
         TextView title = label(getString(R.string.title), tv ? 31 : 26, INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        form.addView(title);
+        if (phone) {
+            LinearLayout brand = new LinearLayout(this);
+            brand.setGravity(Gravity.CENTER_VERTICAL);
+            brand.addView(logo, dp(44), dp(44));
+            title.setPaddingRelative(dp(12), 0, 0, 0);
+            brand.addView(title, new LinearLayout.LayoutParams(0, AUTO, 1));
+            form.addView(brand, MATCH, AUTO);
+        } else {
+            form.addView(logo, dp(56), dp(56));
+            form.addView(title);
+        }
         form.addView(label(getString(R.string.help), 16, 0xff465a74));
         TextView caption = label(getString(R.string.server), 15, INK);
         form.addView(caption);
@@ -357,6 +416,9 @@ public final class MainActivity extends Activity {
                     failPage(view);
                 }
             }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (origin.allows(url)) applySafeTop(view);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 return !origin.allows(req.getUrl().toString());
             }
@@ -379,19 +441,33 @@ public final class MainActivity extends Activity {
         });
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(action(R.string.switch_server, false, v -> pairing()));
-        TextView host = label(origin.address, 14, INK);
-        host.setSingleLine(true);
-        host.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        header.addView(host, new LinearLayout.LayoutParams(0, AUTO, 1));
-        header.addView(action(R.string.back, false, v -> onBackPressed()));
-        page.addView(header, MATCH, AUTO);
+        if (!phone) {
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.addView(action(R.string.switch_server, false, v -> pairing()));
+            TextView host = label(origin.address, 14, INK);
+            host.setSingleLine(true);
+            host.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            header.addView(host, new LinearLayout.LayoutParams(0, AUTO, 1));
+            header.addView(action(R.string.back, false, v -> onBackPressed()));
+            page.addView(header, MATCH, AUTO);
+        }
         page.addView(browser, new LinearLayout.LayoutParams(MATCH, 0, 1));
         pairingView = null;
         root.removeAllViews();
         root.addView(page);
+        if (phone) {
+            root.setBackgroundColor(CANVAS);
+            positionContent();
+            // Maintain contrast over both dark and light page themes.
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            shade = new View(this);
+            shade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{0x99101b30, 0x82101b30, 0x00101b30}));
+            root.addView(shade, new FrameLayout.LayoutParams(MATCH, safeTop + dp(12)));
+        }
         browser.loadUrl(origin.address + "/");
         browser.requestFocus();
     }
@@ -439,7 +515,7 @@ public final class MainActivity extends Activity {
             result(0);
         } else if (browser == null) {
             super.onBackPressed();
-        } else if (browser.canGoBack()) {
+        } else if (!phone && browser.canGoBack()) {
             browser.goBack();
         } else {
             pairing();
