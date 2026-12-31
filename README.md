@@ -32,14 +32,14 @@ Windows 图形版可用 `--data-dir "本机数据目录的绝对路径"` 打开�
 
 **桌面**
 
-<img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif" width="859" alt="桌面舞台动态示例">
+<img src="docs/images/v3.2/desktop-stage.gif" width="859" alt="桌面舞台动态示例">
 
 <table>
 <tr><th>平板</th><th>手机</th></tr>
-<tr><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif" width="652" alt="平板舞台动态示例"></td><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif" width="346" alt="手机舞台动态示例"></td></tr>
+<tr><td><img src="docs/images/v3.2/tablet-stage.gif" width="652" alt="平板舞台动态示例"></td><td><img src="docs/images/v3.2/phone-stage.gif" width="346" alt="手机舞台动态示例"></td></tr>
 </table>
 
-以上动图使用 3.1 版的示例任务，仅用于说明舞台布局。[历史版本截图](docs/screenshot-archive.md)
+以上动图使用本版英文界面和示例任务，展示桌面、平板和手机宽度下的下载舞台。[历史版本截图](docs/screenshot-archive.md)
 
 ## 功能
 

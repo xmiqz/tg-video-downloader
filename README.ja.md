@@ -32,14 +32,14 @@ Windows の GUI は `--data-dir "既存のローカルディレクトリの絶�
 
 **デスクトップ**
 
-<img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif" width="859" alt="デスクトップのステージ">
+<img src="docs/images/v3.2/desktop-stage.gif" width="859" alt="デスクトップのステージ">
 
 <table>
 <tr><th>タブレット</th><th>スマートフォン</th></tr>
-<tr><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif" width="652" alt="タブレットのステージ"></td><td><img src="https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif" width="346" alt="スマートフォンのステージ"></td></tr>
+<tr><td><img src="docs/images/v3.2/tablet-stage.gif" width="652" alt="タブレットのステージ"></td><td><img src="docs/images/v3.2/phone-stage.gif" width="346" alt="スマートフォンのステージ"></td></tr>
 </table>
 
-アニメーションは 3.1 版のサンプルタスクでステージの配置を示します。[過去の画面](docs/screenshot-archive.md)
+本版の英語画面にサンプルタスクを表示し、デスクトップ、タブレット、スマートフォンの各画面幅でステージを録画しました。[過去の画面](docs/screenshot-archive.md)
 
 ## 主な機能
 
