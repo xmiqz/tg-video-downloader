@@ -18,5 +18,6 @@ export async function logoutBrowser({
   if (!response.ok || (await response.json())?.ok !== true) {
     throw new Error("退出此浏览器失败，请重试。");
   }
-  redirect("/login");
+  const phone = globalThis.navigator?.userAgent?.includes(" TVDPhone/3.2");
+  redirect(phone ? "/login#device-logout" : "/login");
 }

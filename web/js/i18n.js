@@ -223,6 +223,8 @@ const STRINGS = Object.freeze({
   // the native client window. Never reuse one label for all three.
   logout: ["退出 Telegram", "Sign out of Telegram", "Telegram からサインアウト"],
   logoutAction: ["退出 Telegram", "Sign out", "サインアウト"],
+  deviceLogout: ["退出本设备登录", "Sign out on this device", "この端末からログアウト"],
+  deviceLogoutNote: ["只退出本设备的管理员登录，服务端 Telegram 账号和下载任务不受影响。", "Only the administrator session on this device ends. Telegram and downloads are unaffected.", "この端末の管理者セッションのみ終了します。Telegram とダウンロードはそのままです。"],
   browserLogout: ["退出此浏览器", "Sign out of browser", "ブラウザーからサインアウト"],
   disconnectAlt: ["断开小号", "Disconnect", "切断"],
   clientExit: ["关闭客户端窗口", "Close the app window", "アプリのウィンドウを閉じる"],
@@ -494,6 +496,10 @@ export function tr(zh, en, ja, language = activeLanguage()) {
 }
 
 export function t(key, language = activeLanguage()) {
+  if (globalThis.navigator?.userAgent?.includes(" TVDPhone/3.2")) {
+    if (key === "browserLogout" || key === "qaUi2_17") key = "deviceLogout";
+    if (key === "stWebNote") key = "deviceLogoutNote";
+  }
   if (!Object.hasOwn(STRINGS, key)) throw new Error("Unknown locale key: " + key);
   return STRINGS[key][COLUMN[language] ?? 0];
 }
