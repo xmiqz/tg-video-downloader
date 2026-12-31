@@ -49,7 +49,7 @@ import { newViewText } from "./new-locale.js";
 import { previewIdentity, projectDedup, normalizePreviewRow } from "../new-dedup.js";
 import { captureChoices, recoverChoices, readTabChoices, writeTabChoices } from "../new-preview-draft.js";
 import { PreviewThumbnailState } from "../new-preview-thumbnail.js";
-import {createDedupState, buildDedupView, groupDisplayRow, selectGroupForDisplay,
+import {createDedupState, buildDedupView, selectionForProjection, groupDisplayRow, selectGroupForDisplay,
   chooseGroupSource, selectVisibleGroups, splitDedupGroup, restoreDedupGroup,
   manualCandidateKeys, addManualDedupGroup, submissionDedupPlan, buildDedupContract} from "../new-dedup-view.js";
 
@@ -2263,8 +2263,6 @@ function formatDuration(seconds) {
 }
 
 function appendRow(it, host=refs.list) {
-  const ph = refs.list.querySelector(".u-empty");
-  if (ph) ph.remove();                        // 首批到达清等待/空态占位 app.js:922-924
   const row = buildRow(it);
   host.append(row);
   rowByKey.set(previewIdentity(it)||keyOf(it.src,it.mid),row);
@@ -2275,8 +2273,16 @@ function onRenameInput(k, v) {
   renameEdits[k] = v;
 }
 
+// Preserve the live region and the existing text node when counts change.
+function updateText(node, value) {
+  const text=node.firstChild;
+  if (text?.nodeType===3 && !text.nextSibling) {
+    if (text.data!==value) text.data=value;
+  } else if (node.textContent!==value) node.textContent=value;
+}
+
 function setSelCount(n) {
-  refs.selCount.textContent = String(n);      // app.js:837
+  updateText(refs.selCount, String(n));
   refs.customSave.disabled = startBusy;
   if ((!n || scanFlow) && !refs.customPanel.hidden && !startBusy) {
     // A fresh snapshot can invalidate every selected key while the save page
@@ -2327,16 +2333,20 @@ function refreshDedupToolbar(view) {
   }
   refs.dedupSort.value=dedupState.sort;
   if(!startBusy)refs.startBtn.replaceChildren(dedupText("开始下载 (","Start download (","ダウンロード開始 ("),refs.selCount,")");
+  refs.dedupManualReset.hidden=!view.projection.issues.length;
+  refs.dedupManualReset.textContent=dedupText("清除手动合并","Clear manual groups","手動グループを解除");
+  refreshDedupCount(view);
+}
+function refreshDedupCount(view) {
   const count = view.projection.counts;
   const n = view.plan.chosenKeys.length;
-  refs.dedupCount.textContent = dedupText(
+  let summary = dedupText(
     "已加载 "+count.sourceRows+" 个来源 · "+count.visibleRows+" 组 · 已选 "+n+" 个",
     count.sourceRows+" loaded sources · "+count.visibleRows+" groups · "+n+" selected",
     count.sourceRows+" 件読込済み · "+count.visibleRows+" グループ · "+n+" 件選択");
-  refs.dedupManualReset.hidden=!view.projection.issues.length;
-  refs.dedupManualReset.textContent=dedupText("清除手动合并","Clear manual groups","手動グループを解除");
-  if(!view.plan.ok)refs.dedupCount.append(" · "+dedupText(
-    "部分选择已失效，请重新选择","Some selections are no longer valid; select again","無効な選択があります。選び直してください"));
+  if(!view.plan.ok)summary+=" · "+dedupText(
+    "部分选择已失效，请重新选择","Some selections are no longer valid; select again","無効な選択があります。選び直してください");
+  updateText(refs.dedupCount,summary);
 }
 function rerenderDedup(focusKey = null, action = null) {
   if(!refs)return;
@@ -2516,6 +2526,37 @@ function renderPreview() {
 // ============================================================
 // 勾选（app.js:827-838 行内更新 / 843-850 selectAll）
 // ============================================================
+function repaintSelection(view,group,key) {
+  if (searchJob?.streaming || dedupRenderScheduled || !view.plan.ok) return false;
+  const next=selectionForProjection(view.projection,selected);
+  if (!next.plan.ok) return false;
+  const before=view.statuses.get(group.id).chosenKey;
+  const after=next.statuses.get(group.id).chosenKey;
+  const open=dedupState.open.has(group.id);
+  if (!open && group.memberIndices.length>1) {
+    const row=groupDisplayRow(previewData.items,{...view,...next},group);
+    if (previewIdentity(row)!==key) return false;
+  }
+  const changes=[];
+  for (const id of new Set([key,before,after])) {
+    if (!id) continue;
+    const row=rowByKey.get(id);
+    const box=row?.querySelector(".nw-cbox");
+    if (!box || !refs.list.contains(row)) return false;
+    changes.push({row,box,checked:id===after});
+  }
+  Object.assign(view,next);
+  for (const {row,box,checked} of changes) {
+    row.classList.toggle("is-sel",checked);
+    row.setAttribute("aria-checked",String(checked));
+    updateText(box,checked?"✓":"");
+  }
+  refreshDedupCount(view);
+  setSelCount(next.plan.chosenKeys.length);
+  rowByKey.get(key).focus({preventScroll:true});
+  return true;
+}
+
 function toggleVideo(k) {
   if(startBusy)return;
   const view=currentDedupView;
@@ -2525,7 +2566,7 @@ function toggleVideo(k) {
   if(group.memberIndices.length>1&&dedupState.open.has(group.id)){
     selected=chooseGroupSource(selected,group,k,state.chosenKey);
   }else selected=selectGroupForDisplay(selected,group,k,!state.checked);
-  rerenderDedup(k);
+  if (!repaintSelection(view,group,k)) rerenderDedup(k);
 }
 
 function selectAll(v) {
