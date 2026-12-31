@@ -1,11 +1,14 @@
 <resources>
     <string name="title">连接到 TVD</string>
-    <string name="help">输入 TVD 3.2 服务的 HTTPS 地址。连接成功后，在服务页面登录。</string>
+    <string name="help">输入 TVD 3.2 服务的 IP 或域名，可带端口。</string>
+    <string name="use_https">使用 HTTPS</string>
+    <string name="http_title">HTTP 连接未加密</string>
+    <string name="http_warning">%1$s\n网络中的其他人可能读取或篡改口令、会话和消息。仅在可信局域网内使用。需要加密时请勾选 HTTPS。</string>
     <string name="server">服务地址</string>
     <string name="connect">连接</string>
     <string name="forget">忘记此服务</string>
     <string name="checking">正在检查服务…</string>
-    <string name="invalid">请填写 HTTPS 地址，移除路径、密码、查询参数和片段。</string>
+    <string name="invalid">请填写 IP 或域名，移除路径、账号、密码、查询参数和片段。</string>
     <string name="unreachable">无法连接 TVD，请检查地址、证书和网络。</string>
     <string name="mismatch">此服务未运行 TVD 3.2。</string>
     <string name="switch_server">服务</string>

@@ -10,7 +10,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,6 +28,7 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -43,7 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import javax.net.ssl.HttpsURLConnection;
+import java.net.HttpURLConnection;
 import org.json.JSONObject;
 
 /** Native pairing and navigation for phones, tablets and remote controls. */
@@ -66,6 +69,7 @@ public final class MainActivity extends Activity {
     private WebView browser;
     private EditText field;
     private TextView notice;
+    private CheckBox https;
     private Button connect;
     private Button forget;
     private boolean tv;
@@ -172,7 +176,28 @@ public final class MainActivity extends Activity {
         field.setTextSize(17);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setSaveEnabled(false);
-        field.setHint("https://tvd.example.org");
+        field.setHint("nas.local:8787");
+        https = new CheckBox(this);
+        https.setText(R.string.use_https);
+        https.setTextColor(INK);
+        https.setMinHeight(dp(48));
+        field.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(Editable value) {
+                String scheme = ServerOrigin.scheme(value.toString());
+                if (!scheme.isEmpty()) https.setChecked("https".equals(scheme));
+            }
+        });
+        https.setOnCheckedChangeListener((button, checked) -> {
+            String value = field.getText().toString().trim();
+            String scheme = ServerOrigin.scheme(value);
+            String selected = checked ? "https" : "http";
+            if (!scheme.isEmpty() && !scheme.equals(selected)) {
+                field.setText(selected + value.substring(scheme.length()));
+                field.setSelection(field.length());
+            }
+        });
         field.setText(prefs.getString(SAVED, ""));
         field.setTextColor(INK);
         field.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -186,6 +211,7 @@ public final class MainActivity extends Activity {
             return true;
         });
         form.addView(field, MATCH, dp(56));
+        form.addView(https, MATCH, AUTO);
         notice = label("", 15, INK);
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         form.addView(notice);
@@ -220,6 +246,7 @@ public final class MainActivity extends Activity {
     private void result(int error) {
         pending = null;
         field.setEnabled(true);
+        https.setEnabled(true);
         connect.setText(error == 0 ? R.string.connect : R.string.retry);
         forget.setEnabled(true);
         notice.setTextColor(0xffad231f);
@@ -230,11 +257,26 @@ public final class MainActivity extends Activity {
         if (pending != null || !connect.isEnabled()) return;
         final ServerOrigin origin;
         try {
-            origin = ServerOrigin.parse(field.getText().toString());
+            origin = ServerOrigin.fromField(field.getText().toString(), https.isChecked());
         } catch (IllegalArgumentException invalid) {
             result(R.string.invalid);
             return;
         }
+        if (origin.address.startsWith("http://") && !origin.address.equals(prefs.getString(SAVED, ""))) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.http_title)
+                    .setMessage(getString(R.string.http_warning, origin.address))
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.connect, (dialog, which) -> connectTo(origin))
+                    .show();
+            return;
+        }
+        connectTo(origin);
+    }
+
+    private void connectTo(ServerOrigin origin) {
+        if (pending != null || !connect.isEnabled() || isDestroyed()) return;
+        https.setEnabled(false);
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
         field.setEnabled(false);
         forget.setEnabled(false);
@@ -254,9 +296,9 @@ public final class MainActivity extends Activity {
     }
 
     private int health(ServerOrigin origin) {
-        HttpsURLConnection connection = null;
+        HttpURLConnection connection = null;
         try {
-            connection = (HttpsURLConnection) new URL(origin.address + "/healthz").openConnection();
+            connection = (HttpURLConnection) new URL(origin.address + "/healthz").openConnection();
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(6000);
             connection.setReadTimeout(6000);
@@ -358,6 +400,7 @@ public final class MainActivity extends Activity {
         cancelRequest();
         prefs.edit().remove(SAVED).apply();
         field.setText("");
+        https.setChecked(false);
         forget.setVisibility(View.GONE);
         connect.setEnabled(false);
         field.setEnabled(false);

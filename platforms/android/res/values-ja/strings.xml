@@ -1,11 +1,14 @@
 <resources>
     <string name="title">TVD に接続</string>
-    <string name="help">TVD 3.2 サーバーの HTTPS アドレスを入力してください。接続後、サーバー画面でログインします。</string>
+    <string name="help">TVD 3.2 サーバーの IP アドレスまたはドメインを入力してください。ポートも指定できます。</string>
+    <string name="use_https">HTTPS を使用</string>
+    <string name="http_title">暗号化されていない HTTP 接続</string>
+    <string name="http_warning">%1$s\nパスワード、セッション、メッセージが盗み見られたり改ざんされたりする恐れがあります。信頼できる LAN 内でのみ使用してください。暗号化には HTTPS を選択してください。</string>
     <string name="server">サーバーアドレス</string>
     <string name="connect">接続</string>
     <string name="forget">サーバーの登録を解除</string>
     <string name="checking">サーバーを確認中…</string>
-    <string name="invalid">パス、パスワード、クエリ、フラグメントを含まない HTTPS アドレスを入力してください。</string>
+    <string name="invalid">パス、認証情報、クエリ、フラグメントを含まない IP アドレスまたはドメインを入力してください。</string>
     <string name="unreachable">TVD に接続できません。アドレス、証明書、ネットワークを確認してください。</string>
     <string name="mismatch">このサーバーは TVD 3.2 に対応していません。</string>
     <string name="switch_server">サーバー</string>

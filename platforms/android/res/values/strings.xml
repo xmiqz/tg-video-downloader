@@ -1,11 +1,14 @@
 <resources>
     <string name="title">Connect to TVD</string>
-    <string name="help">Enter the HTTPS address of your TVD 3.2 server. Sign in on the server page after connecting.</string>
+    <string name="help">Enter the IP address or domain of your TVD 3.2 server, with a port if needed.</string>
+    <string name="use_https">Use HTTPS</string>
+    <string name="http_title">Unencrypted HTTP connection</string>
+    <string name="http_warning">%1$s\nNetwork observers can read or change passwords, sessions and messages. Use only on a trusted LAN. Choose HTTPS for encrypted access.</string>
     <string name="server">Server address</string>
     <string name="connect">Connect</string>
     <string name="forget">Forget this server</string>
     <string name="checking">Checking your server…</string>
-    <string name="invalid">Enter an HTTPS address without a path, password, query or fragment.</string>
+    <string name="invalid">Enter an IP address or domain without a path, credentials, query or fragment.</string>
     <string name="unreachable">Could not reach TVD. Check the address, certificate and network.</string>
     <string name="mismatch">This server is not running TVD 3.2.</string>
     <string name="switch_server">Server</string>
