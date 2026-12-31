@@ -581,19 +581,29 @@ function buildDom() {
 // 列表加载与渲染（app.js:1679-1735 renderTasks 等价）
 // ============================================================
 let taskSummaryRequest = null;
+let queuedTaskSummary = null;
 let taskRead = 0;
 let gridLanguage = null;
 
 export function readTaskSummaries({ afterPending = false } = {}) {
-  // A terminal event may arrive while a pre-completion read is in flight.
+  // A mutation or re-entry must not consume a pre-mutation result. Until
+  // the next read starts, filters and the drawer share that one pending read.
+  if (queuedTaskSummary) return queuedTaskSummary;
   if (taskSummaryRequest) {
-    if (afterPending) return taskSummaryRequest.catch(() => {}).then(() => readTaskSummaries());
-    return taskSummaryRequest;
+    if (!afterPending) return taskSummaryRequest;
+    const refresh = () => {
+      queuedTaskSummary = null;
+      return readTaskSummaries();
+    };
+    queuedTaskSummary = taskSummaryRequest.then(refresh, refresh);
+    return queuedTaskSummary;
   }
   taskSummaryRequest = ensureApi().then(async function (ready) {
     if (!ready) throw new Error("bridge not ready");
     const tasks = await window.pywebview.api.list_tasks();
-    if (!Array.isArray(tasks)) throw Object.assign(new Error(t("taskListInvalid")), { localizedInvalidTaskList: true });
+    if (!Array.isArray(tasks) || tasks.some(row => typeof row?.id !== "string" || !row.id.trim())) {
+      throw Object.assign(new Error(t("taskListInvalid")), { localizedInvalidTaskList: true });
+    }
     return tasks;
   }).finally(function () { taskSummaryRequest = null; });
   return taskSummaryRequest;
@@ -604,7 +614,7 @@ async function loadTasks({filterOnly=false}={}) {
   const request=++taskRead;
   let tasks;
   try {
-    tasks = await readTaskSummaries();
+    tasks = await readTaskSummaries({ afterPending: !filterOnly });
   } catch (e) {
     if (request===taskRead) showTaskListError(e);
     return;
