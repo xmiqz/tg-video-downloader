@@ -1001,6 +1001,18 @@ html[data-theme="wallpaper"][data-lum="bright"] body .tk-card :is(.tk-mact--dang
   border-color: color-mix(in srgb, var(--color-danger) 58%, transparent) !important;
   color: #a51f35 !important;
 }
+/* A translucent danger tint alone can disappear over a saturated capture.
+   Keep the contrast local to destructive buttons on glass task cards. */
+html.liquid body .tk-card .tk-act.u-btn--danger {
+  background: rgba(78, 26, 47, .86);
+  border-color: rgba(255, 97, 114, .68);
+  color: #ffd9df;
+}
+html.liquid[data-lum="bright"] body .tk-card .tk-act.u-btn--danger {
+  background: rgba(255, 226, 231, .92);
+  border-color: rgba(229, 69, 90, .58);
+  color: #a51f35;
+}
 html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
   -webkit-backdrop-filter: blur(18px) saturate(165%);
   backdrop-filter: blur(18px) saturate(165%);
