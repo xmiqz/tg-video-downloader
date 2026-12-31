@@ -1633,10 +1633,18 @@ def create_app(config, *, engine, api, token="", auth=None,
         cancel = threading.Event()
         worker = asyncio.create_task(asyncio.to_thread(
             item_media.process, req, owner, api, open_item, preview_image, cancel))
+        # The full request body has already been consumed. Keep a pending
+        # receive: is_disconnected() can miss events behind HTTP middleware.
+        async def wait_disconnect():
+            while (await request.receive())["type"] != "http.disconnect":
+                await asyncio.sleep(0)
+
+        disconnect = asyncio.create_task(wait_disconnect())
         try:
             while not worker.done():
-                done, _ = await asyncio.wait({worker}, timeout=0.3)
-                if not done and (await request.is_disconnected() or principal() != owner):
+                done, _ = await asyncio.wait(
+                    {worker, disconnect}, timeout=0.3, return_when=asyncio.FIRST_COMPLETED)
+                if disconnect in done or (not done and principal() != owner):
                     return _json_error("media_unauthorized", 401)
             result = worker.result()
             if principal() != owner:
@@ -1662,8 +1670,10 @@ def create_app(config, *, engine, api, token="", auth=None,
             return _json_error(code, status)
         finally:
             cancel.set()
+            disconnect.cancel()
             if worker is not None:
                 worker.add_done_callback(discard)
+            await asyncio.gather(disconnect, return_exceptions=True)
 
     @app.get("/media/file")
     async def media_file(request: Request, task: str = "", src: str = "",
