@@ -28,6 +28,7 @@ const STRINGS = Object.freeze({
   stTpEmpty: ["任务库为空，没有可导出的任务。", "The library is empty; nothing to export.", "タスク一覧が空のため、エクスポートできません。"],
   stTpMeta: ["{0} 条 · 已完成 {1} · {2}", "{0} items · {1} completed · {2}", "{0} 件 · 完了 {1} 件 · {2}"],
   stTpSelectHint: ["勾选后点「导出所选」。", "Select tasks, then click Export selected.", "選択後に「選択項目をエクスポート」を押してください。"],
+  stTpSaveDevice: ["请在系统窗口中选择保存位置。保存成功后会收到提示。", "Choose a location in the system dialog. A message will confirm when the file is saved.", "システム画面で保存先を選んでください。保存が完了すると通知が表示されます。"],
   stTpExported: ["已导出 {0} 个任务。", "Exported {0} tasks.", "{0} 件のタスクをエクスポートしました。"],
   stTpImported: ["已导入 {0} 个任务。", "Imported {0} tasks.", "{0} 件のタスクをインポートしました。"],
   stTpPartialTitle: ["部分导入", "Partial import", "一部インポート"],

@@ -1,6 +1,6 @@
 # 历史界面 · Historical screenshots · 過去の画面
 
-下列链接保留旧版的正式截图，可与当前界面对照。3.1 的三端舞台动画见 [README](../README.md)。
+下列链接保留旧版的正式截图，可与当前界面对照。3.1 的三端舞台动画见 [3.1 RC3 README](https://github.com/xmiqz/tg-video-downloader/blob/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/README.md)。
 
 These screenshots document earlier releases. 過去のリリースの画面を参照できます。
 

@@ -1295,7 +1295,11 @@ async function exportSelectedTasks() {
     return;
   }
   downloadJson(r.filename, r.bundle);
-  panelLocale(panel.statusLine, "stTpExported", r.count);
+  if (typeof window.tvdSaveDocument === "function") {
+    panelLocale(panel.statusLine, "stTpSaveDevice");
+  } else {
+    panelLocale(panel.statusLine, "stTpExported", r.count);
+  }
 }
 
 async function importTaskBundle(file) {

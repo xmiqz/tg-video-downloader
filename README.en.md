@@ -22,7 +22,7 @@ In New Download, load thumbnails on demand, group matches and suspected duplicat
 
 Returning or reloading preserves valid choices. On Windows, **Save choices** keeps a draft for 24 hours. **Restore choices** runs a fresh search and restores unchanged items for review. Downloads require confirmation. The stage shows 30 seconds of speed history. [Media details and interpolated copies](docs/media.md) are available for completed local videos.
 
-This development line has no signed public release. The downloads and screenshots below refer to 3.1 and earlier versions.
+This development line has no signed public release. Download links point to published versions.
 
 On Windows, launch the GUI with `--data-dir "ABSOLUTE_LOCAL_DIRECTORY"` to reuse an existing profile. Close any other instance first. The login remains in that directory while authorization is valid. Run the terminal binary with `--version` to see the version and build.
 
