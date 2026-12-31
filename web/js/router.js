@@ -660,6 +660,12 @@ export async function boot() {
   doc.body.appendChild(ambientEl);
   doc.body.appendChild(frostEl);
   const root = buildShellDom();
+  // These two stable surfaces own every optical pseudo-element. The dock
+  // mounts its children later. Keep each changing URL out of the list tree.
+  const opticalSurfaces = [
+    root.querySelector(".sh-drawer-optics"),
+    root.querySelector("#sh-jobdock"),
+  ].filter(Boolean);
 
   // bridge.js:85-92 _setBackdrop → window._setBackdrop 消费方（2.1
   // app.js:2546-2548 同口径：写背景图；空串清图）
@@ -751,12 +757,14 @@ export async function boot() {
     if (url && (isWallpaperAsset ? html.getAttribute("data-theme") !== "wallpaper"
                                  : !html.classList.contains("liquid"))) return;
     const nextImage = url ? 'url("' + url + '")' : "";
-    if (backdropEl.style.backgroundImage !== nextImage) backdropEl.style.backgroundImage = nextImage;
-    // The optical rim samples only the backdrop, never a snapshot of page text.
-    // Use the same CSS-parsed image so it cannot drift after a wallpaper swap.
-    const opticsImage = backdropEl.style.backgroundImage;
-    if (opticsImage) root.style.setProperty("--sh-optical-source", opticsImage);
-    else root.style.removeProperty("--sh-optical-source");
+    if (backdropEl.style.backgroundImage !== nextImage) {
+      backdropEl.style.backgroundImage = nextImage;
+      const opticsImage = backdropEl.style.backgroundImage;
+      for (const surface of opticalSurfaces) {
+        if (opticsImage) surface.style.setProperty("--sh-optical-source", opticsImage);
+        else surface.style.removeProperty("--sh-optical-source");
+      }
+    }
     if (isWallpaperAsset) {
       ++liquidGeneration;
       if (url !== lastWallpaperUrl) {
