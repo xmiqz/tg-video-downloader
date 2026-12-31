@@ -25,6 +25,7 @@
      仅标准库桩服务器（127.0.0.1:0 托管 web/，逐请求记日志，固定 token）；
      建窗 -> 导航桩 URL -> 程序化三组尺寸变化（Bounds 逐字段 0 误差）
      -> 深色渲染截图 -> WM_CLOSE 干净退出。
+     自检不提供业务 RPC，界面的离线提示不作为任务服务的验收结果。
 
 官方依据（Microsoft.Web.WebView2 NuGet 1.0.4258.31 的 WebView2.h）：
   - Environment.CreateCoreWebView2Controller：44189（vtable 槽 3）；
@@ -1142,10 +1143,12 @@ class _StubServer(http.server.ThreadingHTTPServer):
             self.paths.append(path)
 
     def seen_all(self):
+        # Match the shell's entry document, its stylesheets and ES modules.
+        # A request for a missing asset must not count as a loaded screen.
+        required = {"/", "/css/tokens.css", "/css/shell.css", "/js/path-format.js",
+                    "/js/bridge.js", "/js/router.js", "/css/glass-system.css"}
         with self._lock:
-            paths = set(self.paths)
-        return ("/" in paths and "/style.css" in paths
-                and any(p.startswith("/app.js") for p in paths))
+            return required.issubset(self.paths)
 
 
 def functools_partial(fn, directory):
@@ -1156,9 +1159,15 @@ def functools_partial(fn, directory):
 class _StubHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def send_response(self, code, message=None):
+        self._served = code == 200
+        super().send_response(code, message)
+
     def do_GET(self):
-        self.server.track_path(self.path.split("?")[0])
-        return super().do_GET()
+        self._served = False
+        super().do_GET()
+        if self._served:
+            self.server.track_path(self.path.partition("?")[0])
 
     def log_message(self, fmt, *args):
         # 每请求一行：含请求行与响应状态/字节数
@@ -1329,7 +1338,7 @@ def run_selftest(args):
     url = server.base_url() + "/#t=" + STUB_TOKEN
     host_app = NativeHost(args.user_data, args.loader, debug=args.debug)
     win = host_app.create_window(
-        "TG 视频下载器 v2.0 · T4 原生壳自测",
+        "TG 视频下载器 · 窗口自检（静态资源，未连接任务服务）",
         url, None, 1180, 780, (960, 640), "#07080f", None)
 
     st = _Selftest(host_app, server, win, args.evidence_dir, args.hold)
@@ -1611,7 +1620,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="TG 视频下载器 v2.0 原生壳（ctypes 直宿主 WebView2）")
     parser.add_argument("--selftest", action="store_true",
-                        help="TR-4.1 自测：桩服务器 + 建窗 + 三组尺寸 + 截图")
+                        help="TR-4.1 窗口自检，仅检查静态资源、窗口尺寸和截图，不连接任务服务")
     parser.add_argument("--liquid-sink", action="store_true",
                         help="TR-9.1 液态管线边界自测（进程内 sink）")
     parser.add_argument("--hold", type=float, default=12.0,
