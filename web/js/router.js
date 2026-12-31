@@ -659,6 +659,7 @@ export async function boot() {
   doc.body.appendChild(backdropEl);
   doc.body.appendChild(ambientEl);
   doc.body.appendChild(frostEl);
+  const root = buildShellDom();
 
   // bridge.js:85-92 _setBackdrop → window._setBackdrop 消费方（2.1
   // app.js:2546-2548 同口径：写背景图；空串清图）
@@ -743,17 +744,12 @@ export async function boot() {
   }
   let wallpaperMaterial = null;
   win._setBackdrop = function (url, backendLum) {
-    // A native liquid capture can arrive after the user has switched to the
-    // daily-wallpaper theme. Never let that stale event replace the static
-    // Bing image or its brightness classification.
-    const isWallpaperAsset = typeof url === "string"
-      && /\/wallpaper\//.test(url);
-    if (url && doc.documentElement.getAttribute("data-theme") === "wallpaper"
-        && !doc.documentElement.classList.contains("liquid")
-        && !isWallpaperAsset) {
-      return;
-    }
-    if (isWallpaperAsset && doc.documentElement.getAttribute("data-theme") !== "wallpaper") return;
+    // Only the active source may supply an image. Clearing is also used
+    // during bootstrap, before the next material has been selected.
+    const isWallpaperAsset = typeof url === "string" && /\/wallpaper\//.test(url);
+    const html = doc.documentElement;
+    if (url && (isWallpaperAsset ? html.getAttribute("data-theme") !== "wallpaper"
+                                 : !html.classList.contains("liquid"))) return;
     const nextImage = url ? 'url("' + url + '")' : "";
     if (backdropEl.style.backgroundImage !== nextImage) backdropEl.style.backgroundImage = nextImage;
     // The optical rim samples only the backdrop, never a snapshot of page text.
@@ -821,11 +817,13 @@ export async function boot() {
     doc.documentElement.classList.toggle("liquid", eff === "liquid");
     if (isBing) wallpaperPending = true;   // 图层尚未建，稍后再拉图
   }
-  try {
-    applyAppearance((win.localStorage.getItem("appearance") || "dark").toLowerCase());
-  } catch (e) { /* 私有模式等异常沿用系统主题 */ }
+  let startupMode = doc.documentElement.getAttribute("data-start-appearance");
+  if (!startupMode) {
+    try { startupMode = win.localStorage.getItem("appearance"); }
+    catch (e) { /* Local storage can be disabled. */ }
+  }
+  applyAppearance((startupMode || "dark").toLowerCase());
 
-  const root = buildShellDom();
   let routeTitle = "";
   function updateShellLanguage() {
     const language = activeLanguage();
