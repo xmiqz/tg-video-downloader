@@ -153,6 +153,9 @@ public final class MainActivity extends Activity {
             + " .setup-shell{padding-top:max(16px,'+h+'px);padding-bottom:max(24px,'+b+'px)}"
             + " .sh-scroll{padding-top:14px} .sh-bottombar{bottom:'+(10+b)+'px}"
             + " .u-overlay-panel{padding-bottom:calc(var(--space-5) + '+b+'px)}"
+            + " .u-overlay.tk-sheet-ov{padding-top:calc(8px + '+h+'px);"
+            + "padding-bottom:calc(8px + '+b+'px)}"
+            + " .u-overlay.tk-sheet-ov .u-overlay-panel{height:100%}"
             + " @media(max-width:639.98px){.sh-jobdock{bottom:'+(84+b)+'px}"
             + " .u-actionbar{bottom:'+(72+b)+'px}}';})()", null);
     }
