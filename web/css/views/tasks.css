@@ -105,6 +105,7 @@
    style.css:484；minmax 322px 为旧壳既有视觉常量） */
 @media (min-width: 768px) {
   .tk-grid { grid-template-columns: repeat(auto-fill, minmax(322px, 1fr)); }
+  .tk-grid > .u-empty { grid-column: 1 / -1; }
 }
 
 /* ---------- 3. 任务卡（对照 style.css:485-509 task-card 族） ---------- */

@@ -1262,6 +1262,7 @@ html[data-theme="wallpaper"][data-lum="bright"] {
   --tvg-heading-halo: rgba(249, 252, 255, .90);
 }
 html.liquid body .nw-step,
+html.liquid body .u-empty :is(.u-empty-title, .u-empty-hint, .u-empty-ico),
 html.liquid body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
   :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub),
 html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
@@ -1271,6 +1272,9 @@ html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
     0 0 3px var(--tvg-heading-outline), 0 1px 6px var(--tvg-heading-halo);
 }
 html.liquid body .nw-step i { text-shadow: none; }
+html.liquid body .tk-card .tk-channel {
+  color: color-mix(in srgb, var(--color-primary) 28%, var(--tvg-heading-ink));
+}
 /* A frame's average tone cannot predict the small patch beneath a notice. */
 html.liquid body :is(.sh-guestbar, .st-guest-row) {
   color: #ffdc9e;
