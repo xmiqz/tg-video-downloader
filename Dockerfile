@@ -41,7 +41,7 @@ COPY src/server_app.py src/server_auth.py src/server_config.py src/gui.py src/ho
      src/tg_video_dl.py src/wallpaper.py src/taskport.py src/docker-entrypoint.py LICENSE /app/
 COPY src/telegram_login.py src/tvd_media.py src/tvd_search_filters.py src/tvd_download_errors.py src/tvd_resume.py src/tvd_integrity.py src/tvd_retry.py src/tvd_transfer.py src/tvd_download.py src/tvd_session.py src/tvd_scheduler.py src/tvd_accounts.py src/tvd_search.py src/tvd_messages.py src/tvd_storage.py src/tvd_reconcile.py src/tvd_files.py src/tvd_application.py src/tvd_persistence.py src/tvd_download_ui.py src/tvd_task_application.py src/tvd_job_application.py src/tvd_config.py src/tvd_models.py src/tvd_io.py /app/
 COPY src/tvd_smb.py src/tvd_smb_registry.py src/tvd_smb_task_selection.py src/tvd_smb_delivery.py src/tvd_smb_task_delivery.py /app/
-COPY src/tvd_control.py src/tvd_execution.py src/tvd_agent.py src/tvd_update.py /app/
+COPY src/tvd_control.py src/tvd_execution.py src/tvd_agent.py src/tvd_tui_locale.py src/tvd_update.py /app/
 COPY src/tvd_preview_dedup.py src/tvd_preview_thumbnail.py src/tvd_preview_draft.py src/tvd_task_summary.py src/tvd_item_media.py /app/
 COPY web /app/web
 
