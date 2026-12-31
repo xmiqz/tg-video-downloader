@@ -356,7 +356,6 @@ function bridgeReady() {
     window.pywebview && window.pywebview.api);
 }
 
-let pyReadyHandler = null;
 let apiReadyP = null;
 
 function ensureApi() {
@@ -364,15 +363,13 @@ function ensureApi() {
     return Promise.resolve(true);   // 布尔；绝不 resolve 桥对象
   }
   if (!apiReadyP) {
+    // The sidebar shares this read even after the task view unmounts.
+    // Keep one listener until the bridge responds, then allow a fresh wait.
     apiReadyP = new Promise(function (resolve) {
-      pyReadyHandler = function () {
-        pyReadyHandler = null;
+      window.addEventListener("pywebviewready", function () {
+        apiReadyP = null;
         resolve(bridgeReady());     // 布尔；绝不 resolve 桥对象
-      };
-      window.addEventListener("pywebviewready", pyReadyHandler);
-    }).then(function (ready) {
-      apiReadyP = null;
-      return ready;                 // 布尔透传
+      }, { once: true });
     });
   }
   return apiReadyP;
@@ -521,11 +518,6 @@ function unbindList() {
     window.removeEventListener("tg:dl_phase", dlPhaseHandler);
     dlPhaseHandler = null;
   }
-  if (pyReadyHandler) {
-    window.removeEventListener("pywebviewready", pyReadyHandler);
-    pyReadyHandler = null;
-  }
-  apiReadyP = null;
 }
 
 function resetPhaseTimers() {
