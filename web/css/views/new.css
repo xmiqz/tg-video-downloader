@@ -738,6 +738,7 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
+.nw-det-meta { word-break: normal; overflow-wrap: anywhere; }
 .nw-det-text { color: var(--input-text); }
 /* 移动断点：详情钮命中区回补 44（FR-24） */
 @media (max-width: 767.98px) {
@@ -1156,12 +1157,20 @@
   }
 }
 @media (max-width:550px), (max-height:600px) {
+  /* Bound embedded pickers too, so both action bars share a scrollport. */
+  .vw-new.nw-picker-page:has(.nw-picker:not([hidden])) { max-height: calc(100dvh - 28px); }
+  .nw-picker > .nw-picker-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--color-surface-raise);
+  }
   .nw-picker > .nw-actions {
     position:sticky;
     bottom:0;
     z-index:2;
     background:var(--color-surface-raise);
   }
-  .nw-picker-page .nw-picker {scroll-padding-bottom:104px}
+  .nw-picker-page .nw-picker {scroll-padding-top:54px;scroll-padding-bottom:104px}
   .nw-picker .nw-list {overscroll-behavior:auto}
 }

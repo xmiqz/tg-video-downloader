@@ -10,6 +10,7 @@ const STRINGS = Object.freeze({
   namingField: ["拟命名", "Proposed name", "変更後の名前"],
   namingPlaceholder: ["留空=保持原名", "Leave blank to keep original", "空欄の場合は元の名前を保持"],
   namingRenamed: ["已改名（已下载）", "Renamed (downloaded)", "名前変更済み（ダウンロード済み）"],
+  namingPreview: ["拟用名称", "Proposed name", "変更後の名前（予定）"],
   namingRecorded: ["已登记（未下载）", "Name saved (not downloaded)", "名前登録済み（未ダウンロード）"],
   namingKeep: ["不改名", "Keep original", "元の名前を保持"],
   namingNote: ["勾选=参与命名；取消勾选=使用原文件名；未下载条目下载完成即按此命名", "Select items to rename; deselect to keep original filenames. Pending files use the new name upon download.", "選択した項目の名前を変更し、選択解除した項目は元の名前を保持します。未ダウンロードの項目は完了後に適用されます。"],

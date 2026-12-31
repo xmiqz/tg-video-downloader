@@ -39,7 +39,7 @@ import {
 // T64b 命名区共用模块（与任务编辑页同源文案/档位语义）
 import {
   createNamingBar, effectiveName, isRenameOn, nameWideParam,
-  normalizeMode, participates, rowNameStateText, tierChanged,
+  normalizeMode, participates, rowNameState, tierChanged,
 } from "../naming.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
@@ -2168,7 +2168,7 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : t("namingKeep");
+      stateTag.textContent = rnCheck.checked ? previewNameState(it) : t("namingKeep");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
@@ -2188,7 +2188,7 @@ function buildRow(it) {
       nameText.nodeValue = rnCheck.checked
         ? (rnInput.value.trim() || String(it.name || ""))
         : String(it.name || "");
-      stateTag.textContent = rnCheck.checked ? rowNameStateText(it) : t("namingKeep");
+      stateTag.textContent = rnCheck.checked ? previewNameState(it) : t("namingKeep");
       stateTag.classList.toggle("is-on", rnCheck.checked);
     },
   });
@@ -2215,10 +2215,13 @@ function buildRow(it) {
       fresh.querySelector(".nw-det-btn")?.focus({preventScroll:true});
     },
   });
-  // T64b：行内两态标签（已改名（已下载）/ 已登记（未下载））
+  // 名称预览与保留选择的持久化结果分开显示。
+  function previewNameState(item) {
+    return t(rowNameState(item) === "renamed" ? "namingRenamed" : "namingPreview");
+  }
   const stateTag = el("span", {
     class: "nw-rn-state" + (useRn ? " is-on" : ""),
-    text: useRn ? rowNameStateText(it) : t("namingKeep"),
+    text: useRn ? previewNameState(it) : t("namingKeep"),
   });
   // T64b：命名档位关闭时不渲染行内命名控件（默认不改名，行只读原名）；
   // 详情钮始终保留（不随命名档位消失）
