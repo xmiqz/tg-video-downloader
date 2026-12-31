@@ -456,6 +456,8 @@ let openRootBusy = false;
 let saveRootBusy = false;
 let confirmOv = null;
 let appearanceRevision = 0;       // Ignore a settings read overtaken by a user choice.
+let appearanceWrite = null;
+let pendingAppearance = null;
 let hintBound = false;
 let hintHandler = null;
 
@@ -1070,6 +1072,8 @@ async function loadAll() {
   } catch (e) { /* 失败保留输入现值 */ }
   // 外观引导（app.js:2585-2593 bootAppearance）
   try {
+    if (appearanceWrite) await appearanceWrite;
+    if (revision !== appearanceRevision) return;
     const r = await window.pywebview.api.get_appearance();
     if (revision === appearanceRevision && r && r.ok && r.mode) {
       try { localStorage.setItem("appearance", r.mode); } catch (e) {}
@@ -1597,20 +1601,40 @@ function onAppearanceSeg(mode, flags) {
   setAppearance(mode);
 }
 
-async function setAppearance(mode) {
+function setAppearance(mode) {
   try { localStorage.setItem("appearance", mode); } catch (e) {}
   applyAppearance(mode);
+  // Render immediately. The host persists the mode and switches capture
+  // together, so finish one write before sending the newest pending choice.
+  pendingAppearance = mode;
+  if (!appearanceWrite) appearanceWrite = flushAppearance();
+}
+
+async function flushAppearance() {
+  try {
+    while (pendingAppearance !== null) {
+      const mode = pendingAppearance;
+      pendingAppearance = null;
+      await saveAppearance(mode);
+    }
+  } finally {
+    appearanceWrite = null;
+  }
+}
+
+async function saveAppearance(mode) {
   let r = null;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
-    r = await window.pywebview.api.set_appearance(mode);   // 同步直调
+    r = await window.pywebview.api.set_appearance(mode);
   } catch (e) {
+    if (pendingAppearance !== null) return;
     return toast("error",
       "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2578 逐字
       (e && e.message) || String(e));
   }
-  if (!r || !r.ok) {
+  if (pendingAppearance === null && (!r || !r.ok)) {
     toast("error",
       "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2581 逐字
       (r && (r.error || r)) || "后端保存未生效");
