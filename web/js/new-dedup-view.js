@@ -7,12 +7,17 @@ export function createDedupState() {
   return {options:{mergeExact:true, mergeSuspected:true,separatedKeys:[],manualGroups:[]},
     sort:"original",open:new Set(),splits:new Map(),manualSplits:new Set()};
 }
+// Row identities and group membership do not change when a checkbox changes.
+// Keep the same policy for a local repaint, a full rebuild and submission.
+export function selectionForProjection(projection,selected) {
+  const plan=projectSelection(projection,[...selected]);
+  return {plan,statuses:new Map(plan.states.map(value=>[value.id,value]))};
+}
 export function buildDedupView(rows,state,selected,filtered=rows,locale="en") {
   const projection=orderDedupProjection(rows,projectDedup(rows,state.options),
     {sort:state.sort,locale});
-  const plan=projectSelection(projection,[...selected]);
+  const {plan,statuses}=selectionForProjection(projection,selected);
   const visibility=new Set(filtered);
-  const statuses=new Map(plan.states.map(value=>[value.id,value]));
   const groups=projection.groups.filter(g=>g.memberIndices.some(i=>visibility.has(rows[i])));
   const groupById=new Map(projection.groups.map(g=>[g.id,g]));
   const clusterById=new Map(projection.clusters.map(c=>[c.id,c]));
