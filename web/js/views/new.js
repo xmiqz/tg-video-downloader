@@ -1279,7 +1279,7 @@ function buildDom() {
   const vsearch = el("input", {
     id: "nw-search", type: "text", class: "nw-input nw-search-input",
     placeholder: t("skydiveUi63"), "data-i18n-placeholder": "skydiveUi63", autocomplete: "off",
-    oninput: function () { renderPreview(); },
+    oninput: function () { renderPreview({reuseRows:true}); },
   });
   const selAllBtn = el("button", {
     class: "u-btn u-btn--ghost", type: "button", text: t("skydiveUi64"), "data-i18n": "skydiveUi64",
@@ -1300,7 +1300,10 @@ function buildDom() {
   }});
   const dedupSort=el("select",{class:"nw-input",onchange:function(){
     if(startBusy){dedupSort.value=dedupState.sort;return;}
-    dedupState.sort=dedupSort.value;rerenderDedup();
+    dedupState.sort=dedupSort.value;
+    const top=refs.list.scrollTop;
+    renderPreview({reuseRows:true});
+    refs.list.scrollTop=top;
   }},["original","date","size","duration","name"].map(value=>el("option",{value,text:value})));
   const dedupCount=el("span",{class:"nw-dedup-count",role:"status","aria-live":"polite"});
   const dedupManualReset=el("button",{type:"button",class:"u-btn u-btn--ghost",hidden:true,onclick:function(){
@@ -2439,16 +2442,55 @@ function scheduleDedupRender(){
   if(typeof requestAnimationFrame==="function")requestAnimationFrame(run);else setTimeout(run,0);
 }
 
-function renderPreview() {
+// Only a filter or sort can reuse these nodes. A stream, changed grouping,
+// invalid identity, hidden alternatives or a manual action needs the full path.
+function reconcilePreviewRows(before, view) {
+  if (!before || searchJob?.streaming || dedupRenderScheduled ||
+      !before.plan.ok || !view.plan.ok || !before.groups.length ||
+      !view.groups.length || dedupState.options.separatedKeys.length ||
+      (!dedupState.options.mergeExact && !dedupState.options.mergeSuspected) ||
+      refs.list.childElementCount!==before.groups.length) return false;
+  const simple=g=>g.kind==="single" && g.selectable;
+  if (!before.groups.every(simple) || !view.groups.every(simple)) return false;
+  for (const group of before.groups) {
+    const key=group.primaryKey;
+    const row=rowByKey.get(key);
+    if (row?.parentNode?.parentNode!==refs.list ||
+        view.groupByKey.get(key)?.id!==group.id ||
+        before.statuses.get(group.id).chosenKey!==view.statuses.get(group.id)?.chosenKey) return false;
+  }
+  for (const group of before.groups) {
+    if (!view.visibility.has(previewData.items[group.first])) {
+      rowByKey.get(group.primaryKey).parentNode.remove();
+      rowByKey.delete(group.primaryKey);
+    }
+  }
+  let cursor=refs.list.firstElementChild;
+  for (const group of view.groups) {
+    if (!rowByKey.has(group.primaryKey)) appendDedupGroup(view,group);
+    const host=rowByKey.get(group.primaryKey).parentNode;
+    if (cursor===host) cursor=cursor.nextElementSibling;
+    else if (cursor) refs.list.insertBefore(host,cursor);
+  }
+  return true;
+}
+
+function renderPreview({reuseRows=false}={}) {
   if (!refs) return;
   previewThumbs.setJob(String(previewData.job_id||""));
-  refreshNamingNote();                 // T64b：档位/提示随结果集刷新
+  if (!reuseRows) refreshNamingNote();
   const q = refs.vsearch.value.trim().toLowerCase(); // app.js:788
   const searchParams = previewData.params || {};
   const durationRows = filterRowsByDuration(
     previewData.items, searchParams.min_duration, searchParams.max_duration);
   const filtered = filterRows(durationRows,q);
+  const before=currentDedupView;
   currentDedupView=effectiveDedupView(filtered);
+  if (reuseRows && reconcilePreviewRows(before,currentDedupView)) {
+    refreshDedupCount(currentDedupView);
+    setSelCount(currentDedupView.plan.chosenKeys.length);
+    return;
+  }
   refreshDedupToolbar(currentDedupView);
   const effectiveCount=currentDedupView.plan.chosenKeys.length;
   const streamingEmpty = !previewData.items.length && searchJob && searchJob.streaming;
