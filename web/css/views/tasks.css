@@ -93,6 +93,16 @@
 }
 /* 筛选分段：手机横滑由 .u-seg-scroll overflow-x:auto 承载（FR-25 ④） */
 .tk-toolbar .u-seg { flex: none; margin-left: auto; min-width: 0; }  /* 2.1 .segmented 贴右（style.css:474 space-between） */
+@media (max-width: 419.98px) {
+  .tk-toolbar .u-seg { box-sizing: border-box; width: 100%; }
+  .tk-toolbar .u-seg-scroll { flex: 1 1 auto; }
+  .tk-toolbar .u-seg-item {
+    box-sizing: border-box;
+    flex: 1 0 auto;
+    min-width: 44px;
+    padding-inline: var(--space-1);
+  }
+}
 
 /* ---------- 2. 列表区（对照 style.css:484 task-grid） ---------- */
 .tk-grid {
