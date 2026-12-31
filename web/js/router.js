@@ -840,6 +840,18 @@ export async function boot() {
     doc.querySelectorAll(".u-toaster").forEach(host => applyTranslations(host, language));
     doc.title = routeTitle ? t(routeTitle, language) + " - " + t("app", language) : t("app", language);
   }
+  // Set the first track width before mounting. Starting a wide shell on
+  // the 72px rail wraps its labels until the first width transition ends.
+  // Later viewport changes still animate through the same breakpoints.
+  const mqBar = win.matchMedia("(max-width: 639.98px)");
+  const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
+  const railEl = root.querySelector("#sh-side");
+  function setShellForm() {
+    const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
+    root.setAttribute("data-shell-form", f);
+    return f;
+  }
+  syncSideForm(setShellForm());
   doc.body.appendChild(root);
   // The trusted native SMB panel still owns its own form, credentials and
   // dismissal. Mirror its open/close visually without adding a web RPC.
@@ -900,12 +912,9 @@ export async function boot() {
   });
 
   // —— 断点形态：matchMedia 订阅，旋转/拖窗实时切换（不刷新页面）——
-  const mqBar = win.matchMedia("(max-width: 639.98px)");
-  const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
   function syncForm() {
-    const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
     const previous = root.getAttribute("data-shell-form");
-    root.setAttribute("data-shell-form", f);
+    const f = setShellForm();
     if (previous && previous !== f) {
       closeDrawer();
       closeRail({ breakpoint: true });
@@ -987,7 +996,6 @@ export async function boot() {
   // —— One responsive sidebar; the phone bottom bar just acts as its opener ——
   const maskEl = doc.getElementById("sh-drawer-mask");
   const phoneMenu = doc.getElementById("sh-burger");
-  const railEl = doc.getElementById("sh-side");
   const drawerEl = railEl;
   const railMenu = doc.getElementById("sh-rail-menu");
   const drawerClose = doc.getElementById("sh-drawer-close");
