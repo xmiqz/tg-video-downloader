@@ -2420,7 +2420,11 @@ function appendDedupGroup(view,g) {
     refs.list.append(host);
     return;
   }
-  if(merged && dedupState.open.has(g.id)){
+  const expanded = merged && dedupState.open.has(g.id);
+  if(expanded){
+    host.classList.add("is-expanded");
+    host.setAttribute("role","group");
+    host.setAttribute("aria-label",dedupText("可选来源","Available sources","選択可能なソース"));
     for(const idx of g.memberIndices) appendRow(previewData.items[idx],host);
   }else appendRow(row,host);
   const actions=el("div",{class:"nw-dedup-actions"});
@@ -2436,7 +2440,7 @@ function appendDedupGroup(view,g) {
     });
     badge.setAttribute("aria-expanded",String(open));
     actions.append(badge);
-    if(open)actions.append(dedupAction(dedupText("取消合并","Split group","まとめを解除"),"split",()=>{
+    if(open)host.append(dedupAction(dedupText("取消合并","Split group","まとめを解除"),"split",()=>{
       splitDedupGroup(dedupState,g);rerenderDedup(primary,"restore");
     }));
   }else{

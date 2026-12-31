@@ -1176,3 +1176,54 @@
   .nw-picker-page .nw-picker {scroll-padding-top:54px;scroll-padding-bottom:104px}
   .nw-picker .nw-list {overscroll-behavior:auto}
 }
+
+/* Expanded sources remain selectable rows with their original identities.
+   Keep the source type ahead of metadata even on the narrowest layout. */
+.nw-picker .nw-list .nw-dedup-group.is-expanded {
+  margin-block: 3px;
+  padding: 4px;
+  border: 1px solid var(--nwp-line);
+  border-radius: 12px;
+  background: var(--nwp-control);
+}
+.nw-picker .nw-list .is-expanded .nw-row {
+  grid-template-columns: auto 68px minmax(0,1fr) auto;
+  gap: 3px 7px;
+  padding: 4px;
+  min-height: 50px;
+  align-items: center;
+}
+.nw-picker .is-expanded .nw-cover-slot { width: 100%; min-width: 0; }
+.nw-picker .is-expanded .nw-preview-thumb { height: 42px; }
+.nw-picker .is-expanded .nw-info .nw-sub {
+  flex-wrap: wrap;
+  white-space: normal;
+  gap: 2px 4px;
+  line-height: 1.35;
+}
+.nw-picker .is-expanded .nw-sub .nw-meta-source {
+  order: -1;
+  font-weight: 600;
+  color: var(--nwp-ink);
+}
+.nw-picker .is-expanded .nw-sub .nw-meta-source::before { content: none; }
+.nw-picker .is-expanded .nw-meta-snippet { display: none; }
+.nw-picker .is-expanded > [data-action="split"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  min-height: 40px;
+  color: var(--nwp-ink);
+  border: 1px solid var(--nwp-line);
+  border-radius: 10px;
+}
+@media (max-width: 767px) {
+  .nw-picker .nw-list .is-expanded .nw-row {
+    grid-template-columns: 62px minmax(0,1fr) minmax(58px,24%);
+    gap: 2px 5px;
+  }
+  .nw-picker .is-expanded .nw-info .nw-sub { font-size: .68rem; }
+  .nw-picker .is-expanded .nw-name { font-size: .85rem; }
+  .nw-picker .is-expanded .nw-side { min-width: 0; overflow-wrap: anywhere; }
+  .nw-picker .is-expanded .nw-sub .nw-meta-size { display: none; }
+}
