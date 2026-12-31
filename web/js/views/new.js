@@ -2187,7 +2187,11 @@ function buildRow(it) {
       const fresh = buildRow(it);
       const actions = row0?.querySelector(".nw-dedup-actions");
       if (actions) fresh.querySelector(".nw-side").append(actions);
-      if (row0 && row0.parentNode) row0.parentNode.replaceChild(fresh, row0);
+      if (row0 && row0.parentNode) {
+        const host = row0.parentNode;
+        host.replaceChild(fresh, row0);
+        syncGroupLayout(host);
+      }
       rowByKey.set(k, fresh);
       fresh.querySelector(".nw-det-btn")?.focus({preventScroll:true});
     },
@@ -2367,6 +2371,15 @@ function dedupAction(label,action,cb) {
   return el("button",{class:"u-btn u-btn--ghost nw-dedup-action",type:"button",
     dataset:{action},text:label,onclick:function(){if(!startBusy)cb();}});
 }
+// Keep the size hint local to a plain result. Recheck when a detail row
+// is replaced. A selector that inspects descendants during every sort
+// makes the browser revisit even the off-screen subtrees.
+function syncGroupLayout(host) {
+  const plain = !host.classList.contains("is-merged") &&
+    !host.querySelector(".is-in-task, .nw-det, .nw-rename:not(:empty), .nw-dedup-actions");
+  host.classList.toggle("is-plain", plain);
+}
+
 function appendDedupGroup(view,g) {
   const row=groupDisplayRow(previewData.items,view,g);
   const primary=previewIdentity(row);
@@ -2427,6 +2440,7 @@ function appendDedupGroup(view,g) {
     actions.addEventListener("click", ev => ev.stopPropagation());
     host.querySelector(".nw-side").append(actions);
   }
+  syncGroupLayout(host);
   refs.list.append(host);
 }
 // Coalesce append-only frames to one rendering per frame. Terminal frames are
