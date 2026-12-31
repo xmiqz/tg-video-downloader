@@ -1206,23 +1206,38 @@ html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
 }
 /* Headings belong to the page, not to a separate glass card. A narrow
    opposite-tone halo follows the letterforms rather than covering the photo. */
+html.liquid,
 html[data-theme="wallpaper"] {
   --tvg-heading-ink: #f5f8ff;
   --tvg-heading-outline: rgba(11, 17, 29, .94);
   --tvg-heading-halo: rgba(11, 17, 29, .82);
 }
+html.liquid[data-lum="bright"],
 html[data-theme="wallpaper"][data-lum="bright"] {
   --tvg-heading-ink: #172337;
   --tvg-heading-outline: rgba(249, 252, 255, .98);
   --tvg-heading-halo: rgba(249, 252, 255, .90);
 }
+html.liquid body .nw-step,
+html.liquid body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
+  :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub),
 html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
   :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub) {
   color: var(--tvg-heading-ink);
-  text-shadow: 0 1px 1px var(--tvg-heading-outline),
-    1px 0 1px var(--tvg-heading-outline), -1px 0 1px var(--tvg-heading-outline),
-    0 -1px 1px var(--tvg-heading-outline), 0 1px 5px var(--tvg-heading-halo);
+  text-shadow: 0 0 2px var(--tvg-heading-outline),
+    0 0 3px var(--tvg-heading-outline), 0 1px 6px var(--tvg-heading-halo);
 }
+html.liquid body .nw-step i { text-shadow: none; }
+/* A frame's average tone cannot predict the small patch beneath a notice. */
+html.liquid body :is(.sh-guestbar, .st-guest-row) {
+  color: #ffdc9e;
+  background: rgba(43, 29, 18, .79);
+}
+html.liquid[data-lum="bright"] body :is(.sh-guestbar, .st-guest-row) {
+  color: #603509;
+  background: rgba(255, 241, 215, .82);
+}
+html.liquid .sh-guestbar::before { color: currentColor; }
 html[data-theme="wallpaper"].wp-adaptive .sh-guestbar { color: var(--color-text-strong); }
 html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
   color: var(--color-text-muted);
@@ -1395,6 +1410,51 @@ html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="
   }
   :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
     body :is(.u-seg-thumb, .seg-thumb) { background: #d0dfee; }
+}
+
+
+/* Contrast changes with each new desktop frame. Text and its surface must
+   switch together. Keep focus, spring, thumb and press feedback independent. */
+html.liquid body :is(.sh-guestbar, .st-guest-row, .nw-step i) {
+  transition-property: border-color;
+}
+html.liquid body :is(.sh-side .sh-nav-item, .u-seg-item) {
+  transition-property: background-color, box-shadow;
+}
+html.liquid body :is(.sh-bar-menu, .sh-bottombar .sh-nav-item) {
+  transition-property: box-shadow, transform;
+}
+html.liquid body .nw-step > span {
+  border-radius: 6px;
+  padding: 2px 5px;
+  background: rgba(19, 29, 47, .66);
+  text-shadow: none;
+}
+html.liquid[data-lum="bright"] body .nw-step > span {
+  background: rgba(248, 251, 255, .80);
+}
+
+/* The average desktop brightness can disagree with the small area behind
+   a filter. Keep a translucent base under the whole group, including its
+   unselected actions. No additional blur or background sampling is needed. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  html.liquid body :is(.tk-toolbar .u-seg, .u-seg.nw-save-types, .u-seg.tk-acct-seg,
+                        .nw-acctseg .u-seg, .u-seg.st-appearance) {
+    background: rgba(14, 23, 42, .66);
+  }
+  html.liquid[data-lum="bright"] body :is(.tk-toolbar .u-seg, .u-seg.nw-save-types,
+      .u-seg.tk-acct-seg, .nw-acctseg .u-seg, .u-seg.st-appearance) {
+    background: rgba(247, 250, 255, .79);
+  }
+  html.liquid:not([data-lum="bright"]) body :is(.tk-toolbar, .nw-save-types,
+      .tk-acct-seg, .nw-acctseg, .st-appearance) .u-seg-item:not(:disabled) {
+    color: #f2f6ff;
+  }
+}
+html.liquid body :is(.st-hint, .tk-acct-label, .tk-acct-note, .nw-taskacct-label,
+                     .nw-taskacct-note, .nw-hint, .nw-save-note) {
+  color: var(--tvg-heading-ink);
+  opacity: 1;
 }
 
 /* Settings cards move; the wallpaper they reveal does not. On wider views
