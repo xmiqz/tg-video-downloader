@@ -135,12 +135,26 @@
     rgba(255, 255, 255, .72) 0%,
     rgba(255, 255, 255, .57) 48%,
     rgba(255, 255, 255, .46) 100%);
+  --tvg-glass-inset-bg: rgba(20, 30, 60, .055);
+  --tvg-glass-inset-border: rgba(20, 30, 60, .10);
+}
+
+/* On bright captures the text already uses the light theme's ink. Pair
+   it with the same overlay material as a bright wallpaper, including the
+   solid fallback. Login and its nested confirmation keep their dark card. */
+:root[data-theme="wallpaper"][data-lum="bright"],
+html.liquid[data-lum="bright"] body :is(
+  .u-overlay:not(.lg-shared-overlay, .lg-confirm),
+  .u-toast, .u-actionbar, .modal.glass, .ed-folder-modal, .bulk-bar
+) {
   --tvg-glass-overlay-bg: linear-gradient(160deg,
     rgba(255, 255, 255, .97) 0%,
     rgba(250, 252, 255, .95) 54%,
     rgba(245, 248, 253, .93) 100%);
-  --tvg-glass-inset-bg: rgba(20, 30, 60, .055);
-  --tvg-glass-inset-border: rgba(20, 30, 60, .10);
+  --tvg-glass-overlay-solid: #f2f5fb;
+  --tvg-glass-overlay-border: rgba(20, 30, 60, .14);
+  --tvg-glass-overlay-shadow: 0 28px 80px rgba(0, 0, 0, .32);
+  --tvg-glass-overlay-top-hi: inset 0 1px 0 rgba(255, 255, 255, .86);
   --tvg-glass-overlay-text: #1b2233;
   --tvg-glass-overlay-muted: rgba(27, 34, 51, .68);
   --tvg-glass-overlay-faint: rgba(27, 34, 51, .45);
@@ -1002,17 +1016,34 @@ html[data-theme="wallpaper"][data-lum="bright"] body .tk-card :is(.tk-mact--dang
   color: #a51f35 !important;
 }
 /* A translucent danger tint alone can disappear over a saturated capture.
-   Keep the contrast local to destructive buttons on glass task cards. */
-html.liquid body .tk-card .tk-act.u-btn--danger {
+   Keep destructive controls and inline errors readable on both materials. */
+html.liquid body :is(
+  .u-btn--danger, .tk-mact--danger, .nw-err:not(:empty),
+  .st-err-line:not(:empty), .nw-pnote.error:not(:empty)
+) {
   background: rgba(78, 26, 47, .86);
   border-color: rgba(255, 97, 114, .68);
   color: #ffd9df;
 }
-html.liquid[data-lum="bright"] body .tk-card .tk-act.u-btn--danger {
+html.liquid[data-lum="bright"] body :is(
+  .u-btn--danger, .tk-mact--danger, .nw-err:not(:empty),
+  .st-err-line:not(:empty), .nw-pnote.error:not(:empty)
+) {
   background: rgba(255, 226, 231, .92);
   border-color: rgba(229, 69, 90, .58);
   color: #a51f35;
 }
+/* Only a nonempty message gets a reading surface. Leave the settings
+   page's reserved space and the search form's empty state alone. */
+html.liquid body :is(.nw-err, .st-err-line, .nw-pnote.error):not(:empty) {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+html.liquid body .lg-view .lg-err { color: #ffd9df; }
 html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
   -webkit-backdrop-filter: blur(18px) saturate(165%);
   backdrop-filter: blur(18px) saturate(165%);
