@@ -81,10 +81,14 @@ const REF_SOURCE_LABEL = { reply: ["[引用]", "[Reply]", "[返信]"], album: ["
 //        或 {ok:false,error:"请输入频道"}
 // 默认值口径照旧壳 `value || x`：空串 limit→30、min/max→0、date→""
 // ============================================================
+function missingChannelText() {
+  return tr("请输入频道", "Enter a channel", "チャンネルを入力してください");
+}
+
 export function collectParams(f) {
   const src = f || {};
   const channel = String(src.channel == null ? "" : src.channel).trim();
-  if (!channel) return { ok: false, error: tr("请输入频道", "Enter a channel", "チャンネルを入力してください") };
+  if (!channel) return { ok: false, error: missingChannelText() };
   return {
     ok: true,
     params: {
@@ -1212,6 +1216,12 @@ function buildDom() {
   ]);
 
   const errBox = el("p", { class: "nw-err", role: "alert" });
+  channel.addEventListener("input", function (event) {
+    if (!event.isComposing && errBox.textContent && channel.value.trim() &&
+        errBox.textContent === missingChannelText()) {
+      errBox.textContent = "";
+    }
+  });
   const noteBox = el("p", { class: "nw-note" });
   const searchBtn = el("button", {
     class: "u-btn u-btn--primary nw-search-btn", type: "button",
