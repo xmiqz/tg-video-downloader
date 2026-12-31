@@ -1032,6 +1032,10 @@
       contain-intrinsic-block-size: auto calc(var(--nwp-row-min) + 2 * var(--nwp-row-pad) + var(--nwp-row-line));
       overflow-clip-margin: 10px;
     }
+    /* Keep the focus ring and thumbnail on the normal paint path. */
+    .nw-picker .nw-list > .nw-dedup-group.is-plain:focus-within {
+      content-visibility: visible;
+    }
   }
 }
 .nw-picker .nw-list .nw-row {
