@@ -1802,7 +1802,7 @@ function queueMax() {
       bar.className = "xian-stage-storage-meter";
       bar.max = d.total;
       bar.value = Math.min(d.used, d.total);
-      bar.setAttribute("aria-label", "目标存储已用容量");
+      bar.setAttribute("aria-label", tr("目标存储已用容量"));
       chip.appendChild(bar);
     }
     appendNodeLine(chip, "xian-stage-node-sub", tr("可用") + " " + cap(d.free));
@@ -1811,7 +1811,7 @@ function queueMax() {
     }
     if (d.simulated === true) {
       chip.setAttribute("data-storage-route-demo", "true");
-      appendNodeLine(chip, "xian-stage-node-sub xian-stage-telemetry-note", "存储数据 / 路径 · 演示");
+      appendNodeLine(chip, "xian-stage-node-sub xian-stage-telemetry-note", tr("存储数据 / 路径 · 演示"));
     }
   }
   function renderNodeOverlay() {

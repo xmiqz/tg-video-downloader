@@ -122,6 +122,8 @@ const labels = Object.freeze({
   "未分派": ["Unassigned", "未割り当て"],
   "在下载列表查看此任务": ["Show this task in the download list", "このタスクをダウンロード一覧で表示"],
   "来源未知": ["Unknown source", "取得元不明"],
+  "存储数据 / 路径 · 演示": ["Storage demo", "ストレージのデモ"],
+  "目标存储已用容量": ["Used space at destination", "保存先の使用済み容量"],
   "任务保存位置": ["Destination", "保存先"],
   "存储位置待确认": ["Destination pending", "保存先未確認"],
   "不可用": ["Unavailable", "利用不可"],
