@@ -169,6 +169,7 @@
    1fr 1fr / 行距 0 列距 16px / 上距 4px）——limit | parallel 同排 */
 .nw-grid2 {
   display: grid;
+  align-items: end;
   grid-template-columns: 1fr 1fr;
   gap: 0 16px;                 /* 2.1 .form-grid gap:0 16px（style.css:525） */
   margin-top: 4px;             /* 2.1 .top-gap margin-top:4px（style.css:526） */
@@ -194,11 +195,6 @@
   padding: 4px 11px;           /* style.css:1405 */
   font-size: 11.5px;           /* style.css:1405 */
 }
-/* FR-24 命中区回补（触屏窄口）：仅 <768 还原 44px，桌面保持 2.1 紧凑形态 */
-@media (max-width: 767.98px) {
-  .nw-adv .u-seg-item, .nw-acctseg .u-seg-item { min-height: 44px; }
-}
-
 /* ---------- 3. 高级折叠（对照 style.css:533-551 adv 系） ---------- */
 .nw-adv-toggle {
   justify-content: flex-start;
@@ -242,19 +238,35 @@
 }
 .nw-advrow .nw-field { flex: 1 1 200px; min-width: 0; }   /* style.css:552 */
 .nw-advrow .nw-field--small { flex: 1 1 180px; }           /* 2.1 .adv-field.small（style.css:553） */
-/* seg 槽位 2.1 .segmented/.segmented.grow 逐值（style.css:360-367）：
-   容器 2px 槽/3px 内衬、满槽等分、.seg 紧凑 7px 10px */
-.nw-adv .u-seg {
-  align-self: stretch;
-  width: 100%;                 /* 2.1 .segmented.grow（style.css:366） */
-  gap: 2px;                    /* 2.1 .segmented gap:2px（style.css:361） */
-  padding: 3px;                /* 2.1 .segmented padding:3px（style.css:361） */
+/* Let translated labels determine the width of the two filter groups.
+   The selection thumb follows the actual button, including on wrapped rows. */
+.nw-advrow:first-child > .nw-field {
+  flex-basis: max-content;
+  max-width: 100%;
 }
-.nw-adv .u-seg-item {
-  flex: 1 1 0;                 /* 2.1 .segmented.grow .seg（style.css:367） */
-  min-width: 0;
-  min-height: 0;               /* 2.1 .seg 无命中区下限；<768 断点回补 FR-24 */
-  padding: 7px 10px;           /* 2.1 .segmented.grow .seg（style.css:367） */
+.nw-adv .u-seg {
+  width: 100%;
+  padding: 3px;
+  border-radius: var(--radius-lg);
+}
+.nw-adv .u-seg-scroll {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.nw-adv .u-seg-scroll .u-seg-item {
+  flex: 1 0 auto;
+  /* Keep labels on the same row when the selection moves. */
+  font-weight: 600;
+  max-width: 100%;
+  min-height: 0;
+  padding: 7px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* FR-24 命中区回补（触屏窄口）：仅 <768 还原 44px，桌面保持 2.1 紧凑形态 */
+@media (max-width: 767.98px) {
+  .nw-adv .u-seg-scroll .u-seg-item, .nw-acctseg .u-seg-item { min-height: 44px; }
 }
 
 /* ---------- 4. 操作区与提示 ---------- */
