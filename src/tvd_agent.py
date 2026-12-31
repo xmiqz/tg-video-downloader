@@ -129,6 +129,50 @@ def dashboard(plane, *, language=None):
     def tr(zh, en, ja):
         return {"zh": zh, "en": en, "ja": ja}[language]
 
+    status = {
+        "done": tr("已完成", "Completed", "完了"),
+        "exists": tr("已存在", "Already present", "既存"),
+        "failed": tr("失败", "Failed", "失敗"),
+        "pending": tr("待下载", "Pending", "待機中"),
+        "skipped": tr("已跳过", "Skipped", "スキップ済み"),
+        "downloading": tr("下载中", "Downloading", "ダウンロード中"),
+        "cancelled": tr("已取消", "Cancelled", "キャンセル済み"),
+    }
+    states = {
+        "queued": tr("已排队", "Queued", "待機中"),
+        "dispatching": tr("正在派发", "Dispatching", "送信中"),
+        "accepted": tr("服务已接收", "Request accepted", "受付済み"),
+        "rejected": tr("服务已拒绝", "Request rejected", "拒否されました"),
+        "expired": tr("请求已过期", "Request expired", "期限切れ"),
+        "cancelled": status["cancelled"],
+        "unknown": tr("结果待核实，请勿重复提交", "Check outcome before retrying", "再試行前に結果を確認してください"),
+        "acknowledged": tr("结果已核实", "Outcome acknowledged", "確認済み"),
+    }
+    reasons = {
+        "revision_conflict": tr("内容已变更，请刷新", "Data changed. Refresh first.", "更新してからやり直してください"),
+        "parse_error": tr("无法读取清单", "Cannot read manifest", "一覧を読み込めません"),
+        "invalid_shape": tr("清单格式错误", "Invalid manifest format", "一覧の形式が無効です"),
+        "id_mismatch": tr("任务编号不匹配", "Task ID mismatch", "タスク ID が一致しません"),
+        "invalid_version": tr("版本无效", "Invalid version", "バージョンが無効です"),
+        "future_version": tr("需要更高版本", "Newer version required", "新しいバージョンが必要です"),
+        "incompatible_version": tr("版本不兼容", "Incompatible version", "互換性のないバージョンです"),
+        "invalid_header": tr("任务信息无效", "Invalid task metadata", "タスク情報が無効です"),
+        "invalid_item": tr("条目无效", "Invalid item", "項目が無効です"),
+        "unsafe_entry": tr("无法安全访问任务", "Cannot safely read task", "タスクを安全に読み込めません"),
+        "invalid_task": tr("任务无效", "Invalid task", "無効なタスク"),
+        "need_login": tr("请先登录", "Sign in first", "ログインが必要です"),
+        "service_refused": tr("服务未接受请求", "Service refused the request", "サービスが要求を拒否しました"),
+        "service_restarted": tr("服务已重启", "Service restarted", "サービスが再起動しました"),
+        "service_stopped": tr("服务已停止", "Service stopped", "サービスが停止しました"),
+        "queue_expired": tr("排队超时", "Queue timed out", "待機時間を超えました"),
+        "claim_expired": tr("派发超时", "Dispatch timed out", "送信がタイムアウトしました"),
+        "outcome_uncertain": tr("未收到确认", "No confirmation", "応答がありません"),
+        "service_unavailable": tr("服务不可用", "Service unavailable", "サービスを利用できません"),
+        "queue_full": tr("队列已满", "Queue full", "キューがいっぱいです"),
+        "dispatch_pending": tr("已有未决请求", "Request already pending", "処理中の要求があります"),
+        "task_not_found": tr("找不到任务", "Task not found", "タスクが見つかりません"),
+    }
+    fallback = tr("请刷新后核实任务状态", "Refresh and check task status", "更新してタスクの状態を確認してください")
     after, cursor = "", None
     while True:
         try:
@@ -146,16 +190,17 @@ def dashboard(plane, *, language=None):
               "·", tr("服务在线", "Service online", "サービス接続済み") if online
               else tr("服务离线", "Service offline", "サービス未接続"))
         print(tr("并发上限", "Parallel limit", "同時実行上限"), policy["max_parallel"],
-              "·", tr("自适应", "Adaptive", "自動調整"), "ON" if policy["adaptive"] else "OFF")
+              "·", tr("自适应", "Adaptive", "自動調整"),
+              tr("开", "ON", "オン") if policy["adaptive"] else tr("关", "OFF", "オフ"))
         if not page["tasks"]:
             print(tr("暂无任务", "No tasks", "タスクなし"))
         for n, task in enumerate(page["tasks"], 1):
             if not task["valid"]:
-                print(f'[{n}] {task["id"]}  {task["reason"]}')
+                print(f'[{n}] {task["id"]}', reasons.get(task["reason"], reasons["invalid_task"]))
                 continue
             print(f'[{n}] {task["id"]}  {task["completed"]}/{task["total"]}',
                   tr("失败", "Failed", "失敗"), task["counts"].get("failed", 0),
-                  "·", task["destination"])
+                  "·", "SMB" if task["destination"] == "smb" else tr("本地", "Local", "ローカル"))
         raw = input(tr("编号  n 下一页  r 刷新  p 设置  q 退出 > ",
                        "Number  n Next  r Refresh  p Settings  q Quit > ",
                        "番号  n 次へ  r 更新  p 設定  q 終了 > ")).strip().lower()
@@ -171,13 +216,19 @@ def dashboard(plane, *, language=None):
                                 "上限 1–8、Enter でキャンセル > ")).strip()
                 if text in tuple("12345678"):
                     plane.policy(max_parallel=int(text), expected=policy["revision"])
+                elif text:
+                    print(tr("请输入 1–8 的整数，原设置未变", "Enter 1–8. The limit was not changed.",
+                             "1～8 の整数を入力してください。設定は変更されていません"))
                 continue
             if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= len(page["tasks"]):
                 continue
             task = page["tasks"][int(raw)-1]
             if not task["valid"]:
                 continue
-            print(task["id"], task["revision"], task["counts"])
+            print(task["id"], tr("修订", "Revision", "リビジョン"), task["revision"])
+            for key, label in status.items():
+                if key in task["counts"]:
+                    print(" ", label, task["counts"][key])
             if not online:
                 continue
             action = input(tr("c 继续  f 仅重试失败项  回车返回 > ",
@@ -186,9 +237,12 @@ def dashboard(plane, *, language=None):
             if action in ("c", "f"):
                 receipt = plane.enqueue(task["id"], task["revision"], failed_only=action == "f")
                 receipt = _wait(plane, receipt, 3)
-                print(receipt["request_id"], receipt["state"], receipt["reason"])
+                print(tr("请求编号", "Request ID", "リクエスト ID"), receipt["request_id"])
+                print(states.get(receipt["state"], fallback))
+                if receipt["reason"]:
+                    print(reasons.get(receipt["reason"], fallback))
         except ControlError as exc:
-            print(tr("操作未执行", "Action declined", "操作できません"), str(exc))
+            print(tr("操作未执行", "Action declined", "操作できません"), reasons.get(str(exc), fallback))
 
 
 def main(argv=None):

@@ -3763,7 +3763,7 @@ def pause(msg="按回车键继续 …"):
         pass
 
 
-def choose_menu(title, options, prompt="请选择"):
+def choose_menu(title, options, prompt="请选择", *, invalid="选择无效"):
     """options: [(key, 标签, 是否可用)]；返回所选 key，无效返回 None。"""
     print()
     if title:
@@ -3778,7 +3778,7 @@ def choose_menu(title, options, prompt="请选择"):
     for key, _label, enabled in options:
         if enabled and raw == str(key):
             return key
-    print(paint(" 选择无效", YELLOW))
+    print(paint(" " + invalid, YELLOW))
     return None
 
 
@@ -4394,30 +4394,46 @@ async def account_menu(pool):
 async def main_menu(client, pool=None):
     """主菜单（T55 返回值语义）：False=用户选 0 退出程序；
     True=已退出登录（冒泡给 run() 回登录入口，不退进程）。"""
+    language = config_service.portable_data_language()
+
+    def tr(zh, en, ja):
+        return {"zh": zh, "en": en, "ja": ja}[language]
+
     while True:
         tasks = load_tasks()
         clear_screen()
-        title_bar("TG 视频下载器", f"{len(tasks)} 个任务")
-        opts = [("1", "新建下载任务", True)]
+        title_bar(tr("TG 视频下载器", "TG Video Downloader", "TG 動画ダウンローダー"),
+                  tr(f"{len(tasks)} 个任务", f"Tasks: {len(tasks)}", f"タスク数: {len(tasks)}"))
+        opts = [("1", tr("新建下载任务", "New download", "新規ダウンロード"), True)]
         for i, t in enumerate(tasks, 2):
             r = reconcile_task(t)
             if r["changed"]:
                 save_task(t, force=True)
             c = task_counts(t)
             if c["unfinished"]:
-                state = paint(f"未完成 {c['unfinished']}（失败 {c['failed']}）", YELLOW)
+                state = paint(tr(f"未完成 {c['unfinished']}（失败 {c['failed']}）",
+                                 f"Incomplete {c['unfinished']} (failed {c['failed']})",
+                                 f"未完了 {c['unfinished']}（失敗 {c['failed']}）"), YELLOW)
             elif c["skipped"]:
-                state = paint(f"已完成（另有 {c['skipped']} 个跳过）", GREEN)
+                state = paint(tr(f"已完成（另有 {c['skipped']} 个跳过）",
+                                 f"Complete (skipped {c['skipped']})",
+                                 f"完了（スキップ {c['skipped']}）"), GREEN)
             else:
-                state = paint("已完成", GREEN)
+                state = paint(tr("已完成", "Complete", "完了"), GREEN)
             print(f"  [{i}] {t['channel_title']}  {t['created']}  "
                   f"{c['finished']}/{c['total']}  {state}")
             opts.append((str(i), t["channel_title"], True))
-        opts.append(("a", "账号管理（小号分流提速）", True))
-        opts.append(("c", "本地任务概览与并发设置", True))
-        opts.append(("s", "设置（下载目录、账号凭证）", True))
-        opts.append(("0", "退出", True))
-        raw = choose_menu("请选择", opts)
+        opts.append(("a", tr("账号管理（小号分流提速）", "Manage accounts", "アカウント管理"), True))
+        opts.append(("c", tr("本地任务概览与并发设置", "Local tasks and parallel limit", "ローカルタスクと同時実行上限"), True))
+        opts.append(("s", tr("设置（下载目录、账号凭证）", "Settings (downloads and account credentials)", "設定（保存先とアカウント認証情報）"), True))
+        opts.append(("l", "中文 / English / 日本語", True))
+        opts.append(("0", tr("退出", "Quit", "終了"), True))
+        prompt = tr("请选择", "Choose an option", "選択してください")
+        raw = choose_menu(prompt, opts, prompt, invalid=tr("选择无效", "Invalid choice", "無効な選択です"))
+
+        if raw == "l":
+            language = {"zh": "en", "en": "ja", "ja": "zh"}[language]
+            continue
 
         if raw == "0":
             return False          # 退出程序（唯一退出路径）
@@ -4426,8 +4442,8 @@ async def main_menu(client, pool=None):
             continue
         if raw and raw.lower() == "c":
             from tvd_agent import main as agent_main
-            if agent_main(["--data-dir", str(DATA_DIR), "tui", "--language", "zh"]):
-                pause()
+            if agent_main(["--data-dir", str(DATA_DIR), "tui", "--language", language]):
+                pause(tr("按回车键继续 …", "Press Enter to continue …", "Enter キーで続行 …"))
             continue
         if raw and raw.lower() == "s":
             if await settings_menu(client, pool):
@@ -4437,8 +4453,9 @@ async def main_menu(client, pool=None):
             try:
                 await new_task_flow(client, pool=pool)
             except Exception as e:
-                print(paint(f"\n 任务中断：{type(e).__name__}: {str(e)[:120]}", RED))
-                pause()
+                message = tr("任务中断", "Task interrupted", "タスクが中断されました")
+                print(paint(f"\n {message}: {type(e).__name__}: {str(e)[:120]}", RED))
+                pause(tr("按回车键继续 …", "Press Enter to continue …", "Enter キーで続行 …"))
             continue
         try:
             idx = int(raw) - 2
@@ -4447,8 +4464,8 @@ async def main_menu(client, pool=None):
                 continue
         except (ValueError, TypeError):
             pass
-        print(paint(" 选择无效，请重新输入", YELLOW))
-        pause()
+        print(paint(tr(" 选择无效，请重新输入", "Invalid choice. Try again.", "もう一度選択してください"), YELLOW))
+        pause(tr("按回车键继续 …", "Press Enter to continue …", "Enter キーで続行 …"))
 
 
 # ---------------- 新建任务 ----------------
