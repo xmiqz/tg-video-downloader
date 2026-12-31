@@ -265,12 +265,13 @@ function openDetails(host) {
         return;
       }
       if (blob.native_copy) return offerNativeCopy(info, blob);
-      url = URL.createObjectURL(blob);
+      const deviceSave = typeof window.tvdSaveDocument === "function";
+      if (!deviceSave) url = URL.createObjectURL(blob);
       const name = host.name.replace(/\.[^.]+$/, "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_") || "video";
-      const save = el("a", {
-        class:"u-btn u-btn--primary", href:url, download:name + ".2x.mp4",
-        text:text("另存副本", "Save copy", "コピーを保存"),
-      });
+      const label = text("另存副本", "Save copy", "コピーを保存");
+      const save = deviceSave
+        ? button(label, () => window.tvdSaveDocument(blob), true)
+        : el("a", {class:"u-btn u-btn--primary", href:url, download:name + ".2x.mp4", text:label});
       status.textContent = text("副本已生成，关闭窗口会丢弃未保存的副本。", "Copy ready. Closing discards the unsaved copy.", "コピーができました。閉じると未保存のコピーは破棄されます。");
       actions.replaceChildren(save, button(text("丢弃副本", "Discard copy", "コピーを破棄"), () => ready(info)));
       save.focus();

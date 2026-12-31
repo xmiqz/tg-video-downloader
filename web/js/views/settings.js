@@ -1259,6 +1259,7 @@ function tpApi(name, args) {
 function downloadJson(filename, data) {
   const blob = new Blob([JSON.stringify(data, null, 1)],
                         { type: "application/json" });
+  if (typeof window.tvdSaveDocument === "function") return window.tvdSaveDocument(blob);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

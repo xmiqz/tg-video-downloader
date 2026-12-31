@@ -432,10 +432,9 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
         DocumentSave save = new DocumentSave(this, browser, origin);
         documentSave = save;
-        browser.setDownloadListener((url, agent, disposition, mime, length) -> save.start(url));
         browser.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
-                save.finish(0);
+                save.reset();
                 // Main-frame redirects may bypass shouldInterceptRequest.
                 if (view == browser && !origin.allows(url)) {
                     view.stopLoading();
@@ -448,6 +447,7 @@ public final class MainActivity extends Activity {
                     view.post(() -> { if (view == browser) pairing(); });
                     return;
                 }
+                save.bind();
                 applySafeArea(view);
                 if (phone && (url.equals(origin.address + "/login") || url.equals(origin.address + "/setup"))) {
                     view.evaluateJavascript("(()=>{let f=document.querySelector('.setup-foot');"

@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONObject;
 
 /** Only an explicit system document selection authorizes a write. No storage permission. */
 final class DocumentSave {
@@ -41,44 +40,37 @@ final class DocumentSave {
         this.origin = origin;
     }
 
-    void start(String url) {
-        if (closed || port != null) return;
-        String prefix = "blob:" + origin.address + "/";
-        if (!origin.allows(page.getUrl()) || url == null || !url.startsWith(prefix)
-                || !url.substring(prefix.length()).matches("[a-fA-F0-9-]{36}")) {
-            toast(R.string.save_error);
-            return;
-        }
-        // Acquire the blob before the page revokes its temporary URL. Only the
-        // paired top-level origin receives the private port, never a subframe.
-        String script = "(function(url){"
-                + "const onMessage=e=>{if(e.data!==url||e.ports.length!==1)return;"
-                + "removeEventListener('message',onMessage);const port=e.ports[0];"
-                + "const fail=()=>port.postMessage('error');"
-                + "fetch(url).then(r=>r.blob()).then(blob=>{let pos=0;"
-                + "port.onmessage=()=>{const reader=new FileReader();reader.onerror=fail;"
+    // One origin-scoped port per transfer. WebView can supply a different
+    // Java wrapper for a port to the callback, so retain the original pair.
+    void bind() {
+        if (closed || port != null || !origin.allows(page.getUrl())) return;
+        String script = "(()=>{"
+                + "const bind=e=>{if(e.data!=='tvd-save-v1'||e.ports.length!==1)return;"
+                + "removeEventListener('message',bind);const port=e.ports[0];"
+                + "let busy=false;window.tvdSaveDocument=blob=>{if(busy)return;busy=true;"
+                + "let pos=0;port.onmessage=()=>{const reader=new FileReader();"
+                + "reader.onerror=()=>port.postMessage('error');"
                 + "const end=Math.min(blob.size,pos+" + CHUNK + ");"
                 + "reader.onload=()=>port.postMessage(reader.result.split(',')[1]);"
                 + "reader.readAsDataURL(blob.slice(pos,end));pos=end;};"
-                + "port.postMessage(blob.type+':'+blob.size);}).catch(fail);};"
-                + "addEventListener('message',onMessage);return true;})(" + JSONObject.quote(url) + ")";
+                + "port.postMessage(blob.type+':'+blob.size);};};"
+                + "addEventListener('message',bind);return true;})()";
         WebMessagePort[] pair = page.createWebMessageChannel();
         port = pair[0];
         header = true;
         port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
             @Override public void onMessage(WebMessagePort from, WebMessage message) {
-                if (from == port) receive(message.getData());
+                if (pair[0] == port) receive(message.getData());
             }
         });
-        ui.postDelayed(timeout, 30000);
         page.evaluateJavascript(script, result -> {
             if (pair[0] != port) { pair[1].close(); return; }
             if (!"true".equals(result) || !origin.allows(page.getUrl())) {
                 pair[1].close();
-                finish(R.string.save_error);
+                reset();
                 return;
             }
-            page.postWebMessage(new WebMessage(url, new WebMessagePort[]{pair[1]}),
+            page.postWebMessage(new WebMessage("tvd-save-v1", new WebMessagePort[]{pair[1]}),
                     Uri.parse(origin.address));
         });
     }
@@ -165,7 +157,13 @@ final class DocumentSave {
         Toast.makeText(activity, id, Toast.LENGTH_LONG).show();
     }
 
-    void finish(int notice) {
+    private void finish(int notice) {
+        reset();
+        if (notice != 0) toast(notice);
+        bind();
+    }
+
+    void reset() {
         if (port == null) return;
         ui.removeCallbacks(timeout);
         port.close();
@@ -177,12 +175,11 @@ final class DocumentSave {
             catch (IOException | RuntimeException ignored) { }
             stream = null;
         });
-        if (notice != 0) toast(notice);
     }
 
     void close() {
         closed = true;
-        finish(0);
+        reset();
         writer.shutdown();
     }
 }
