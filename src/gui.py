@@ -3033,6 +3033,16 @@ if sys.platform == "win32":
     _magf.MagSetWindowTransform.restype = wintypes.BOOL
 
 
+def _ambient_output_size(width, height, target_width):
+    """Bound the temporary image even when just a sliver is on screen."""
+    out_h = max(2, round(target_width * height / width))
+    # A one-pixel intersection used to expand into millions of rows when
+    # a window crossed the edge of a monitor. Preserve the visible aspect.
+    if out_h > 3200:
+        return max(1, round(3200 * width / height)), 3200
+    return target_width, out_h
+
+
 class AmbientCapture:
     """实时环境取光。
 
@@ -3207,12 +3217,15 @@ class AmbientCapture:
             if x1 <= x0 or y1 <= y0:
                 return False, None, ver, self._cache_lum
             from PIL import Image
-            full = Image.frombuffer("RGBA", (fw, fh), buf, "raw", "BGRA", 0, 1)
-            # crop 在锁内完成，得到独立图像，避免 buf 被 pump 复用
-            crop = full.crop((x0, y0, x1, y1))
-            cw = out_w
-            ch = max(2, round(cw * crop.size[1] / crop.size[0]))
-            small = crop.resize((cw, ch), Image.BILINEAR).convert("RGB")
+            # BGRA decoding owns the resulting RGBA pixels. The original
+            # screen stride is retained while decoding the clipped rectangle.
+            start = 4 * (y0 * fw + x0)
+            view = memoryview(buf).cast("B")[start:]
+            crop = Image.frombytes("RGBA", (x1 - x0, y1 - y0), view,
+                                   "raw", "BGRA", fw * 4, 1)
+        cw, ch = _ambient_output_size(crop.width, crop.height, out_w)
+        small = crop.resize((cw, ch), Image.Resampling.BILINEAR).convert("RGB")
+        del crop
 
         # 锁外后处理：一次干净的高斯霜化 + 提色 + gamma 提亮 + 白色雾气 +
         # 对角冷色液晶染色。旧版“盒式 resize 霜化”（先缩到约 74px 再放大
