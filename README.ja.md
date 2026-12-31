@@ -41,6 +41,13 @@ Windows の GUI は `--data-dir "既存のローカルディレクトリの絶�
 
 本版の英語画面にサンプルタスクを表示し、デスクトップ、タブレット、スマートフォンの各画面幅でステージを録画しました。[過去の画面](docs/screenshot-archive.md)
 
+<details>
+<summary>3.1 RC3 の画面と比較</summary>
+
+[デスクトップ](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif) · [タブレット](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif) · [スマートフォン](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif)
+
+</details>
+
 ## 主な機能
 
 - **検索・絞り込み**：チャンネル、リンク、キーワード、正規表現、日付、長さ、容量、取得元による検索と動画選択。

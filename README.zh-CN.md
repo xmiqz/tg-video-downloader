@@ -41,6 +41,13 @@ Windows 图形版可用 `--data-dir "本机数据目录的绝对路径"` 打开�
 
 以上动图使用本版英文界面和示例任务，展示桌面、平板和手机宽度下的下载舞台。[历史版本截图](docs/screenshot-archive.md)
 
+<details>
+<summary>对照 3.1 RC3 的下载舞台</summary>
+
+[桌面](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif) · [平板](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif) · [手机](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif)
+
+</details>
+
 ## 功能
 
 - **搜索与筛选**：频道、链接、关键词、正则表达式、日期、时长、大小及来源；预览并选择视频。

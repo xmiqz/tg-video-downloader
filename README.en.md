@@ -41,6 +41,13 @@ See source accounts, tasks and destinations together. Group downloads by account
 
 These recordings show the current English interface with sample tasks at desktop, tablet and phone widths. [Historical screenshots](docs/screenshot-archive.md)
 
+<details>
+<summary>Compare with 3.1 RC3</summary>
+
+[Desktop](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/desktop-stage.gif) · [Tablet](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/tablet-stage.gif) · [Phone](https://raw.githubusercontent.com/xmiqz/tg-video-downloader/0aec2f33a2a2d800c4e9d98b7689c0ab1433f120/docs/images/v3.1/phone-stage.gif)
+
+</details>
+
 ## Features
 
 - **Search and filter** by channel, link, keywords, regular expression, date, duration, size and source; preview and select videos.
