@@ -535,7 +535,7 @@ class ControlPlane:
                     self._change(db, row[0], "expired", "service_stopped")
                 self._append(db, "service.stopped", {})
 
-    def claim(self, owner):
+    def claim(self, owner, *, local_jobs=None):
         """Issue one fenced dispatch lease, rechecking the exact source revision."""
         _check(owner, KEY)
         with self._transaction() as db:
@@ -546,7 +546,7 @@ class ControlPlane:
             row = db.execute("""SELECT * FROM requests WHERE state='queued' AND owner=?
                              ORDER BY created,rowid LIMIT 1""", (owner,)).fetchone()
             if not row:
-                return None
+                return local_jobs.claim(db, owner, now) if local_jobs else None
             rid, tid = _check(row["request_id"], KEY), _check(row["task_id"])
             self._observe(db, tid)
             # A cold disk can consume the queue or service lifetime while
@@ -663,11 +663,12 @@ class _DispatchGuard:
 class ControlService:
     """One background dispatcher per host. Never open a Telegram session."""
 
-    def __init__(self, plane, current_client, resume, *, checked_resume=None):
+    def __init__(self, plane, current_client, resume, *, checked_resume=None, local_jobs=None):
         self.plane = plane
         self.current_client = current_client
         self.resume = resume
         self.checked_resume = checked_resume
+        self.local_jobs = local_jobs
         self._client = None
         self._owner = None
         self._next_pulse = 0
@@ -727,6 +728,8 @@ class ControlService:
         if now >= self._next_pulse:
             if not self.plane.heartbeat(self._owner):
                 return
+            if self.local_jobs and not self._next_pulse:
+                self.local_jobs.attach(self.plane, self._owner)
             self._next_pulse = now + SERVICE_TTL / 3
         with self._lock:
             scan, ids = self._rescan, self._dirty
@@ -739,7 +742,8 @@ class ControlService:
                 or (self._worker is not None and self._worker.is_alive())):
             return
         owner = self._owner
-        request = self.plane.claim(owner)
+        request = (self.plane.claim(owner, local_jobs=self.local_jobs) if self.local_jobs
+                   else self.plane.claim(owner))
         if request is None:
             return
         # Keep exactly one in-flight dispatch. Slow destination checks must
@@ -762,6 +766,8 @@ class ControlService:
             self._wake.set()
 
     def _dispatch(self, owner, client, request):
+        if "agent_job" in request:
+            return self.local_jobs.dispatch(self, owner, client, request["agent_job"])
         guard = _DispatchGuard(self, owner, client, request)
         result = {"ok": False}
         if guard.active():

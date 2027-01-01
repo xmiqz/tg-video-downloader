@@ -14,7 +14,7 @@
 
 ## 3.2 development build
 
-The [local control interface](docs/control-plane.md) provides a JSON CLI and an interactive terminal in three languages through `--agent`. Page through tasks, follow changes, adjust concurrency and track resume requests. Task JSON remains authoritative. SQLite holds the local index, policy and receipts.
+The [local control interface](docs/control-plane.md) provides a JSON CLI and an interactive terminal in three languages through `--agent`. Page through tasks, follow changes, adjust concurrency and track resume requests. Task JSON remains authoritative. SQLite holds the local index, policy and receipts. After sign-in, use the local CLI to search channels, select results by position and start downloads. Desktop users can choose a verified SMB destination.
 
 Use the Windows system menu to minimize to the tray. Portable binaries support [offline verification, upgrades and rollback](docs/portable-update.md). The [platform guide](docs/platforms.md) covers Linux DEB, a macOS client, Android phone, tablet and TV pairing, DSM SPK and fnOS FPK.
 

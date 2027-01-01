@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import tvd_agent_jobs
 import json
 import os
 import sqlite3
@@ -68,6 +69,7 @@ def _parser():
     commands.add_parser("update", help="Local check, stage, apply and rollback. See --agent update --help")
     tui = commands.add_parser("tui", help="Open the local interactive task dashboard")
     tui.add_argument("--language", choices=("zh", "ja", "en"))
+    tvd_agent_jobs.register(commands)
     return p
 
 
@@ -102,6 +104,8 @@ def _wait(plane, receipt, seconds):
 
 def execute(plane, options):
     cmd = options.operation
+    if cmd in tvd_agent_jobs.COMMANDS:
+        return tvd_agent_jobs.execute(plane, options)
     if cmd == "capabilities":
         return plane.capabilities()
     if cmd in ("sync", "rebuild"):

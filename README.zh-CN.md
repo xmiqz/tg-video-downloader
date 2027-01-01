@@ -14,7 +14,7 @@
 
 ## 3.2 开发版
 
-[本地任务控制台](docs/control-plane.md)通过 `--agent` 提供命令行与三语交互菜单。支持分页、增量记录、并发策略和带回执的续传。任务 JSON 仍是恢复依据，SQLite 存储本地索引、策略和回执。
+[本地任务控制台](docs/control-plane.md)通过 `--agent` 提供命令行与三语交互菜单。支持分页、增量记录、并发策略和带回执的续传。任务 JSON 仍是恢复依据，SQLite 存储本地索引、策略和回执。登录后可在本机搜索频道、按序号选择视频并创建下载任务，桌面版可指定已验证的 SMB 目标。
 
 Windows 可从系统菜单最小化到托盘，便携程序可用[离线校验、更新和回滚](docs/portable-update.md)。[平台说明](docs/platforms.md)涵盖 Linux DEB、macOS 薄客户端、Android 手机、平板与 TV 配对，以及 DSM SPK 和 fnOS FPK。
 

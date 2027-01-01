@@ -42,6 +42,7 @@ import taskport
 import tg_video_dl as core
 import wallpaper
 from server_config import RuntimeConfig, build_info, is_loopback_host
+from tvd_agent_jobs import LocalJobs
 from tvd_control import ControlError, ControlPlane, ControlService
 from tvd_execution import Busy, ExecutionLanes
 
@@ -863,6 +864,7 @@ def create_app(config, *, engine, api, token="", auth=None,
         service = None
         if callable(getattr(api, "resume_task", None)):
             service = ControlService(plane, current_client, api.resume_task,
+                                     local_jobs=LocalJobs(api),
                                      checked_resume=getattr(api, "_resume_checked", None))
             core.control_observer = service
             service.start()
