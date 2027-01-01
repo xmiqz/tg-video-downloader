@@ -96,7 +96,8 @@ def _serve(directory, path):
         listener.listen(4)
         listener.settimeout(0.5)
         try:
-            handle = server_app.start_in_thread(config)
+            stamp = json.loads((ROOT / "version.json").read_bytes())
+            handle = server_app.start_in_thread(config, fnos_desktop=stamp["target"] == "fpk")
             try:
                 while not stop:
                     try:

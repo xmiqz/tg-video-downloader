@@ -815,10 +815,30 @@ def _set_session_cookie(response, auth, session_token, *, max_age=None,
     return response
 
 
+def _fnos_frame_origin(request):
+    """Allow only the local fnOS desktop on the same LAN address as the FPK."""
+    from ipaddress import IPv4Address
+
+    endpoint = request.scope.get("server")
+    if not endpoint or request.scope.get("scheme") != "http":
+        return None
+    try:
+        address = IPv4Address(endpoint[0])
+    except ValueError:
+        return None
+    # Never derive trusted origins from forwarded headers or arbitrary Host values.
+    if request.headers.get("host") != f"{address}:{endpoint[1]}":
+        return None
+    if not (address.packed[0] == 10 or address.packed[:2] == bytes((192, 168))
+            or (address.packed[0] == 172 and 16 <= address.packed[1] <= 31)):
+        return None
+    return f"http://{address}:5666"
+
+
 def create_app(config, *, engine, api, token="", auth=None,
                smb_registry: SmbDestinationRegistry | None = None,
                smb_connector: SmbConnector | None = None,
-               preview_thumbnail_provider=None):
+               preview_thumbnail_provider=None, fnos_desktop=False):
     """Build the ASGI app without taking ownership of the process lifecycle."""
     config = config.normalized()
     core.configure_data_dir(config.data_dir)
@@ -925,7 +945,12 @@ def create_app(config, *, engine, api, token="", auth=None,
     async def security_headers(request, call_next):
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
+        ancestor = None
+        if fnos_desktop and config.auth_required and not config.desktop_mode:
+            ancestor = _fnos_frame_origin(request)
+        if not ancestor:
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            ancestor = "'none'"
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault(
             "Content-Security-Policy",
@@ -939,7 +964,7 @@ def create_app(config, *, engine, api, token="", auth=None,
             "script-src 'self' 'unsafe-inline'; "
             "connect-src 'self' ws: wss: https://bing.biturl.top; "
             "object-src 'none'; "
-            "base-uri 'none'; frame-ancestors 'none'",
+            f"base-uri 'none'; frame-ancestors {ancestor}",
         )
         if request.url.path.startswith(("/control/v1/", "/media/inline/")) or request.url.path in ("/rpc", "/auth/status", "/auth/setup",
                              "/auth/login", "/auth/logout", "/", "/setup", "/login",
@@ -1909,13 +1934,14 @@ def _make_listener(host, port):
     return listener
 
 
-def start_in_thread(config):
+def start_in_thread(config, *, fnos_desktop=False):
     """Start the service in a background thread for the Windows shell."""
     config = config.normalized()
     token = secrets.token_urlsafe(24)
     config, engine, api, auth = _prepare_runtime(config)
     try:
-        app = create_app(config, engine=engine, api=api, token=token, auth=auth)
+        app = create_app(config, engine=engine, api=api, token=token, auth=auth,
+                         fnos_desktop=fnos_desktop)
         listener = _make_listener(config.host, config.port)
     except Exception:
         _stop_engine_loop(engine)
