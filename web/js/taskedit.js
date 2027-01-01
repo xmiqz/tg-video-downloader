@@ -772,12 +772,19 @@ function edRenameAll(on) {
   edRenameRender();
 }
 
-async function _edRnReload() {
+// Take this snapshot before dispatch. Unchecked and unchanged names are not sent.
+function edSubmittedDrafts(entries) {
+  const drafts = new Map();
+  for (const {src, mid} of entries) {
+    const key = src + ":" + mid;
+    if (Object.prototype.hasOwnProperty.call(rnState.edits, key)) drafts.set(key, rnState.edits[key]);
+  }
+  return drafts;
+}
+
+async function _edRnReload(submitted) {
   const gen = ++_edRefetchGen;
-  // A successful rename needs a fresh read even if an item changed in flight.
-  // Never overwrite a newer status or a draft edited during that read.
-  const edits = { ...rnState.edits };
-  const off = new Set(rnState.off);
+  // Read again if a concurrent status change superseded a response.
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       const revision = edMutation;
@@ -786,10 +793,9 @@ async function _edRnReload() {
       if (revision !== edMutation) continue;
       if (!r || !r.ok || !Array.isArray(r.items)) break;
       state.items = r.items;
-      for (const [key, value] of Object.entries(edits)) {
-        if (rnState.edits[key] === value) delete rnState.edits[key];
+      for (const [key, value] of submitted) {
+        if (!rnState.off.has(key) && rnState.edits[key] === value) delete rnState.edits[key];
       }
-      for (const key of off) rnState.off.delete(key);
       edRender();
       edRenameRender();
       return;
@@ -812,6 +818,7 @@ async function edRenameApply(btn) {
   }
   if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
   if (rnApplyBusy) return;
+  const submitted = edSubmittedDrafts(renames);
   rnApplyBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
@@ -828,7 +835,7 @@ async function edRenameApply(btn) {
   await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
     `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
     ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
-  await _edRnReload();
+  await _edRnReload(submitted);
 }
 
 let rnRestoreBusy = false;
@@ -842,6 +849,7 @@ async function edRenameRestore(btn) {
   if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
   if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
   if (rnRestoreBusy) return;
+  const submitted = edSubmittedDrafts(keys);
   rnRestoreBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
@@ -858,7 +866,7 @@ async function edRenameRestore(btn) {
   await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
     (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
     ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
-  await _edRnReload();
+  await _edRnReload(submitted);
 }
 
 function edChooseFolder() {
