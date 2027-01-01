@@ -258,6 +258,16 @@ function _edNeedEnrich() {
   return (state.items || []).some((it) => !it.text || !it.duration);
 }
 
+function edSameItems(before, after) {
+  return before.length === after.length && before.every((item, i) => {
+    const next = after[i];
+    if (!item || !next) return item === next;
+    const fields = Object.keys(item);
+    return fields.length === Object.keys(next).length &&
+      fields.every(field => Object.prototype.hasOwnProperty.call(next, field) && item[field] === next[field]);
+  });
+}
+
 function _edRefetchStart() {
   const gen = ++_edRefetchGen;
   const DELAYS = [1500, 3000, 4500];
@@ -272,9 +282,12 @@ function _edRefetchStart() {
       api().editor_data(TASK_ID, false).then((r) => {
         if (gen !== _edRefetchGen) return;
         if (r && r.ok) {
-          state.items = r.items || state.items;
-          edRender();
-          edRenameSync();
+          // An unchanged enrichment poll must not replace focused controls or reload thumbnails.
+          if (Array.isArray(r.items) && !edSameItems(state.items, r.items)) {
+            state.items = r.items;
+            edRender();
+            edRenameSync();
+          }
           if (!_edNeedEnrich()) return;    // 条目补齐即停
         }
         tick();                            // 仍缺失：下一拍
@@ -351,8 +364,8 @@ function edRender() {
     html.push(`
       <tr class="ed-row ${checked ? "checked" : ""}" data-k="${esc(k)}">
         <td class="c-check">
-          <div class="mini-cbox ${checked ? "on" : ""}"
-               onclick="edToggle('${esc(k)}')">${checked ? "✓" : ""}</div>
+          <button type="button" class="mini-cbox ${checked ? "on" : ""}"
+                  aria-label="${esc(ti.name || k)}" aria-pressed="${checked}">${checked ? "✓" : ""}</button>
         </td>
         <td class="c-name" title="${esc(ti.name)}">${esc(ti.name)}</td>
         <td class="c-msg ${hasText ? "" : "empty"}"
@@ -392,6 +405,8 @@ function edRender() {
   }
 
   tbody.innerHTML = html.join("");
+  // Keep message expansion, media and per-file actions independent of selection.
+  tbody.onclick = edPickItem;
   if (window.pywebview?.itemMedia && rows.length) {
     // The editor is a classic script. Keep the same bounded media component
     // as the two module views, and never attach it to a newly sorted page.
@@ -415,15 +430,40 @@ function edRender() {
 function edRenderBulk() {
   const bar = document.getElementById("ed2-bulk");
   const n = state.selected.size;
-  document.getElementById("ed2-bulk-count").textContent = `${edTr("已选 {0}",n)}`;
+  const clear = document.getElementById("ed2-bulk-count");
+  clear.textContent = edTr("已选 {0}", n);
+  clear.title = edTr("清空");
+  clear.setAttribute("aria-label", clear.title + " · " + clear.textContent);
+  clear.onclick = () => edSelectAll(false);
   bar.classList.toggle("hidden", n === 0);
 }
 
 // ---------- 选择 ----------
-function edToggle(k) {
-  if (state.selected.has(k)) state.selected.delete(k);
-  else state.selected.add(k);
-  edRender();
+function edPickItem(event) {
+  const target = event.target;
+  const row = target.closest("tr.ed-row");
+  if (!row || row.parentElement !== event.currentTarget) return;
+  const button = row.querySelector(".mini-cbox");
+  if (!button) return;
+  if (!button.contains(target)) {
+    if (!window.matchMedia("(max-width: 767.98px)").matches) return;
+    if (target.closest(".c-msg, .c-act, tvd-item-media, button, a, input, select, textarea, label, [contenteditable]")) return;
+    if (target !== row && !target.closest(".c-name, .c-dur, .c-size, .c-date, .c-st")) return;
+  }
+  edToggle(row.dataset.k, row, button);
+}
+
+function edToggle(k, row, button) {
+  const on = !state.selected.has(k);
+  if (on) state.selected.add(k);
+  else state.selected.delete(k);
+  if (!row || !button) return edRender();
+  // Preserve focus, scroll position and loaded media on a single selection.
+  row.classList.toggle("checked", on);
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-pressed", String(on));
+  button.textContent = on ? "✓" : "";
+  edRenderBulk();
 }
 
 function edSelectAll(on) {
