@@ -186,6 +186,12 @@ async function edLoad() {
     edTr("创建：") + (r.task.created || "");
   const folderInput = edFolderInput();
   if (folderInput && window.TVGPath) window.TVGPath.bind(folderInput);
+  const copy = document.getElementById("ed2-interpolate");
+  copy.checked = copy.defaultChecked = r.task.interpolate_downloads === true;
+  copy.disabled = r.task.interpolation_local !== true;
+  document.getElementById("ed2-copy-count").textContent =
+    r.task.interpolation_ready || r.task.interpolation_incomplete
+      ? edTr("补帧副本（成功 / 未完成）") + " " + r.task.interpolation_ready + " / " + r.task.interpolation_incomplete : "";
   edSetFolderPath(r.task.folder || "");
   document.getElementById("ed2-parallel").value = r.task.parallel || 1;
   document.getElementById("ed2-retries").value =
@@ -1091,6 +1097,9 @@ function edSave() {
     retries: document.getElementById("ed2-retries").value === ""
       ? "" : Number(document.getElementById("ed2-retries").value),
   };
+  const copy = document.getElementById("ed2-interpolate");
+  if (!copy.disabled && copy.checked !== copy.defaultChecked)
+    fields.interpolate_downloads = copy.checked;
   api().editor_save(TASK_ID, fields).then((r) => {
     if (r && r.need_login) {
       unlock();
@@ -1100,6 +1109,8 @@ function edSave() {
       unlock();
       return edNotice(edTr("保存失败：") + ((r && r.error) || ""));
     }
+    if (typeof fields.interpolate_downloads === "boolean")
+      copy.defaultChecked = fields.interpolate_downloads;
     if (r.job_id) {
       edWatchMove(r.job_id,
         async () => {

@@ -516,6 +516,16 @@ def import_tasks(bundle: TaskBundle | dict[str, Any], *,
     }
 
 
+def save_interpolation_option(t, fields, save_task):
+    """Commit only after the editor has accepted the destination."""
+    if "interpolate_downloads" in fields:
+        if fields["interpolate_downloads"] is True:
+            t["interpolate_downloads"] = True
+        else:
+            t.pop("interpolate_downloads", None)
+        save_task(t, force=True)
+
+
 def edit_task_fields(task_id, fields, t, *, deps):
     """批量修改任务属性：title/parallel/folder（+move_files）。
     T50：目录有变化且勾选搬文件 → 建 move_folder 作业异步搬运，
@@ -526,6 +536,12 @@ def edit_task_fields(task_id, fields, t, *, deps):
         return guard
     if _smb_task_state(t) == "smb" and _SMB_EDIT_FIELDS.intersection(fields):
         return {"ok": False, "error": _SMB_EDIT_DENIED}
+    if "interpolate_downloads" in fields:
+        enabled = fields["interpolate_downloads"]
+        if type(enabled) is not bool or "smb_destination" in t:
+            return {"ok": False, "error": "仅本地下载支持自动补帧"}
+        if deps.active_session(task_id) is not None:
+            return {"ok": False, "error": "请在任务停止后更改自动补帧设置"}
     if fields.get("title"):
         deps.rename_task(t, fields["title"])
         # live 会话同步：下载中的 force 保存用 sess.task 旧快照，

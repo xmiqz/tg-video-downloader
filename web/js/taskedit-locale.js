@@ -34,6 +34,8 @@
     "Default",
     "既定"
   ],
+  "下载后生成补帧副本（保留原件）": ["Create a separate interpolated copy after download", "ダウンロード後に補間したコピーを作成（元の動画を保持）"],
+  "补帧副本（成功 / 未完成）": ["Interpolated copies (ready / incomplete)", "補間コピー（成功 / 未完了）"],
   "同时移动已下载文件": [
     "Also move downloaded files",
     "ダウンロード済みファイルも移動"
