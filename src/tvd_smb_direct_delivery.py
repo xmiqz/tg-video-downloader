@@ -173,13 +173,14 @@ class _RemoteDirectory:
 
     def __init__(
         self, tree, directory, progress=None, *, qualified=False,
-        share_prefix=(),
+        share_prefix=(), cleanup_on_disconnect=False,
     ):
         self.tree = tree
         self.directory = tuple(directory)
         self.progress = progress or (lambda: None)
         self.qualified = qualified
         self.share_prefix = tuple(share_prefix)
+        self.cleanup_on_disconnect = cleanup_on_disconnect
         self.handle = None
         self.pending = None
         self.publish_started = False
@@ -203,6 +204,15 @@ class _RemoteDirectory:
             except SMBException:
                 return False
         return True
+
+    def _pending_disposition(self, enabled):
+        if self.cleanup_on_disconnect:
+            info = FileDispositionInformation()
+            info["delete_pending"] = enabled
+            try:
+                _set_info(self.handle, info)
+            except SMBException:
+                raise OSError("SMB temporary file disposition failed") from None
 
     def _abort(self):
         handle = self.handle
@@ -247,6 +257,9 @@ class _RemoteDirectory:
             raise OSError("SMB create failed") from None
         self.handle, self.pending = handle, name
         try:
+            # Arm deletion on the exclusive handle before sending any bytes.
+            # An interrupted transfer must never be cleaned up by path.
+            self._pending_disposition(True)
             yield _DeliveryWriter(handle, self.progress)
         except BaseException:
             self._abort()
@@ -265,6 +278,9 @@ class _RemoteDirectory:
         information["replace_if_exists"] = False
         information["root_directory"] = 0
         information["file_name"] = self._path(final)
+        # Require server acknowledgement before the handle can name a final
+        # file. An ambiguous rename must never delete the published file.
+        self._pending_disposition(False)
         self.publish_started = True
         try:
             _set_info(self.handle, information)
@@ -409,6 +425,7 @@ def _authenticated_directory(
             delivery.directory,
             progress,
             qualified=qualified,
+            cleanup_on_disconnect=True,
             share_prefix=(delivery.target.host, delivery.target.share),
         )
     finally:
