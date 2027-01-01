@@ -1277,3 +1277,13 @@
   }
   .nw-picker .nw-list .is-expanded .nw-row:first-child { grid-template-columns: 62px minmax(0,1fr) auto; }
 }
+
+@media (max-width: 767px) {
+  .nw-picker .nw-name :is(.nw-intask, .nw-reftag) {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

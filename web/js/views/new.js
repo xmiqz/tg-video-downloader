@@ -1976,12 +1976,11 @@ function ensureApi() {
 
 function toast(type, text) {
   if (!toaster) toaster = createToaster({ max: 5 });
-  const message = actionToastText(text);
-  if (type === "success" && lastCreationNotice?.message === message) {
+  if (type === "success" && lastCreationNotice?.text === text) {
     toaster.dismiss(lastCreationNotice.id, false);
   }
-  const id = toaster.show({ type, text: message });
-  if (type === "success") lastCreationNotice = { id, message };
+  const id = toaster.show({ type: type, text: actionToastText(text) });
+  if (type === "success") lastCreationNotice = { id, text };
 }
 
 // ============================================================
@@ -2181,6 +2180,7 @@ function buildRow(it) {
   const rnInput = el("input", {
     class: "nw-rn-input", type: "text", value: eff,
     "aria-label": t("namingField"), "data-i18n-aria": "namingField",
+    "aria-description": String(it.name || ""),
     placeholder: t("namingPlaceholder"), "data-i18n-placeholder": "namingPlaceholder", disabled: !useRn,
     title: t("qaUi2_50"), "data-i18n-title": "qaUi2_50",
     onclick: function (ev) { ev.stopPropagation(); },
