@@ -15,6 +15,18 @@ def text(message, *args):
 
 # Chinese source text → English, Japanese. Keep numbered arguments in sync.
 _MESSAGES = {
+    "本次：新下载 {0} | 手动跳过 {1} | 已存在 {2} | 失败 {3}": (
+        "This run: Downloaded {0} | Manually skipped {1} | Already present {2} | Failed {3}",
+        "今回：新規ダウンロード {0} | 手動スキップ {1} | 既存 {2} | 失敗 {3}",
+    ),
+    "失败 {0}": ("Failed {0}", "失敗 {0}"),
+    "已中止（未完成视频可随时继续）": (
+        "Stopped (you can resume unfinished downloads at any time)",
+        "中止しました（未完了のダウンロードはいつでも再開できます）",
+    ),
+    "发生错误：{0}": ("Error: {0}", "エラー：{0}"),
+    "任务总进度：{0}/{1} 完成": ("Overall progress: {0}/{1} completed", "全体の進捗：{0}/{1} 件完了"),
+    "保存位置：{0}": ("Saved to: {0}", "保存先：{0}"),
     "{0} [{1}] 消息 #{2}   {3}": ("{0} [{1}] Message #{2}   {3}", "{0} [{1}] メッセージ #{2}   {3}"),
     "     文件：": ("     File: ", "     ファイル："),
     "日期：{0}    大小：{1}": ("Date: {0}    Size: {1}", "日付：{0}    サイズ：{1}"),

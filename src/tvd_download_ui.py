@@ -3,6 +3,8 @@ import asyncio
 import os
 import sys
 
+from tvd_tui_locale import text as _tr
+
 
 async def translate_keys(sess, keys):
     while True:
@@ -42,19 +44,16 @@ def show_summary(sess, task, folder, counters, status, vt, *, task_counts, paint
 
     c = task_counts(task)
     print("=" * 50)
-    print(
-        f"本次：新下载 {counters['ok']} | 手动跳过 {counters['skipped']} "
-        f"| 已存在 {counters['exists']} | 失败 {counters['fail']}"
-    )
+    print(_tr("本次：新下载 {0} | 手动跳过 {1} | 已存在 {2} | 失败 {3}",
+              counters["ok"], counters["skipped"], counters["exists"], counters["fail"]))
     bits = []
     if c["failed"]:
-        bits.append(f"失败 {c['failed']}")
+        bits.append(_tr("失败 {0}", c["failed"]))
     if sess.abort.is_set():
-        bits.append("已中止（未完成视频可随时继续）")
+        bits.append(_tr("已中止（未完成视频可随时继续）"))
     if status == "error":
-        # 错误文案醒目（red；管道下 USE_COLOR=False 时退化为纯文本）
-        bits.append(paint(f"发生错误：{sess.fatal_error}", red))
-    tail = "，" + "，".join(bits) if bits else ""
-    print(f"任务总进度：{c['finished']}/{c['total']} 完成{tail}")
-    print(f"保存位置：{folder}")
+        bits.append(paint(_tr("发生错误：{0}", sess.fatal_error), red))
+    progress = _tr("任务总进度：{0}/{1} 完成", c["finished"], c["total"])
+    print(_tr("，").join([progress, *bits]))
+    print(_tr("保存位置：{0}", folder))
     print("=" * 50)
