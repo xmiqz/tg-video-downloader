@@ -70,9 +70,15 @@ class DirectCredentialsPanel(ttk.Frame):
         self.trust_checked = tk.BooleanVar(self, False)
         self.confirm = ttk.Checkbutton(
             trust, text=title, variable=self.trust_checked,
+            style="TVD.Trust.TCheckbutton", takefocus=True,
             command=self.confirm_target,
         )
-        self.confirm.pack(anchor="w")
+        self.confirm.pack(anchor="w", fill="x")
+        self.ready_hint = local(
+            "请在一分钟内提交，超时后重新勾选。",
+            "Sign in within one minute. Tick again if the connection expires.",
+            "1 分以内に送信してください。期限切れの場合は再度チェックしてください。",
+        )
         self.retry_hint = local(
             "请重新勾选以重试，或取消并修改共享地址。",
             "Tick again to retry, or cancel to change the address.",
@@ -149,7 +155,10 @@ class DirectCredentialsPanel(ttk.Frame):
         label = {"zh-CN": "匿名（加密连接不支持）",
                  "en": "Anonymous (unavailable with encryption)",
                  "ja": "匿名（暗号化接続では利用不可）"}.get(language, "Anonymous (unavailable with encryption)")
-        self.anonymous_control = ttk.Checkbutton(self, text=label, variable=self.anonymous, state="disabled")
+        self.anonymous_control = ttk.Checkbutton(
+            self, text=label, variable=self.anonymous, state="disabled",
+            style="TVD.Inactive.TCheckbutton", takefocus=False,
+        )
         self.anonymous_control.grid(row=6, column=1, sticky="w", pady=4)
         self._enabled(False)
         self.connect.configure(state="disabled")
@@ -277,11 +286,16 @@ class DirectCredentialsPanel(ttk.Frame):
             self.timer = None
         if isinstance(status, VerifyResult):
             status = status.value
+        # Ordinary SMB has no TLS identity pin. Do not claim that a
+        # certificate changed, and do not offer an in-place retry here.
+        identity_warning = status == "trust_changed"
+        if identity_warning:
+            status = "protocol"
         if status not in {
             "verified", "permission", "path", "timeout", "mismatch", "cleanup",
             "protocol", "auth_failed", "write_failed", "create_failed",
             "flush_failed", "read_failed", "dfs_unsupported",
-            "encryption_failed", "trust_changed", "unavailable",
+            "encryption_failed", "unavailable",
         }:
             status = "unavailable"
         cleanup_warning = False
@@ -317,7 +331,7 @@ class DirectCredentialsPanel(ttk.Frame):
             else self._errors.get(status, self._text(ERRORS["unavailable"]))
         )
 
-        if (not self.closed and not cleanup_warning and status in
+        if (not self.closed and not cleanup_warning and not identity_warning and status in
                 {"unavailable", "timeout", "auth_failed", "path", "permission", "protocol"}):
             # A retry needs fresh native approval and a fresh transport. Keep
             # the compare-and-swap guard if another window changed the profile.
@@ -346,6 +360,7 @@ class DirectCredentialsPanel(ttk.Frame):
             return
         if result is True and self.session is not None and self.session.live():
             self._enabled(True)
+            self.guidance.configure(text=self.ready_hint)
             self.account.focus_set()
             self.status.set(
                 self._text("已按你确认的目标完成 SMB 3.1.1 协商。普通 SMB 不能替代证书式的独立验身，"
