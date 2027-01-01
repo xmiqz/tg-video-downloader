@@ -2155,7 +2155,12 @@ function buildRow(it) {
   const on=grp?currentDedupView.statuses.get(grp.id).chosenKey===k:selected.has(k);
   const eff = rnEffective(k, it);
   const useRn = participates(nameMode, renameOff, k, eff);
-  const nameWrap = el("div", { class: "nw-name" });
+  // Explicit touch targets keep Chromium from redirecting a metadata tap to a nearby rename control.
+  function pickRow(event) {
+    event.stopPropagation();
+    toggleVideo(k);
+  }
+  const nameWrap = el("div", { class: "nw-name", onclick: pickRow });
   if (it.in_task || submittedForCurrent(k)) nameWrap.append(el("span", {
     class: "nw-intask", text: t("qaUi2_47"), "data-i18n": "qaUi2_47",
   }));
@@ -2246,7 +2251,7 @@ function buildRow(it) {
     rnWrap.addEventListener("click", keepRowSelection);
     rnWrap.append(choice, rnInput);
   }
-  const sub = el("div", { class: "nw-sub" });
+  const sub = el("div", { class: "nw-sub", onclick: pickRow });
   const meta = [
     [it.date || "—", "date"], [formatDuration(it.duration) || "—", "duration"],
     [human(it.size) || "—", "size"], [sourceLabel(it.src), "source"],
