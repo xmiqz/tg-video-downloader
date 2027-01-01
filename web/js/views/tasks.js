@@ -702,10 +702,17 @@ function acctSegItems() {
   items.push({ value: "auto", label: translateUi("qaUi2_31"), labelKey: "qaUi2_31" });                     // app.js:3581
   return items;
 }
+const pendingTaskAccounts = new Set();
 function renderAcctSeg(host) {
   if (!host) return;
   const tid = host.getAttribute("data-acct-tid") || "";
   const cur = taskAcct.get(tid) || "auto";                          // app.js:3587
+  if (host.accountToggle) {
+    const choice = acctSegItems().find(item => item.value === cur);
+    const label = choice ? choice.label : translateUi("skydiveUi11");
+    host.accountToggle.textContent = label;
+    host.accountToggle.setAttribute("aria-label", translateUi("skydiveUi10") + " · " + label);
+  }
   const scroll = el("div", { class: "u-seg-scroll" });
   acctSegItems().forEach(function (it) {
     const on = it.value === cur;
@@ -720,17 +727,25 @@ function renderAcctSeg(host) {
   host.append(scroll);
 }
 async function pickAcctSeg(host, tid, value) {
+  if (pendingTaskAccounts.has(tid)) return;
   const prev = taskAcct.get(tid) || "auto";
   if (prev === value) return;                                       // app.js:3598
+  pendingTaskAccounts.add(tid);
   taskAcct.set(tid, value);
   renderAcctSeg(host);
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
     const r = await window.pywebview.api.edit_task(tid, { acct_pref: value });  // app.js:3613
-    if (r && r.ok === false) { taskAcct.set(tid, prev); renderAcctSeg(host); }  // app.js:3614-3617
+    if (!r || r.ok === false) throw new Error("account preference rejected");
   } catch (e) {
-    taskAcct.set(tid, prev); renderAcctSeg(host);                  // app.js:3618-3623
+    taskAcct.set(tid, prev);
+    toast("error", local("操作未生效"), translateUi("skydiveUi11"));
+  } finally {
+    pendingTaskAccounts.delete(tid);
+    for (const current of document.querySelectorAll(".tk-acct-seg")) {
+      if (current.getAttribute("data-acct-tid") === tid) renderAcctSeg(current);
+    }
   }
 }
 function ensureAcctAlts() {
@@ -789,6 +804,14 @@ function buildCard(t) {
     onclick: function (ev) { ev.stopPropagation(); quickDelete(t.id, ev.currentTarget); },
   }));
 
+  const accountToggle = el("button", {
+    type: "button", class: "tk-acct-toggle", "aria-expanded": "false",
+    onclick: function (event) {
+      event.stopPropagation();
+      const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+      event.currentTarget.setAttribute("aria-expanded", String(open));
+    },
+  });
   const card = el("div", {
     class: "tk-card",
     dataset: { tid: t.id },
@@ -819,6 +842,7 @@ function buildCard(t) {
       el("span", { text: String(t.created || "") }),
     ]),
     // T52 任务选号行（app.js:1713-1717：label + 选号段 + note，事件不透传卡片）
+    accountToggle,
     el("div", { class: "tk-acct", onclick: function (ev) { ev.stopPropagation(); } }, [
       el("span", { class: "tk-acct-label", text: translateUi("skydiveUi10"), "data-i18n": "skydiveUi10" }),
       (function () {
@@ -826,6 +850,7 @@ function buildCard(t) {
           class: "tk-acct-seg u-seg", dataset: { "acct-tid": t.id, "selection-lens": "inline" },
           role: "radiogroup", "aria-label": translateUi("skydiveUi11"), "data-i18n-aria": "skydiveUi11",
         });
+        host.accountToggle = accountToggle;
         renderAcctSeg(host);
         return host;
       })(),
