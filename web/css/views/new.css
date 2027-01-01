@@ -998,7 +998,12 @@
   border:1px solid var(--nwp-line);border-radius:9px;background:var(--nwp-control);color:var(--nwp-ink);
   min-width:0;min-height:36px;padding:4px 8px;font-size:.81rem;box-shadow:none
 }
-.nw-picker-utility .nw-searchbox input {width:100%;min-width:0;min-height:0;height:auto;padding:0;border:0;color:inherit;background:transparent;box-shadow:none}
+/* The search wrapper owns the glass surface and focus ring. */
+.nw-picker-utility .nw-searchbox #nw-search {
+  width:100%;min-width:0;min-height:0;height:auto;padding:0;border:0;border-radius:0;
+  color:inherit;background:transparent;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
 .nw-picker-utility .nw-searchbox:focus-within {outline:2px solid var(--color-primary)}
 .nw-dedup-sort select {width:auto;max-width:12em}
 .nw-picker-utility .nw-dedup-sort select option {color:CanvasText;background-color:Canvas}
@@ -1080,6 +1085,17 @@
 .nw-picker .nw-actions .u-btn {font-size:.83rem;padding:6px 10px;min-height:39px}
 .nw-picker .nw-save-actions {margin-inline-start:auto}
 .nw-picker .nw-start-status {flex:0 0 100%;min-width:0;box-sizing:border-box;padding:4px 12px;margin:0}
+.nw-picker .nw-row .nw-cbox {
+  box-sizing:border-box;
+  width:24px;
+  height:24px;
+  border-radius:6px;
+  font-size:16px;
+}
+.nw-picker .nw-row:not(.is-sel):not(.is-in-task) .nw-cbox {
+  background:var(--raw-solid,Canvas);
+  border-color:color-mix(in srgb,var(--nwp-ink) 55%,transparent);
+}
 @media (max-width:767px) {
   .nw-picker-page .nw-picker {border-radius:15px}
   .nw-picker .nw-picker-head {padding:8px 9px 4px}
@@ -1093,7 +1109,7 @@
   .nw-picker .nw-dedup-count {font-size:.72rem}
   .nw-picker .nw-list {padding:4px}
   .nw-picker .nw-list .nw-row {position:relative;grid-template-columns:83px minmax(0,1fr) auto;gap:3px 6px;padding:5px 4px}
-  .nw-picker .nw-cbox {position:absolute;top:7px;left:4px;z-index:1;width:17px;height:17px;border-radius:4px;background:var(--color-surface-raise)}
+  .nw-picker .nw-cbox {position:absolute;top:7px;left:4px;z-index:1}
   .nw-picker .nw-side {max-width:5rem}
   .nw-picker .nw-side :is(.nw-det-btn,.nw-dedup-action) {min-height:30px;padding:1px;font-size:.73rem}
   .nw-picker .nw-preview-thumb {height:52px}
@@ -1160,6 +1176,13 @@
   .nw-picker:has(.nw-dedup-naming-shell.is-open) .nw-list {
     min-height: min(34vh, 234px);
   }
+}
+/* English sort labels need the full second line on narrow phones. */
+@media (min-width:380px) and (max-width:550px) and (min-height:700px) {
+  .nw-picker:not(:lang(en)) .nw-picker-utility {
+    grid-template-columns:minmax(0,1fr) minmax(0,30%) auto;
+  }
+  .nw-picker:not(:lang(en)) .nw-picker-utility .nw-toolbar {grid-column:auto}
 }
 @media (max-width:550px), (max-height:600px) {
   /* Bound embedded pickers too, so both action bars share a scrollport. */
@@ -1228,7 +1251,6 @@
   .nw-picker .is-expanded .nw-info .nw-sub { font-size: .68rem; }
   .nw-picker .is-expanded .nw-name { font-size: .85rem; }
   .nw-picker .is-expanded .nw-side { min-width: 0; overflow-wrap: anywhere; }
-  .nw-picker .is-expanded .nw-sub .nw-meta-size { display: none; }
 }
 
 /* Keep group actions compact without reducing the hit area of each source. */
@@ -1255,7 +1277,7 @@
   .nw-picker .nw-list .nw-dedup-action .nw-short { display: inline; }
   .nw-picker .nw-list .nw-dedup-action .nw-long { display: none; }
   .nw-picker .nw-list .is-expanded > .nw-row + .nw-row {
-    grid-template-columns: 56px minmax(0,1fr) auto;
+    grid-template-columns: 64px minmax(0,1fr) auto;
     row-gap: 0;
   }
   .nw-picker .nw-list .is-expanded > .nw-row + .nw-row .nw-sub { margin-top: 0; }
@@ -1265,7 +1287,7 @@
   .nw-picker .nw-list .nw-row .nw-sub { flex-wrap: wrap; row-gap: 1px; }
   .nw-picker .nw-list .nw-row .nw-meta-snippet { max-width: 100%; white-space: nowrap; }
   .nw-picker .nw-list .is-expanded > .nw-row + .nw-row .nw-cover-slot {
-    padding-inline-start: 21px;
+    padding-inline-start: 28px;
     box-sizing: border-box;
   }
   .nw-picker .nw-list .is-expanded > .nw-row + .nw-row .nw-cbox {
@@ -1273,7 +1295,6 @@
     grid-area: 1/1/3;
     align-self: center;
     justify-self: start;
-    box-sizing: border-box;
   }
   .nw-picker .nw-list .is-expanded .nw-row:first-child { grid-template-columns: 62px minmax(0,1fr) auto; }
 }
