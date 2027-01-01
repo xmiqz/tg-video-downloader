@@ -702,11 +702,19 @@ function rnEff(k, ti) {
   return (((k in rnState.edits) ? rnState.edits[k] : (ti && ti.rename) || "")).trim();
 }
 
+function edRenameChanged(ti, name) {
+  if (!name || name === ti.name) return false;
+  // Preview suggestions and persisted download names use the same field.
+  const registered = ti.status !== "done" && ti.status !== "exists" && ti.rename_saved === true;
+  return !registered || name !== String(ti.rename || "").trim();
+}
+
 function edRenameStatus(ti, on, eff) {
-  const downloaded = ti.status === "done" || ti.status === "exists";
-  const saved = downloaded ? ti.orig_name && ti.orig_name !== ti.name : ti.rename_saved === true;
-  if (on && eff && eff !== ti.name) return edTr("待应用");
-  return saved ? edTr(downloaded ? "已改名" : "已登记") : edTr("保留原名");
+  if (on && edRenameChanged(ti, eff)) return edTr("待应用");
+  if (ti.status === "done" || ti.status === "exists") {
+    return edTr(ti.orig_name && ti.orig_name !== ti.name ? "已改名" : "保留原名");
+  }
+  return edTr(ti.rename_saved === true ? "已登记" : "保留原名");
 }
 
 function edUpdateRenameStatus(row, ti, on, eff) {
@@ -841,7 +849,7 @@ function edRenameApply(btn) {
       const k = keyOf(ti);
       if (rnState.off.has(k)) continue;          // 取消勾选=保持原名
       const name = rnEff(k, ti);
-      if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
+      if (edRenameChanged(ti, name)) renames.push(Object.assign(keyObj(k), { name: name }));
     }
     if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
     const submitted = edSubmittedDrafts(renames);

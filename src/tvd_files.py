@@ -97,15 +97,23 @@ def apply_pending_rename(task, ti, *, apply_item_rename):
 
 
 def restore_item_names(task, keys, *, find_item, rename_on_disk):
-    """还原命名（支持多选）：已改名条目回到 orig_name（重名自动
+    """还原命名（支持多选）：取消待下载命名，已改名条目回到 orig_name（重名自动
     ' (N)' 后缀；文件缺失时仅复位 name 记录）。返回
     {"ok","restored","skipped","errors"}（不 print，P5）。"""
     folder = pathlib.Path(task["folder"])
     out = {"ok": True, "restored": 0, "skipped": 0, "errors": []}
     for key in keys:
         ti = find_item(task, (key[0], key[1]))
-        if ti is None or not ti.get("orig_name"):
+        if ti is None:
             out["skipped"] += 1
+            continue
+        if not ti.get("orig_name"):
+            # A queued rename has not touched the file or recorded orig_name yet.
+            if ti.get("rename") and ti["rename"] != ti.get("name"):
+                ti.pop("rename")
+                out["restored"] += 1
+            else:
+                out["skipped"] += 1
             continue
         cur, orig = ti["name"], ti["orig_name"]
         try:
@@ -126,6 +134,7 @@ def restore_item_names(task, keys, *, find_item, rename_on_disk):
         if ti["name"] != cur:
             ti.pop("interpolation", None)
         ti.pop("orig_name", None)
+        ti.pop("rename", None)
         out["restored"] += 1
     return out
 
