@@ -526,12 +526,20 @@ def scan_content_key(item):
 
 def save_interpolation_option(t, fields, save_task):
     """Commit only after the editor has accepted the destination."""
-    if "interpolate_downloads" in fields:
-        if fields["interpolate_downloads"] is True:
-            t["interpolate_downloads"] = True
-        else:
-            t.pop("interpolate_downloads", None)
-        save_task(t, force=True)
+    if "interpolate_downloads" not in fields:
+        return True
+    updated = dict(t)
+    if fields["interpolate_downloads"] is True:
+        updated["interpolate_downloads"] = True
+    else:
+        updated.pop("interpolate_downloads", None)
+    if save_task(updated, force=True) is False:
+        return False
+    if "interpolate_downloads" in updated:
+        t["interpolate_downloads"] = True
+    else:
+        t.pop("interpolate_downloads", None)
+    return True
 
 
 def edit_task_fields(task_id, fields, t, *, deps):
