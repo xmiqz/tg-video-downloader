@@ -22,6 +22,9 @@ PORT = 8787
 # Cold imports on a low-power NAS can take longer than a warm restart.
 # Only return success when this exact build answers on the service socket.
 START_TIMEOUT = 90
+# On ARM DSM the bundled interpreter and modules may still be loading after
+# 90 seconds on a cold volume. Keep the shorter limit for fnOS.
+DSM_START_TIMEOUT = 240
 
 
 def _control(path, operation):
@@ -169,7 +172,10 @@ def manage(operation, state):
         [sys.executable, "-I", "-B", str(ROOT / "launch.py"), "nas", "serve", state],
         cwd=directory, start_new_session=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.monotonic() + START_TIMEOUT
+    timeout = DSM_START_TIMEOUT if os.environ.get("SYNOPKG_PKGDEST") else START_TIMEOUT
+    started = time.monotonic()
+    deadline = started + timeout
+    warned = False
     while time.monotonic() < deadline:
         if child.poll() is not None:
             print("TVD exited during startup. Check the data directory and port 8787.",
@@ -177,6 +183,9 @@ def manage(operation, state):
             return 1
         if _status(path) == b"ready":
             return 0
+        if not warned and time.monotonic() - started >= 60:
+            print(f"TVD still starting after 60s (limit {timeout}s).", file=sys.stderr)
+            warned = True
         time.sleep(0.2)
     print("TVD did not become ready within the startup deadline.", file=sys.stderr)
     child.terminate()
