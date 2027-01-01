@@ -1927,7 +1927,7 @@ class Api:
     def _start_download_impl(self, channel, title, keys, parallel, folder="",
                              job_id="", query="", name_wide="", scan=None,
                              destination=None, folder_name=None, dedup=None,
-                             acct_pref=None):
+                             acct_pref=None, *, agent=None):
         renames = None
         if destination is not None and dedup is None:
             renames = {
@@ -1942,7 +1942,8 @@ class Api:
             channel, title, keys, parallel, folder=folder, job_id=job_id,
             query=query, name_wide=name_wide, scan=scan,
             destination=destination, renames=renames, folder_name=folder_name,
-            deps=self._job_dependencies(), dedup=dedup, acct_pref=acct_pref)
+            deps=self._job_dependencies(), dedup=dedup, acct_pref=acct_pref,
+            **({"agent": agent} if agent else {}))
 
     def _validate_smb_destination(self, destination):
         profiles = getattr(self, "_desktop_smb_profiles", None)

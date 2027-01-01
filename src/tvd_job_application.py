@@ -820,7 +820,7 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
 def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                         query="", name_wide="", scan=None, destination=None,
                         renames=None, folder_name=None, dedup=None, acct_pref=None,
-                        *, deps):
+                        *, deps, agent=None):
     if acct_pref is not None and acct_pref not in ("auto", "main", "alt1"):
         return {"ok": False, "error": "Invalid account preference."}
     dedup_records = None
@@ -1083,6 +1083,8 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                 _preflight_smb_task(task, deps)
         except (OSError, ValueError, TypeError, ImportError):
             return {"ok":False,"error":_SMB_DESTINATION_ERROR}
+    if agent and not agent.active():
+        return {"ok": False, "error": "Session expired."}
     result = create_task_group(
         tasks, create_task=deps.create_task, delete_task=deps.delete_task)
     if not result["ok"]:
@@ -1092,6 +1094,8 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     # 只自动开始第 1 个任务；拆分后的其余任务保存在任务库，
     # 由用户按需点"继续下载"，避免同时建立过多连接
     first = tasks[0]
+    if agent:
+        agent.saved(first["id"])
     first_todo = records_for_task(first, todo, deps.default_source)
 
     # T49：同步段（选记录/makedirs/save_task 先落盘）全部完成后才
@@ -1109,6 +1113,8 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     # 属防御性检查；与 resume_task/open_download_session 同源）
     if deps.is_task_moving(first["id"]):
         return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
+    if agent and not agent.active():
+        return {"ok": False, "error": "Session expired."}
     job_id, cancel_event = deps.jobs.create("download")
     deps.jobs.update(job_id, force=True, state="running",
                      phase="preparing",
@@ -1118,7 +1124,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
     try:
         fut = asyncio.run_coroutine_threadsafe(
             deps.open_download_session(
-                deps.client(), first, planned,
+                agent.client if agent else deps.client(), first, planned,
                 first["params"]["parallel"], gui={},
                 lazy_statuses=None, phase_cb=cb,
                 pool=deps.pool(), event_cb=deps.account_sink),
@@ -1143,6 +1149,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         target=deps.dl_worker,
         args=(job_id, cancel_event, first["id"], first, sess,
               None),
+        kwargs={"client": agent.client} if agent else {},
         daemon=True, name="dl-" + job_id,
     ).start()
     deps.start_dl_cancel_watcher(job_id, cancel_event, first["id"])

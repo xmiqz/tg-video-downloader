@@ -115,5 +115,6 @@ python src/tg_video_dl.py --agent --data-dir ./data create --search-id aaaaaaaaa
 - 先检查外层 ok，再看 result.state。queued 和 dispatching 表示仍在处理，用 result 加原请求编号继续查。每次等待上限 60 秒。搜索最多返回 100 项，默认 30 项，只搜索公开频道用户名下的频道视频。请勿把秘密写入命令行或查询词。
 - 搜索 done 后，按 items 中从 1 开始的 position 选择。可用 mid、size（字节）和 duration（秒，可能为空）筛选。更换账号、重启服务或预览被清理后需重新搜索。重复序号和越界选择会被拒绝。
 - create 默认沿用应用下载目录。桌面版可追加 `--smb-id <destinations 返回的完整编号> --subdir clips`。仅列出可用于交付的已验证目标。子目录相对该目标，不能传入主机、共享路径或凭据。验证失败时不改投本地目录。
-- 创建操作 done 表示任务已提交。用返回的 task_id 调用 show 或 items 检查下载结果。同编号同参数只读原回执，变更参数会返回 request_id_conflict。failed 查看 reason。expired 表示未派发。unknown 表示派发结果不确定，应先核对任务和文件，避免重复创建。
+- 创建操作 done 表示任务已提交。用返回的 task_id 调用 show 或 items 检查下载结果。同编号同参数只读原回执，变更参数会返回 request_id_conflict。failed 查看 reason。expired 表示未派发，服务恢复后该请求仍保持过期。unknown 表示派发结果不确定，应先核对任务和文件，避免重复创建。
+- 如果返回 task_saved，任务已落盘，但下载未能启动。保留回执中的 task_id，用 show 核对任务和 revision，确认账号与保存位置后使用 resume 恢复。不要换请求编号重新 create。unknown 若带 task_id，也请先核对该任务。SMB 交付后本地暂存副本仍会占用空间。
 - 这些命令只在本机使用。请限制数据目录访问权限。排队期间数据库暂存搜索条件或所选位置，领取后清空请求正文。回执保留请求摘要、结果元数据或任务编号。远程只读接口的可用操作保持不变。

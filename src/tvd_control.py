@@ -511,7 +511,17 @@ class ControlPlane:
                 return self._change(db, request_id, "acknowledged")
             raise ControlError("request_state_conflict")
 
-    def heartbeat(self, owner):
+    @staticmethod
+    def _end_agent_session(db):
+        # A service can renew using the same identifier after sleep. Invalidate
+        # the old lease's commands before a new lease becomes visible.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_jobs'").fetchone():
+            db.execute("""UPDATE agent_jobs SET payload='', state=CASE state
+                WHEN 'queued' THEN 'expired' ELSE 'unknown' END
+                WHERE state IN ('queued','dispatching')""")
+            db.execute("DELETE FROM agent_service")
+
+    def heartbeat(self, owner, *, local_jobs=None):
         """Elect a single local service. Old queued work cannot change owners."""
         _check(owner, KEY)
         with self._transaction() as db:
@@ -523,6 +533,9 @@ class ControlPlane:
             if not previous or previous["expires"] <= now:
                 for row in db.execute("SELECT request_id FROM requests WHERE state='queued'").fetchall():
                     self._change(db, row[0], "expired", "service_restarted")
+                self._end_agent_session(db)
+                if local_jobs:
+                    local_jobs.attach(db, owner)
                 self._append(db, "service.started", {})
             db.execute("INSERT OR REPLACE INTO service VALUES(1,?,?)", (owner, now + SERVICE_TTL))
             return True
@@ -533,6 +546,7 @@ class ControlPlane:
                 for row in db.execute("""SELECT request_id FROM requests WHERE owner=?
                                       AND state='queued'""", (owner,)).fetchall():
                     self._change(db, row[0], "expired", "service_stopped")
+                self._end_agent_session(db)
                 self._append(db, "service.stopped", {})
 
     def claim(self, owner, *, local_jobs=None):
@@ -726,10 +740,9 @@ class ControlService:
             return
         now = time.monotonic()
         if now >= self._next_pulse:
-            if not self.plane.heartbeat(self._owner):
+            options = {"local_jobs": self.local_jobs} if self.local_jobs else {}
+            if not self.plane.heartbeat(self._owner, **options):
                 return
-            if self.local_jobs and not self._next_pulse:
-                self.local_jobs.attach(self.plane, self._owner)
             self._next_pulse = now + SERVICE_TTL / 3
         with self._lock:
             scan, ids = self._rescan, self._dirty

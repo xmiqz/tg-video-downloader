@@ -110,25 +110,48 @@ def execute(plane, options):
     return result
 
 
+class _CreationGuard:
+    """Fence the original account and keep a durable ID even if startup fails."""
+
+    def __init__(self, service, owner, client, rid):
+        self.service = service
+        self.owner = owner
+        self.client = client
+        self.rid = rid
+        self.task_id = None
+
+    def active(self):
+        service = self.service
+        plane = service.plane
+        with plane._transaction(deferred=True) as db:
+            return (service._owner == self.owner == plane._owner(db, int(plane.clock()))
+                    and db.execute("""SELECT 1 FROM agent_jobs WHERE id=? AND owner=?
+                                      AND state='dispatching'""", (self.rid, self.owner)).fetchone() is not None
+                    and not service._stop.is_set() and service.current_client() is self.client)
+
+    def saved(self, tid):
+        if not TASK_ID.fullmatch(tid):
+            raise ValueError("invalid_task_id")
+        self.task_id = tid
+        with self.service.plane._transaction() as db:
+            db.execute("""UPDATE agent_jobs SET result=? WHERE id=? AND owner=?
+                          AND state IN ('dispatching','unknown')""",
+                       (json.dumps({"task_id": tid}), self.rid, self.owner))
+
+
 class LocalJobs:
     def __init__(self, api):
         self.api = api
         self.previews = {}
 
-    def attach(self, plane, owner):
-        with plane._transaction() as db:
-            if plane._owner(db, int(plane.clock())) != owner:
-                return
-            db.execute("CREATE TABLE IF NOT EXISTS agent_service(owner TEXT PRIMARY KEY)")
-            db.execute("DELETE FROM agent_service")
-            db.execute("INSERT INTO agent_service VALUES(?)", (owner,))
-            db.execute("""CREATE TABLE IF NOT EXISTS agent_jobs(
-                id TEXT PRIMARY KEY, owner TEXT, created INTEGER, digest TEXT,
-                payload TEXT, state TEXT, expires INTEGER, result TEXT)""")
-            db.execute("CREATE INDEX IF NOT EXISTS agent_state ON agent_jobs(state,created)")
-            db.execute("""UPDATE agent_jobs SET payload='',state=CASE state
-                WHEN 'queued' THEN 'expired' ELSE 'unknown' END
-                WHERE owner<>? AND state IN ('queued','dispatching')""", (owner,))
+    def attach(self, db, owner):
+        self.previews = {}
+        db.execute("CREATE TABLE IF NOT EXISTS agent_service(owner TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO agent_service VALUES(?)", (owner,))
+        db.execute("""CREATE TABLE IF NOT EXISTS agent_jobs(
+            id TEXT PRIMARY KEY, owner TEXT, created INTEGER, digest TEXT,
+            payload TEXT, state TEXT, expires INTEGER, result TEXT)""")
+        db.execute("CREATE INDEX IF NOT EXISTS agent_state ON agent_jobs(state,created)")
 
     @staticmethod
     def claim(db, owner, now):
@@ -142,27 +165,29 @@ class LocalJobs:
     def dispatch(self, service, owner, client, row):
         plane = service.plane
 
-        def active():
-            with plane._transaction(deferred=True) as db:
-                return (not service._stop.is_set() and service.current_client() is client
-                        and service._owner == owner == plane._owner(db, int(plane.clock())))
-
+        guard = _CreationGuard(service, owner, client, row["id"])
         try:
             data = json.loads(row["payload"])
             _validate(data)
-            if not active():
+            if not guard.active():
                 raise ControlError("session_changed")
-            result = self._run(owner, client, row["id"], data, active)
+            result = self._run(owner, client, row["id"], data, guard)
             state = "done"
         except ControlError as exc:
             state, result = "failed", {"reason": str(exc)}
         except Exception:
             state, result = "unknown", {"reason": "dispatch_uncertain"}
+        if guard.task_id:
+            result["task_id"] = guard.task_id
+            if state == "failed":
+                result["reason"] = "task_saved"
         with plane._transaction() as db:
             db.execute("UPDATE agent_jobs SET state=?,result=? WHERE id=? AND owner=? AND state='dispatching'",
                        (state, json.dumps(result), row["id"], owner))
 
-    def _run(self, owner, client, rid, data, active):
+    def _run(self, owner, client, rid, data, guard):
+        active = guard.active
+        previews = self.previews
         api = self.api
         op = data.pop("operation")
         if op == "destinations":
@@ -196,7 +221,7 @@ class LocalJobs:
             else:
                 raise ControlError("session_changed")
         else:
-            previous = self.previews.get((owner, data["search_id"]))
+            previous = previews.get((owner, data["search_id"]))
             if not previous:
                 raise ControlError("search_expired")
             job, original = previous
@@ -211,9 +236,9 @@ class LocalJobs:
             query = snapshot["params"].get("query", "")
         keys = tuple((item["src"], item["mid"]) for item in items)
         if op == "search":
-            self.previews[owner, rid] = job, keys
-            while len(self.previews) > 8:
-                self.previews.pop(next(iter(self.previews)))
+            previews[owner, rid] = job, keys
+            while len(previews) > 8:
+                previews.pop(next(iter(previews)))
             return {"items": [dict(position=i, source={"频道": "channel", "评论": "comment"}[item["src"]],
                                    mid=int(item["mid"]), size=int(item.get("size") or 0),
                                    duration=int(item["duration"]) if item.get("duration") is not None else None) for i, item in enumerate(items, 1)]}
@@ -229,8 +254,8 @@ class LocalJobs:
                 raise ControlError("destination_unavailable") from None
         if not active():
             raise ControlError("session_changed")
-        ack = api.start_download(channel, title, selected, data["parallel"], job_id=job,
-                                 query=query, destination=dest)
+        ack = api._start_download_impl(channel, title, selected, data["parallel"], job_id=job,
+                                       query=query, destination=dest, agent=guard)
         if not ack.get("ok"):
             raise ControlError("create_rejected")
         if not TASK_ID.fullmatch(ack["task_id"]):
