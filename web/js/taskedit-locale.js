@@ -2,6 +2,7 @@
 (function(root) {
   "use strict";
   const words = {
+  "请刷新后重试": ["Refresh and try again", "再読み込みしてからもう一度お試しください"],
   "更多操作": ["More actions", "その他の操作"],
   "任务编辑": [
     "Edit task",
