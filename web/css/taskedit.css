@@ -1869,7 +1869,7 @@ body.liquid .sheet { position: fixed; }
   .ed-row td.c-dur::before { content: attr(data-label) " "; }
   .ed-row td.c-date::before { content: attr(data-label) " "; }
   .ed-row td.c-size::before { content: attr(data-label) " "; }
-  .ed-row td.c-st { margin: 6px 0; }
+  .ed-row td.c-st { margin: 6px 0; width: auto; }
   .ed-row td.c-act { display: flex; gap: 8px; margin-top: 8px; }
   .ed-row td.c-act .mini-action {
     flex: 1 1 0;
@@ -2340,3 +2340,73 @@ body.liquid .sheet { position: fixed; }
 @media (min-width: 640px) and (max-width: 1023.98px) {
   .ed-row td.c-name tvd-item-media { display: block; margin-block-end: var(--space-1); }
 }
+
+/* The compact card is the touch target. Keep the native button for keyboards. */
+.ed-row .mini-cbox { padding: 0; }
+.editor-app > .bulk-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+@media (max-width: 767.98px) {
+  .ed-row { position: relative; cursor: pointer; }
+  .ed-row td.c-check {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .ed-row:has(.mini-cbox:focus-visible) { outline: 2px solid currentColor; outline-offset: -3px; }
+  .ed-row td.c-name {
+    box-sizing: border-box;
+    width: 100%;
+    position: relative;
+    padding-inline-start: 18px;
+  }
+  .editor-app > .bulk-bar:not(.hidden) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .editor-app > .bulk-bar :is(.btn, .bulk-count) {
+    width: 100%;
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 4px;
+    line-height: 1.25;
+  }
+  .ed-row :is(.c-name, .c-dur, .c-date, .c-size, .c-st) { cursor: pointer; }
+  .ed-row.checked { box-shadow: inset 3px 0 var(--brand, #788aff); }
+  .ed-row.checked td.c-name::before {
+    content: "✓";
+    display: inline-grid;
+    place-items: center;
+    width: 1.25em;
+    height: 1.25em;
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: var(--brand-grad);
+    color: white;
+    font-size: 12px;
+    vertical-align: middle;
+  }
+}
+
+.editor-app .bulk-count {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  min-height: 36px;
+}
+.editor-app .bulk-count::after { content: " ×"; font-size: 16px; }
