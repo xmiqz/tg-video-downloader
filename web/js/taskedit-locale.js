@@ -2,6 +2,7 @@
 (function(root) {
   "use strict";
   const words = {
+  "更多操作": ["More actions", "その他の操作"],
   "任务编辑": [
     "Edit task",
     "タスク編集"

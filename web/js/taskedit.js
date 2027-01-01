@@ -253,9 +253,16 @@ async function edApplyHostMode() {
 // 跳过（保留旧语义，不打断输入）；新链启动时代际号 +1 使旧链作废，
 // 任何时刻至多一条链在飞。替代旧的固定 setTimeout(…, 3500) 一次性回捞。
 let _edRefetchGen = 0;
+let edWide = false;
 
 function _edNeedEnrich() {
   return (state.items || []).some((it) => !it.text || !it.duration);
+}
+
+function edInvalidateReads() {
+  ++_edRefetchGen;
+  // A committed change invalidates a pending tier request too.
+  if (typeof document.querySelectorAll === "function") edRenameTierSync(edWide ? "wide" : "rename");
 }
 
 function edSameItems(before, after) {
@@ -279,7 +286,7 @@ function _edRefetchStart() {
       if (gen !== _edRefetchGen) return;
       const q = document.getElementById("ed2-q");
       if (document.activeElement === q) { tick(); return; }  // 聚焦跳过本拍
-      api().editor_data(TASK_ID, false).then((r) => {
+      api().editor_data(TASK_ID, false, edWide).then((r) => {
         if (gen !== _edRefetchGen) return;
         if (r && r.ok) {
           // An unchanged enrichment poll must not replace focused controls or reload thumbnails.
@@ -362,7 +369,7 @@ function edRender() {
     const hasText = !!(text || ref);
 
     html.push(`
-      <tr class="ed-row ${checked ? "checked" : ""}" data-k="${esc(k)}">
+      <tr class="ed-row ${checked ? "checked" : ""}${isOpen ? " show-actions" : ""}" data-k="${esc(k)}">
         <td class="c-check">
           <button type="button" class="mini-cbox ${checked ? "on" : ""}"
                   aria-label="${esc(ti.name || k)}" aria-pressed="${checked}">${checked ? "✓" : ""}</button>
@@ -377,6 +384,8 @@ function edRender() {
         <td class="c-size" data-label="${esc(edTr("大小"))}">${humanSize(ti.size)}</td>
         <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
         <td class="c-act">
+          <button type="button" class="ed-more" aria-expanded="${isOpen}"
+            aria-label="${esc(edTr("更多操作"))} · ${esc(ti.name || k)}">${isOpen ? "×" : "•••"}</button>
           <button class="mini-action" title="${esc(edTr("打开本地文件"))}"
             onclick="edOpenFile('${esc(k)}')">${esc(edTr("文件"))}</button>
           <button class="mini-action" title="${restoreSkipped ? edTr("恢复为未下载") : edTr("标记跳过")}"
@@ -443,6 +452,13 @@ function edPickItem(event) {
   const target = event.target;
   const row = target.closest("tr.ed-row");
   if (!row || row.parentElement !== event.currentTarget) return;
+  const more = target.closest(".ed-more");
+  if (more) {
+    const open = row.classList.toggle("show-actions");
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "×" : "•••";
+    return;
+  }
   const button = row.querySelector(".mini-cbox");
   if (!button) return;
   if (!button.contains(target)) {
@@ -487,6 +503,7 @@ function edOneStatus(k, status) {
       if (!r || !r.ok)
         return edNotice(edTr("标记失败：") + ((r && r.error) || ""));
       const ti = state.items.find((it) => keyOf(it) === k);
+      edInvalidateReads();
       if (ti) ti.status = status;
       edRender();
     })
@@ -499,6 +516,7 @@ async function edOneRemove(k) {
     .then((r) => {
       if (!r || !r.ok)
         return edNotice(edTr("移除失败：") + ((r && r.error) || ""));
+      edInvalidateReads();
       state.items = state.items.filter((it) => keyOf(it) !== k);
       state.selected.delete(k);
       state.expanded.delete(k);
@@ -549,18 +567,23 @@ function selectedKeys() {
 }
 
 // P1-2/P1-7 同单条操作：失败可见；成功本地最小变更（含清空选中）。
+let edBulkStatusBusy = false;
 function edBulkStatus(status) {
-  api().editor_set_status(TASK_ID, selectedKeys(), status)
+  if (edBulkStatusBusy || !state.selected.size) return;
+  const keys = new Set(state.selected);
+  edBulkStatusBusy = true;
+  return Promise.resolve().then(() => api().editor_set_status(TASK_ID, [...keys].map(keyObj), status))
     .then((r) => {
       if (!r || !r.ok)
         return edNotice(edTr("批量标记失败：") + ((r && r.error) || ""));
-      const keys = new Set(state.selected);
+      edInvalidateReads();
       for (const ti of state.items)
         if (keys.has(keyOf(ti))) ti.status = status;
-      state.selected.clear();
+      for (const key of keys) state.selected.delete(key);
       edRender();
     })
-    .catch((e) => edNotice(edTr("批量标记失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("批量标记失败：") + (e && e.message || e)))
+    .finally(() => { edBulkStatusBusy = false; });
 }
 
 async function edBulkRemove() {
@@ -571,6 +594,7 @@ async function edBulkRemove() {
       if (!r || !r.ok)
         return edNotice(edTr("批量移除失败：") + ((r && r.error) || ""));
       const keys = new Set(confirmedKeys.map(k=>k.src+":"+k.mid));
+      edInvalidateReads();
       state.items = state.items.filter((it) => !keys.has(keyOf(it)));
       for (const removed of keys) state.selected.delete(removed);
       for (const k of [...state.expanded])
@@ -611,6 +635,7 @@ function edRenameSync() {
 // 2.3「改名 / 更宽上下文命名」互斥两档（T64b 与新建页同文案同顺序）：
 // 切换档位按新档位重取拟名建议（用户已编辑内容保留）
 function edRenameTierSync(mode) {
+  edWide = mode === "wide";
   const radios = document.querySelectorAll('input[name="ed2-rn-tier"]');
   for (let i = 0; i < radios.length; i++) {
     radios[i].checked = radios[i].value === mode;
@@ -618,15 +643,24 @@ function edRenameTierSync(mode) {
 }
 
 async function edRenameTier(mode) {
+  const gen = ++_edRefetchGen;
   const wide = mode === "wide";
   try {
     const r = await api().editor_data(TASK_ID, false, wide);
-    if (r && r.ok) {
-      state.items = r.items || state.items;
+    if (gen !== _edRefetchGen) return;
+    if (r && r.ok && Array.isArray(r.items)) {
+      edWide = wide;
+      state.items = r.items;
       edRender();
+      edRenameRender();
     }
-  } catch (e) { /* 静默：保留现建议 */ }
-  edRenameRender();
+  } catch (e) { /* Keep the previous mode and suggestions on failure. */ }
+  finally {
+    if (gen === _edRefetchGen) {
+      edRenameTierSync(edWide ? "wide" : "rename");
+      if (_edNeedEnrich()) _edRefetchStart();
+    }
+  }
 }
 
 function rnEff(k, ti) {
@@ -699,8 +733,10 @@ function edRenameAll(on) {
 }
 
 async function _edRnReload() {
+  const gen = ++_edRefetchGen;
   try {
-    const r = await api().editor_data(TASK_ID, false);
+    const r = await api().editor_data(TASK_ID, false, edWide);
+    if (gen !== _edRefetchGen) return;
     if (r && r.ok) {
       state.items = r.items || state.items;
       edRender();
