@@ -574,7 +574,7 @@ html.liquid .ev-move-mask {
   transition: color var(--dur-sm) var(--ease-standard), transform var(--dur-sm) var(--ease-spring);
 }
 .sh-bar-menu { font-size: var(--text-lg); }
-.sh-bottombar .sh-nav-item { padding-inline: 0; }
+.sh-bottombar .sh-bar-menu, .sh-bottombar .sh-nav-item { padding-inline: 0; }
 .sh-bottombar .sh-nav-label {
   max-inline-size: 100%;
   font-size: clamp(11px, 3.4vw, 13px);
