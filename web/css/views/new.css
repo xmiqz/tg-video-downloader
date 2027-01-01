@@ -585,19 +585,13 @@
 #sh-root[data-v22-rm="on"] .nw-row:hover { transform: none; }
 
 /* ---------- 10. 智能重命名（2.3：结果行内拟命名可编辑） ---------- */
-/* 行内拟命名行（旧壳 .video-rename 同义：拟命名标签 + 输入一行） */
+/* One state label per proposed name. */
 .nw-rename {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-1);
   min-width: 0;
-}
-/* 「拟命名」小标签（旧壳 11px ink-mute 语义） */
-.nw-rename-label {
-  flex: none;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
 }
 /* 拟命名输入（旧壳 .rn-input 同义；走 --input-* 令牌随主题，
    高度收窄为行内密度，命中区由 <768 断点回补 44） */
@@ -920,7 +914,7 @@
 .nw-picker .nw-naming-tier input,.nw-picker .nw-rn-toggle,.nw-picker .nw-rn-check{accent-color:var(--color-primary)}
 .nw-picker .nw-naming-acts{gap:5px;margin-left:auto}
 .nw-picker .nw-naming-acts .u-btn{min-height:29px;padding:3px 8px;border-radius:8px;font-size:var(--text-xs);background:var(--nwp-control);border-color:var(--nwp-line);color:var(--nwp-ink)}
-.nw-picker :is(.nw-naming-note,.nw-rn-state,.nw-rename-label){color:var(--nwp-muted)}
+.nw-picker :is(.nw-naming-note,.nw-rn-state){color:var(--nwp-muted)}
 .nw-picker .nw-rn-input{background:var(--nwp-control);border-color:var(--nwp-line);color:var(--nwp-ink)}
 @media(max-width:767px){
  .nw-picker .nw-naming{padding:5px 0 6px}
@@ -943,7 +937,6 @@
 /* Keep row-level naming subordinate to the title on narrow screens. */
 @media (max-width:767px){
  .nw-picker .nw-list .nw-row:has(.nw-rn-check) .nw-rename{gap:6px}
- .nw-picker .nw-list .nw-row:has(.nw-rn-check) .nw-rename-label,
  .nw-picker .nw-list .nw-row:has(.nw-rn-check) .nw-rn-state{
   font-size:.75rem;line-height:1.25
  }
@@ -1072,6 +1065,11 @@
 .nw-picker .nw-rename:empty,.nw-picker .nw-start-status:empty {display:none}
 .nw-picker .nw-rename {display:flex;align-items:center;gap:6px;min-width:0}
 .nw-picker .nw-rn-input {min-width:0;flex:1;min-height:32px}
+/* Wrap the field as a whole when translated text or group actions take space. */
+@media (min-width:551px) {
+  .nw-picker .nw-list .nw-row .nw-rename {flex-wrap:wrap}
+  .nw-picker .nw-list .nw-row:has(.nw-rn-check) .nw-rename .nw-rn-input {flex:1 0 min(100%, 12rem)}
+}
 .nw-picker .nw-preview-thumb {box-sizing:border-box;width:100%;height:63px;display:grid;place-items:center;padding:0;overflow:hidden;border-radius:8px;background:var(--nwp-control);border:1px solid var(--nwp-line);color:var(--nwp-muted);cursor:pointer}
 .nw-picker .nw-preview-thumb-img {width:100%;height:100%;object-fit:cover;display:block;min-height:0}
 .nw-picker .nw-preview-thumb-label {font-size:.72rem;line-height:1.15;overflow-wrap:anywhere;padding:2px}
@@ -1126,12 +1124,11 @@
     grid-template-columns:auto minmax(0,1fr) minmax(0,auto);
     align-items:center;
   }
-  .nw-picker .nw-rename :is(.nw-rename-label,.nw-rn-state) {
+  .nw-picker .nw-rename .nw-rn-state {
     white-space:normal;
     overflow-wrap:anywhere;
     min-width:0;
   }
-  .nw-picker .nw-rename .nw-rn-state {text-align:end}
   .nw-picker .nw-rename .nw-rn-input {
     grid-column:1/-1;
     grid-row:2;
