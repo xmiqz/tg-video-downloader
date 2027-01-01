@@ -1753,6 +1753,12 @@ def start_in_thread(config):
         port=actual_port,
         log_level="warning",
         access_log=False,
+        # On Windows a WebView reset can interrupt Proactor socket cleanup
+        # before Server.wait_closed sees the detach. Scope the selector to
+        # the desktop HTTP thread, leaving the download engine untouched.
+        loop=("asyncio:SelectorEventLoop"
+              if sys.platform == "win32" and config.desktop_mode and config.loopback
+              else "auto"),
         timeout_graceful_shutdown=5,
     )
     server = uvicorn.Server(uv_config)
