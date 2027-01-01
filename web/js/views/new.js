@@ -2147,6 +2147,8 @@ function createPreviewThumb(it,key){
   return button;
 }
 
+function keepRowSelection(event) { event.stopPropagation(); }
+
 function buildRow(it) {
   const k = previewIdentity(it) || keyOf(it.src, it.mid);
   const grp=currentDedupView?.groupByKey.get(k);
@@ -2241,6 +2243,7 @@ function buildRow(it) {
   const rnWrap = el("div", { class: "nw-rename" });
   if (isRenameOn(nameMode)) {
     const choice = el("label", { class: "nw-rename-choice" }, [rnCheck, stateTag]);
+    rnWrap.addEventListener("click", keepRowSelection);
     rnWrap.append(choice, rnInput);
   }
   const sub = el("div", { class: "nw-sub" });
@@ -2254,7 +2257,7 @@ function buildRow(it) {
     el("span", {class:"nw-meta-snippet", text:snippet}));
   sub.title = meta.map(x=>x[0]).join(" · ") + (snippet ? " · "+snippet : "");
   // 高级详情块（2.3）：展开展示完整信息
-  const detWrap = exp ? el("div", { class: "nw-det" }, [
+  const detWrap = exp ? el("div", { class: "nw-det", onclick: keepRowSelection }, [
     el("div", {
       class: "nw-det-line",
       text: t("qaUi2_54") + String(it.name || ""),
@@ -2279,16 +2282,13 @@ function buildRow(it) {
     "aria-checked": on ? "true" : "false",
     "aria-label": String(it.name || ""),
     tabindex: "0",
-    onclick: function (e) {
-      if (e.target.closest(".nw-cover-slot, .nw-rename, .nw-det, button, input, a, label")) return;
-      toggleVideo(k);
-    },
+    onclick: function () { toggleVideo(k); },
     onkeydown: function (e) {
       if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); toggleVideo(k); }
     },
   }, [
     el("div", { class: "nw-cbox", "aria-hidden": "true", text: on ? "✓" : "" }),
-    el("div",{class:"nw-cover-slot"},[createPreviewThumb(it,k)]),
+    el("div",{class:"nw-cover-slot", onclick: keepRowSelection},[createPreviewThumb(it,k)]),
     el("div", { class: "nw-info" }, [nameWrap, sub, rnWrap, detWrap]),
     el("div", { class: "nw-side" }, [detBtn]),
   ]);
