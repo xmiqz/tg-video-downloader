@@ -1025,7 +1025,7 @@ document.addEventListener("DOMContentLoaded", function () {
 // 主窗 T50Move 共用 style.css 的 t50-move-* 样式）。运行中无取消/关闭
 // X/点遮罩关闭；done → 收层刷新；error → 错误全文 + 固定提示 + edTr("关闭")
 // 按钮收层并恢复保存按钮。事件源：原生 tg:job_update 监听（editor.js
-// 无 TgBus）+ 挂载时 job_state 快照兜底；按 updated_ts 去重幂等。
+// 无 TgBus）+ 串行补读原作业状态；按 updated_ts 去重幂等。
 let _edMove = null;   // {jobId, dom, handler, lastTs, ended, onDone, onClose}
 
 function _edMoveBuildDom() {
@@ -1060,6 +1060,7 @@ function _edMoveBuildDom() {
 
 function _edMoveTeardown() {
   if (!_edMove) return;
+  clearTimeout(_edMove.timer);
   window.removeEventListener("tg:job_update", _edMove.handler);
   if (_edMove.dom && _edMove.dom.mask && _edMove.dom.mask.parentNode)
     _edMove.dom.mask.remove();
@@ -1068,9 +1069,11 @@ function _edMoveTeardown() {
 
 function _edMoveHandle(job) {
   const st = _edMove;
-  if (!st || !job || job.job_id !== st.jobId) return;
+  if (!st || st.ended || !job || job.job_id !== st.jobId) return;
   const ts = Number(job.updated_ts) || 0;
-  if (st.lastTs !== null && ts <= st.lastTs) return;    // 迟到/同值帧
+  const terminal = ["done", "cancelled", "error"].includes(job.state);
+  // A fast move can finish in the same clock tick as its progress update.
+  if (st.lastTs !== null && (ts < st.lastTs || (ts === st.lastTs && !terminal))) return;
   st.lastTs = ts;
   const d = Number(job.done) || 0, t = Number(job.total) || 0;
   const bd = Number(job.bytes_done) || 0, bt = Number(job.bytes_total) || 0;
@@ -1088,6 +1091,7 @@ function _edMoveHandle(job) {
   } else if ((job.state === "error" || job.state === "cancelled")
              && !st.ended) {
     st.ended = true;
+    clearTimeout(st.timer);
     st.dom.err.classList.remove("hidden");
     st.dom.errText.textContent = job.error || edTr("移动失败");
   }
@@ -1103,10 +1107,29 @@ function edWatchMove(jobId, onDone, onClose) {
     _edMoveTeardown();
     if (onClose) onClose();
   });
-  // 挂载即拉一次快照兜底（防 WS 漏帧；终态外幂等）
-  api().job_state(jobId).then((r) => {
-    if (r && r.ok && r.job) _edMoveHandle(r.job);
-  }).catch(() => {});
+  // WebSocket delivery can race the first snapshot. Read only this job,
+  // serially, and never resubmit the move when an update is lost.
+  const watch = _edMove;
+  const active = () => _edMove === watch && !watch.ended;
+  async function refresh() {
+    if (!active()) return;
+    let reply;
+    try {
+      reply = await api().job_state(jobId);
+    } catch (_) { /* A reconnect can interrupt a read. */ }
+    if (!active()) return;
+    if (reply?.ok && reply.job) {
+      _edMoveHandle(reply.job);
+    } else if (reply?.error === "job_not_found") {
+      watch.dom.errText.textContent = edTr("移动记录已失效，请检查任务目录和文件");
+      watch.ended = true;
+      watch.dom.err.classList.remove("hidden");
+      const hint = watch.dom.box?.querySelector(".t50-move-err-hint");
+      if (hint) hint.hidden = true;
+    }
+    if (active()) watch.timer = setTimeout(refresh, 3000);
+  }
+  refresh();
 }
 
 function edSave() {
