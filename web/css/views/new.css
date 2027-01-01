@@ -1142,21 +1142,26 @@
   .nw-picker .nw-list {min-height:80px}
   /* Keep a complete editable row between the sticky header and footer. */
   .nw-picker:has(.nw-dedup-naming-shell.is-open) .nw-list {min-height:150px}
+  /* 手机命名时保留完整的状态标签热区，给文件名留出至少 150px。 */
   .nw-picker .nw-rename:not(:empty) {
-    display:grid;
-    grid-template-columns:auto minmax(0,1fr) minmax(0,auto);
-    align-items:center;
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(min(150px, 100%), 1fr);
+    align-items: center;
+  }
+  .nw-picker .nw-rename .nw-rename-choice {
+    min-width: 0;
+    gap: 4px;
   }
   .nw-picker .nw-rename .nw-rn-state {
-    white-space:normal;
-    overflow-wrap:anywhere;
-    min-width:0;
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
   }
   .nw-picker .nw-rename .nw-rn-input {
-    grid-column:1/-1;
-    grid-row:2;
-    width:100%;
-    box-sizing:border-box;
+    width: 100%;
+    min-height: 36px;
+    box-sizing: border-box;
   }
 }
 /* Give translated sorting choices and the query independent space.
@@ -1372,7 +1377,7 @@
     min-height: 36px;
     cursor: pointer;
   }
-  .nw-picker .nw-rename-choice { grid-column: 1 / -1; justify-self: start; }
+  .nw-picker .nw-rename-choice { justify-self: start; }
   #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle) {
     appearance: none;
     -webkit-appearance: none;
