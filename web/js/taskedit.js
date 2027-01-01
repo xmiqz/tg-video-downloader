@@ -768,20 +768,31 @@ function edRenameAll(on) {
 
 async function _edRnReload() {
   const gen = ++_edRefetchGen;
-  const revision = edMutation;
+  // A successful rename needs a fresh read even if an item changed in flight.
+  // Never overwrite a newer status or a draft edited during that read.
+  const edits = { ...rnState.edits };
+  const off = new Set(rnState.off);
   try {
-    const r = await api().editor_data(TASK_ID, false, edWide);
-    if (gen !== _edRefetchGen || revision !== edMutation) return;
-    if (r && r.ok) {
-      state.items = r.items || state.items;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const revision = edMutation;
+      const r = await api().editor_data(TASK_ID, false, edWide);
+      if (gen !== _edRefetchGen) return;
+      if (revision !== edMutation) continue;
+      if (!r || !r.ok || !Array.isArray(r.items)) break;
+      state.items = r.items;
+      for (const [key, value] of Object.entries(edits)) {
+        if (rnState.edits[key] === value) delete rnState.edits[key];
+      }
+      for (const key of off) rnState.off.delete(key);
       edRender();
+      edRenameRender();
+      return;
     }
-  } catch (e) { /* 静默：保留本地 state */ }
-  if (gen !== _edRefetchGen || revision !== edMutation) return;
-  rnState.edits = {};
-  rnState.off = new Set();
-  edRenameRender();
-  if (_edNeedEnrich()) _edRefetchStart();
+  } catch (e) { /* Preserve the current list and drafts on read failure. */ }
+  finally {
+    if (gen === _edRefetchGen && _edNeedEnrich()) _edRefetchStart();
+  }
+  edNotice(edTr("加载失败：") + edTr("请刷新后重试"));
 }
 
 let rnApplyBusy = false;

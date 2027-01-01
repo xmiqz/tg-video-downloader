@@ -702,6 +702,11 @@ function acctSegItems() {
   return items;
 }
 const pendingTaskAccounts = new Set();
+function accountSavePending(id) {
+  if (!pendingTaskAccounts.has(id)) return false;
+  toast("info", local("保存中…"), translateUi("skydiveUi11"));
+  return true;
+}
 function renderAcctSeg(host) {
   if (!host) return;
   const tid = host.getAttribute("data-acct-tid") || "";
@@ -709,8 +714,10 @@ function renderAcctSeg(host) {
   if (host.accountToggle) {
     const choice = acctSegItems().find(item => item.value === cur);
     const label = choice ? choice.label : translateUi("skydiveUi11");
-    host.accountToggle.textContent = label;
-    host.accountToggle.setAttribute("aria-label", translateUi("skydiveUi10") + " · " + label);
+    const saving = pendingTaskAccounts.has(tid);
+    host.accountToggle.setAttribute("aria-busy", String(saving));
+    host.accountToggle.textContent = saving ? local("保存中…") : label;
+    host.accountToggle.setAttribute("aria-label", translateUi("skydiveUi10") + " · " + host.accountToggle.textContent);
   }
   const scroll = el("div", { class: "u-seg-scroll" });
   acctSegItems().forEach(function (it) {
@@ -920,6 +927,7 @@ function onDlPhase(detail) {
 
 // app.js:1788-1798 quickResume（failed 参数语义：resume_task(id, failed)）
 async function quickResume(id, failed, btn) {
+  if (accountSavePending(id)) return;
   const restore = busyOn(btn, failed ? "重试中…" : "继续中…");   // app.js:1792
   let r = null;
   try {
@@ -938,6 +946,7 @@ async function quickResume(id, failed, btn) {
 }
 
 async function scanNewTask(id, btn) {
+  if (accountSavePending(id)) return;
   const restore = busyOn(btn, "准备扫新…");
   let r = null;
   try {
@@ -991,6 +1000,7 @@ function quickDelete(id, btn) {
 // app.js:1748-1786 resumeSkipped（只拉 skipped：resume_task(id,false,true)；
 // 组在线观测/选号等旧壳全局态本波不实现——新壳账号区后续波次）
 async function resumeSkipped(id, btn) {
+  if (accountSavePending(id)) return;
   if (!id) return;
   const key = "resumeskip:" + id;
   if (resumeBusy.has(key)) return;                 // PendingOps 防重（app.js:1752）
@@ -1208,6 +1218,7 @@ function onSheetClosed() {
 
 // app.js:2299-2321 sheetResume（详情 footer 继续下载；failedOnly 口径）
 async function sheetResume(btn) {
+  if (accountSavePending(sheet.taskId)) return;
   const c = sheet.counts || {};
   const failedOnly = !(c.pending > 0) && (c.failed || 0) > 0;   // app.js:2301
   const taskId = sheet.taskId;
