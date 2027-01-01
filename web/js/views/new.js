@@ -2334,7 +2334,8 @@ function resetDedupSession() {
   currentDedupView = null;
 }
 function effectiveDedupView(filtered = previewData.items) {
-  return buildDedupView(previewData.items, dedupState, selected, filtered, activeLanguage());
+  return buildDedupView(previewData.items, dedupState, selected, filtered, activeLanguage(),
+    submittedJob === String(previewData.job_id || "") ? submittedKeys : []);
 }
 function dedupText(zh,en,ja){return tr(zh,en,ja);}
 function sourceLabel(src){return src==="频道"||src==="channel"?dedupText("频道","Channel","チャンネル"):src==="评论"||src==="cmt"?dedupText("评论","Comment","コメント"):String(src||"");}
@@ -3148,7 +3149,10 @@ async function doStart(saveFolder = "", destination = null, folderName = null) {
       submittedJob = returnAfterStartScroll.jobId;
       submittedKeys = new Set();
     }
-    for (const key of applied.acknowledged) submittedKeys.add(key);
+    for (const key of applied.acknowledged) {
+      submittedKeys.delete(key);
+      submittedKeys.add(key);
+    }
     selected = applied.remaining;
     // Successful group submission clears its raw alternatives without marking
     // them downloaded or in_task. A later explicit split may select them.
