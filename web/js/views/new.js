@@ -558,6 +558,12 @@ export function onEnter() {
     // cached mount may return without renderPreview or a fresh snapshot.
     previewThumbs.setJob(String(previewData.job_id || ""));
     if (returnAfterStartScroll && returnAfterStartScroll.jobId === String(previewData.job_id || "")) {
+      // The inline status remains visible. Dismiss only its matching
+      // confirmation, leaving warnings and unrelated task notices intact.
+      if (lastCreationNotice && refs.startStatus.textContent === lastCreationNotice.text) {
+        toaster.dismiss(lastCreationNotice.id, false);
+        lastCreationNotice = null;
+      }
       const saved = returnAfterStartScroll;
       returnAfterStartScroll = null;
       restoreListPosition(saved.list, saved.page, saved.ancestors);

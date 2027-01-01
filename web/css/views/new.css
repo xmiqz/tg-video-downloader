@@ -1315,3 +1315,26 @@
     text-overflow: ellipsis;
   }
 }
+
+/* 手机选片时仅在任务浮条收起后回收预留空间。安全区、进度和警告仍保留。 */
+@media (max-width: 550px) {
+  #sh-root:not(:has(.sh-jobdock:not([hidden]) :is(.jd-panel, .jd-dock-mini):not([hidden])))
+    .sh-scroll:has(.nw-picker:not([hidden])) {
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: 82px;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .nw-picker .nw-picker-head { padding: 5px 8px; }
+  /* 完成后的总数已在合并工具栏显示，保留读屏播报和非空附注。 */
+  .nw-picker .nw-prog[data-state="done"]:has(.nw-counts:empty):has(.nw-pnote:empty) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .nw-picker .nw-dedup-toolbar { padding-block: 2px; row-gap: 0; }
+  .nw-picker .nw-list .nw-row { min-height: 60px; row-gap: 0; padding-block: 1px; }
+  .nw-picker .nw-list .nw-row .nw-meta-snippet { flex: 1 1 0; min-width: 0; }
+}
