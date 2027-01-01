@@ -2317,7 +2317,8 @@ class Api:
             return result
         folder = (fields.get("folder") or "").strip()
         if not folder:
-            task_application.save_interpolation_option(t, fields, core.save_task)
+            if not task_application.save_interpolation_option(t, fields, core.save_task):
+                return {"ok": False, "error": "补帧设置保存失败，请检查磁盘空间和写入权限"}
             return {"ok": True, "warnings": []}
         resolved_folder, folder_error = self._resolve_runtime_folder(
             folder, create=False
@@ -2330,7 +2331,8 @@ class Api:
             str(t.get("folder") or "")))
         if new_norm == cur_norm:
             # 路径未变化：不写 folder、不建作业
-            task_application.save_interpolation_option(t, fields, core.save_task)
+            if not task_application.save_interpolation_option(t, fields, core.save_task):
+                return {"ok": False, "error": "补帧设置保存失败，请检查磁盘空间和写入权限"}
             return {"ok": True, "warnings": []}
         # Folder changes are local file operations. They must stay available
         # while Telegram is offline (notably after copying a data directory
@@ -2350,7 +2352,8 @@ class Api:
                 plan, size_sum = core.plan_move_files(t, new_norm)
             except Exception as e:
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
-            task_application.save_interpolation_option(t, fields, core.save_task)
+            if not task_application.save_interpolation_option(t, fields, core.save_task):
+                return {"ok": False, "error": "补帧设置保存失败，请检查磁盘空间和写入权限"}
             job_id, _ev = self.jobs.create("move_folder", cancelable=False)
             with self._move_lock:
                 self._move_tasks[task_id] = job_id
@@ -2371,7 +2374,8 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         if r.get("ok"):
-            task_application.save_interpolation_option(t, fields, core.save_task)
+            if not task_application.save_interpolation_option(t, fields, core.save_task):
+                return {"ok": False, "error": "补帧设置保存失败，请检查磁盘空间和写入权限"}
             return {"ok": True, "warnings": []}
         return {"ok": False, "error": r.get("error") or "修改失败"}
 

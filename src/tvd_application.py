@@ -191,7 +191,12 @@ def persist_download_item(task: Task, key, status: str, error=None, *, deps) -> 
     if (status in ("done", "exists")
             and "smb_destination" not in task):
         deps.apply_pending_rename(task, ti)
-    deps.save_task(task, force=(status in deps.force_statuses))
+    if status == "done":
+        ti.pop("interpolation", None)
+        if task.get("interpolate_downloads") is True and "smb_destination" not in task:
+            ti["interpolation"] = "pending"
+    if deps.save_task(task, force=(status in deps.force_statuses)) is False:
+        raise OSError("无法保存下载状态，请检查磁盘空间和写入权限")
     return True
 
 
@@ -344,6 +349,35 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     # 下载结果 → 持久状态（注意 "ok" 的持久态是 "done"）
     PERSIST_STATUS = {"ok": "done", "skipped": "skipped",
                       "skip-exists": "exists"}
+
+    automatic = task.get("interpolate_downloads") is True and "smb_destination" not in task
+    interrupted = [item for item in task["items"]
+                   if item.get("interpolation") == "pending" and item.get("status") == "done"
+                   ] if automatic else []
+
+    async def create_copy(item):
+        if not item or item.get("status") != "done" or item.get("interpolation") != "pending":
+            return
+        from tvd_item_media import scheduled_copy
+        name = item["name"]
+        reserved = {str(i.get("name", "")).casefold() for i in task["items"]}
+        job = asyncio.create_task(asyncio.to_thread(
+            scheduled_copy, folder, name, reserved, sess.abort))
+        try:
+            await asyncio.shield(job)
+        except asyncio.CancelledError:
+            sess.abort.set()
+            # Wait for the writer to relinquish the source and report any
+            # already-published result before releasing the task.
+            await asyncio.shield(job)
+            raise
+        finally:
+            if (job.done() and not job.cancelled() and job.exception() is None
+                    and item.get("status") == "done" and item.get("name") == name
+                    and any(i is item for i in task["items"])):
+                item["interpolation"] = job.result()
+                if deps.save_task(task, force=True) is False:
+                    sess.fatal_error = sess.fatal_error or "无法保存补帧结果，请检查磁盘空间和写入权限"
 
     async def worker(it):
         key = deps.record_key(it)
@@ -501,23 +535,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
                 if r == "ok":
                     sess.note_item_success()
                 persisted = persist(key, PERSIST_STATUS[r])
-                if (persisted and r == "ok" and task.get("interpolate_downloads") is True
-                        and "smb_destination" not in task):
-                    from tvd_item_media import scheduled_copy
-                    source_item = deps.find_item(task, key)
-                    if source_item is not None and source_item.get("status") == "done":
-                        name = source_item["name"]
-                        reserved = {str(i.get("name", "")).casefold() for i in task["items"]}
-                        try:
-                            outcome = await asyncio.to_thread(
-                                scheduled_copy, folder, name, reserved, sess.abort)
-                        except asyncio.CancelledError:
-                            sess.abort.set()
-                            raise
-                        if (deps.find_item(task, key) is source_item
-                                and source_item.get("name") == name):
-                            source_item["interpolation"] = outcome
-                            deps.save_task(task, force=True)
+                if persisted and r == "ok" and automatic:
+                    await create_copy(deps.find_item(task, key))
                 await mon.finish(key, FINAL_LABEL[r])
             else:
                 if info is None:
@@ -601,6 +620,10 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
 
     try:
         await schedule()
+        for item in interrupted:
+            if sess.abort.is_set() or sess.fatal_error:
+                break
+            await create_copy(item)
     finally:
         heartbeat.cancel()
         # T25：让路巡检随 run 收尾取消（退出前打 loop=exit 生命周期行）；

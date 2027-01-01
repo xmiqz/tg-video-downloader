@@ -2,6 +2,10 @@
 
 ## 中文
 
+**下载后自动生成副本** 默认关闭。停止本地任务，在任务编辑中勾选并保存。之后新下载成功的视频会在原目录生成同名的 `.2x.mp4` 副本。目标文件系统需支持硬链接，已有文件和本任务其他条目预留的同名文件不会被覆盖。直接写入 SMB 的任务不支持此选项。
+
+中断后仍处于等待状态的副本，会在同一任务下次运行下载时重新处理。已经取消、失败或没有剩余下载时，可从媒体信息手动生成并另存。补帧会从头开始。移动任务或重命名原件不会移动或改名已生成的独立副本，旧位置的结果会从任务计数中移除。
+
 在下载列表、任务详情或独立任务编辑器中，点击文件名旁的视频图或信息按钮，查看编码、画面尺寸、封装、帧率、时长、音轨、大小和比特率。已完成的本地条目进入可视区后，应用从文件解码实际画面。未下载完成的条目需要手动加载 Telegram 封面。此操作依赖创建任务时的预览、当前登录和可用的静态缩略图。预览过期或会话变化后，封面可能不可用。
 
 选择 **生成补帧副本** 后，应用在服务所在设备上混合相邻画面，将输出帧率提高到两倍，保留视频时长和支持的音轨。浏览器和 Windows 用户选择 **另存副本** 即可保存独立的 H.264 MP4。Linux 和 macOS 桌面版会保留生成结果 5 分钟。在此期间点 **保存副本**，文件会写入 `~/Downloads/TVD/`。窗口会显示实际文件名。磁盘忙、空间或权限不足时，可在原来的 5 分钟内重试保存。关闭或刷新会丢弃未保存的副本。如果已点保存，关闭或刷新后请先检查下载目录，避免重复生成。可以随时取消处理，或在保存前丢弃副本。关闭弹窗会丢弃尚未保存的结果。已经保存的副本由用户管理。原任务文件和任务状态保持不变。
@@ -12,6 +16,10 @@ Android 上，选择另存补帧副本或导出任务后，在系统文件选择
 
 ## English
 
+**Automatic copies after download** are off by default. Stop the local task, enable the option in the task editor and save. Each new successful download gets a separate `.2x.mp4` in its folder. The volume must support hard links. Existing files and names reserved by the task are protected. Direct SMB delivery is excluded.
+
+Pending copies left by an interruption are retried on the next download run for that task. After cancellation or failure, or when no downloads remain, generate and save a copy manually in media information. Processing restarts from the beginning. Moving the task or renaming a source leaves independent copies in place and clears their old counts.
+
 Select the frame or information button next to a filename in Downloads, task details or the task editor. The panel shows codec, dimensions, container, frame rate, duration, audio tracks, size and bit rate. Completed local videos load a decoded frame when visible. For pending items, request a Telegram thumbnail manually. A valid original preview, current session and available static thumbnail are required.
 
 Select **Create interpolated copy** to blend adjacent frames at twice the frame rate on the device running the service. The copy retains playback duration and supported audio. Choose **Save copy** for a separate H.264 MP4. On the Linux and macOS desktop apps, the copy is held for five minutes. Save it within that time to write it to `~/Downloads/TVD/` and see its filename. If the disk is busy, full or not writable, retry within the original five minutes. Closing or reloading discards unsaved copies. If you already selected **Save copy**, check the folder first to avoid creating a duplicate. Cancel during processing or discard an unsaved copy by closing the panel. Saved copies stay under your control. The original and task status remain unchanged.
@@ -21,6 +29,10 @@ Only registered local videos are eligible. Partial downloads and direct SMB dest
 On Android, choose the destination and name in the system document picker when saving an interpolated copy or exporting tasks. Keep the page open until saving finishes. Cancelling the picker saves nothing. If a TV has no document picker, connect to the same service in a browser to save the file.
 
 ## 日本語
+
+**ダウンロード後の自動補間** は初期設定でオフです。ローカルタスクを停止し、タスク編集で有効にして保存します。以降、新たに取得した動画と同じフォルダーに `.2x.mp4` を作成します。ハードリンク対応のボリュームが必要です。既存のファイルやタスクで予約された名前は上書きしません。SMB への直接保存は対象外です。
+
+中断時に保留中だった処理は同じタスクの次回ダウンロード時に再試行します。キャンセルや失敗の後、または残りのダウンロードがない場合は、メディア情報から手動で別名保存できます。処理は最初から行います。タスクの移動や元動画の改名後もコピーは元の場所に残り、以前の件数はリセットされます。
 
 ダウンロード一覧、タスク詳細、タスク編集画面でファイル名の横の画像または情報ボタンを選ぶと、コーデック、画面サイズ、コンテナ、フレームレート、再生時間、音声、容量、ビットレートを確認できます。保存済みのローカル動画は画面に表示されたときに実際のフレームを読み込みます。未完了の項目では Telegram のサムネイルを手動で取得できます。タスク作成時のプレビューと現在のセッションが有効で、静止画がある場合に限ります。
 

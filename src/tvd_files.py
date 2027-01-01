@@ -79,6 +79,7 @@ def apply_item_rename(task, ti, new_name=None, *, safe_name, split_name_stem,
     if final != cur:
         ti.setdefault("orig_name", cur)   # 只记首次原名（还原目标）
         ti["name"] = final
+        ti.pop("interpolation", None)
     ti["rename"] = final
     return {"ok": True, "renamed": final != cur, "name": final, "error": ""}
 
@@ -119,6 +120,8 @@ def restore_item_names(task, keys, *, find_item, rename_on_disk):
             ti["name"] = final
         else:
             ti["name"] = orig
+        if ti["name"] != cur:
+            ti.pop("interpolation", None)
         ti.pop("orig_name", None)
         out["restored"] += 1
     return out
@@ -271,6 +274,9 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
 
     if not move_files:
         # 纯路径修改：不搬任何文件，一次 save_task（行为与旧版一致）
+        # Generated copies remain independent at the old location.
+        for item in task.get("items", []):
+            item.pop("interpolation", None)
         task["folder"] = new_path
         save_task(task, force=True)
         return {"ok": True, "unchanged": False, "moved": [], "skipped": [],
@@ -366,6 +372,9 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
             bytes_done += size
             _emit(done, n, bytes_done, total_bytes, disp)  # 文件完成帧
         # 全部确认到目标：folder 一次性更新落盘（仍在 moving_tasks 内）
+        # Generated copies remain independent at the old location.
+        for item in task.get("items", []):
+            item.pop("interpolation", None)
         task["folder"] = new_path
         save_task(task, force=True)
         return {"ok": True, "unchanged": False, "moved": moved,
