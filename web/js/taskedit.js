@@ -63,6 +63,7 @@ const state = {
   items: [],
   selected: new Set(),   // "src:mid"
   expanded: new Set(),
+  tools: new Set(),
   filter: "all",
   q: "",
 };
@@ -259,8 +260,10 @@ function _edNeedEnrich() {
   return (state.items || []).some((it) => !it.text || !it.duration);
 }
 
+let edMutation = 0;
 function edInvalidateReads() {
-  ++_edRefetchGen;
+  // Discard stale responses, but keep the remaining bounded enrichment ticks.
+  ++edMutation;
   // A committed change invalidates a pending tier request too.
   if (typeof document.querySelectorAll === "function") edRenameTierSync(edWide ? "wide" : "rename");
 }
@@ -286,8 +289,10 @@ function _edRefetchStart() {
       if (gen !== _edRefetchGen) return;
       const q = document.getElementById("ed2-q");
       if (document.activeElement === q) { tick(); return; }  // 聚焦跳过本拍
+      const revision = edMutation;
       api().editor_data(TASK_ID, false, edWide).then((r) => {
         if (gen !== _edRefetchGen) return;
+        if (revision !== edMutation) { if (_edNeedEnrich()) tick(); return; }
         if (r && r.ok) {
           // An unchanged enrichment poll must not replace focused controls or reload thumbnails.
           if (Array.isArray(r.items) && !edSameItems(state.items, r.items)) {
@@ -360,6 +365,7 @@ function edRender() {
     const k = keyOf(ti);
     const checked = state.selected.has(k);
     const isOpen = state.expanded.has(k);
+    const showTools = state.tools.has(k);
     const [stText, stCls] = STATUS_LABEL[ti.status] || [ti.status, ""];
     const restoreSkipped = ti.status === "skipped";
     const text = ti.text || "";
@@ -369,7 +375,7 @@ function edRender() {
     const hasText = !!(text || ref);
 
     html.push(`
-      <tr class="ed-row ${checked ? "checked" : ""}${isOpen ? " show-actions" : ""}" data-k="${esc(k)}">
+      <tr class="ed-row ${checked ? "checked" : ""}${showTools ? " show-actions" : ""}" data-k="${esc(k)}">
         <td class="c-check">
           <button type="button" class="mini-cbox ${checked ? "on" : ""}"
                   aria-label="${esc(ti.name || k)}" aria-pressed="${checked}">${checked ? "✓" : ""}</button>
@@ -384,8 +390,8 @@ function edRender() {
         <td class="c-size" data-label="${esc(edTr("大小"))}">${humanSize(ti.size)}</td>
         <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
         <td class="c-act">
-          <button type="button" class="ed-more" aria-expanded="${isOpen}"
-            aria-label="${esc(edTr("更多操作"))} · ${esc(ti.name || k)}">${isOpen ? "×" : "•••"}</button>
+          <button type="button" class="ed-more" aria-expanded="${showTools}"
+            aria-label="${esc(edTr("更多操作"))} · ${esc(ti.name || k)}">${showTools ? "×" : "•••"}</button>
           <button class="mini-action" title="${esc(edTr("打开本地文件"))}"
             onclick="edOpenFile('${esc(k)}',this)">${esc(edTr("文件"))}</button>
           <button class="mini-action" title="${restoreSkipped ? edTr("恢复为未下载") : edTr("标记跳过")}"
@@ -454,7 +460,15 @@ function edPickItem(event) {
   if (!row || row.parentElement !== event.currentTarget) return;
   const more = target.closest(".ed-more");
   if (more) {
+    const key = row.dataset.k;
     const open = row.classList.toggle("show-actions");
+    if (open) state.tools.add(key);
+    else {
+      state.tools.delete(key);
+      if (state.expanded.delete(key) && row.nextElementSibling?.classList.contains("ed-detail-row")) {
+        row.nextElementSibling.remove();
+      }
+    }
     more.setAttribute("aria-expanded", String(open));
     more.textContent = open ? "×" : "•••";
     return;
@@ -520,6 +534,7 @@ async function edOneRemove(k) {
       state.items = state.items.filter((it) => keyOf(it) !== k);
       state.selected.delete(k);
       state.expanded.delete(k);
+      state.tools.delete(k);
       edRender();
     })
     .catch((e) => edNotice(edTr("移除失败：") + (e && e.message || e)));
@@ -602,7 +617,7 @@ async function edBulkRemove() {
       const keys = new Set(confirmedKeys.map(k=>k.src+":"+k.mid));
       edInvalidateReads();
       state.items = state.items.filter((it) => !keys.has(keyOf(it)));
-      for (const removed of keys) state.selected.delete(removed);
+      for (const removed of keys) { state.selected.delete(removed); state.tools.delete(removed); }
       for (const k of [...state.expanded])
         if (keys.has(k)) state.expanded.delete(k);
       edRender();
@@ -650,10 +665,11 @@ function edRenameTierSync(mode) {
 
 async function edRenameTier(mode) {
   const gen = ++_edRefetchGen;
+  const revision = edMutation;
   const wide = mode === "wide";
   try {
     const r = await api().editor_data(TASK_ID, false, wide);
-    if (gen !== _edRefetchGen) return;
+    if (gen !== _edRefetchGen || revision !== edMutation) return;
     if (r && r.ok && Array.isArray(r.items)) {
       edWide = wide;
       state.items = r.items;
@@ -740,17 +756,20 @@ function edRenameAll(on) {
 
 async function _edRnReload() {
   const gen = ++_edRefetchGen;
+  const revision = edMutation;
   try {
     const r = await api().editor_data(TASK_ID, false, edWide);
-    if (gen !== _edRefetchGen) return;
+    if (gen !== _edRefetchGen || revision !== edMutation) return;
     if (r && r.ok) {
       state.items = r.items || state.items;
       edRender();
     }
   } catch (e) { /* 静默：保留本地 state */ }
+  if (gen !== _edRefetchGen || revision !== edMutation) return;
   rnState.edits = {};
   rnState.off = new Set();
   edRenameRender();
+  if (_edNeedEnrich()) _edRefetchStart();
 }
 
 let rnApplyBusy = false;
