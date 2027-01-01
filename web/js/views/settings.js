@@ -771,7 +771,10 @@ function buildDom() {
   function updateSmbDirect(event) {
     const parsed = parseSmbAddressInput(
       smbHost.value, smbPath.value, event?.target === smbPath);
-    if (parsed.pasted && parsed.address) {
+    // A UNC becomes valid on the first letter of the share. Splitting it
+    // mid-keystroke sends the remaining characters into the host field.
+    const commit = event?.type !== "input" || event.inputType === "insertFromPaste";
+    if (commit && parsed.pasted && parsed.address) {
       smbHost.value = parsed.host;
       smbPath.value = parsed.path;
     }
@@ -786,6 +789,7 @@ function buildDom() {
   }
   for (const field of [smbHost, smbPath]) {
     field.addEventListener("input", updateSmbDirect);
+    field.addEventListener("change", updateSmbDirect);
     field.addEventListener("keydown", function (event) {
       if (event.key !== "Enter") return;
       updateSmbDirect(event);

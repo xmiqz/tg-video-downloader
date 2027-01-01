@@ -39,6 +39,21 @@
 }
 .st-storage .st-card-label { margin: 0; }
 .st-storage .u-btn { text-decoration: none; }
+.st-storage .st-smb-form {align-items:end;column-gap:12px;row-gap:10px}
+.st-storage .st-smb-form .st-smb-input,
+.st-storage .st-smb-form .st-smb-connect {
+  box-sizing:border-box;
+  min-height:42px;
+  padding:8px 12px;
+  line-height:1.4;
+  font-size:.94rem;
+}
+.st-storage .st-smb-form .st-smb-connect {
+  display:inline-flex;align-items:center;justify-content:center;
+  border-radius:var(--input-radius);height:auto;
+}
+.st-storage .st-hint {margin-block:0;color:var(--color-text-muted);line-height:1.5}
+.st-storage .st-smb-list:empty {display:none}
 .st-smb-list {
   flex: 1 0 100%;
   min-inline-size: 0;

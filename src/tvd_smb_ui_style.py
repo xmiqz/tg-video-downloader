@@ -66,7 +66,8 @@ def install_native_style(root, theme="dark"):
         images[name]=[_image(root,*v,radius=radius) for v in variants]
         normal,hover,focused,disabled=images[name]
         st.element_create(name,"image",normal,("disabled",disabled),("focus",focused),
-                          ("active",hover),border=(24,24,24,24),sticky="nsew")
+                          ("active",hover),border=(24,24,24,24),padding=(2,2,2,2),
+                          width=32,height=32,sticky="nsew")
     rounded("TVD.Entry.field",[(p["field"],p["border"]),(p["field"],p["focus"]),
                                  (p["field"],p["focus"]),(p["disabled"],p["border"])])
     st.layout("TEntry",[("TVD.Entry.field",{"sticky":"nswe","children":[("Entry.padding",{"sticky":"nswe","children":[("Entry.textarea",{"sticky":"nswe"})]})]})])
