@@ -1322,7 +1322,7 @@
 }
 
 /* 手机选片时仅在任务浮条收起后回收预留空间。安全区、进度和警告仍保留。 */
-@media (max-width: 550px) {
+@media (max-width: 550px), (max-width: 639.98px) and (max-height: 420px) and (orientation: landscape) {
   #sh-root:not(:has(.sh-jobdock:not([hidden]) :is(.jd-panel, .jd-dock-mini):not([hidden])))
     .sh-scroll:has(.nw-picker:not([hidden])) {
     padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
@@ -1330,6 +1330,8 @@
     -webkit-mask-image: none;
     mask-image: none;
   }
+}
+@media (max-width: 550px) {
   .nw-picker .nw-picker-head { padding: 5px 8px; }
   /* 完成后的总数已在合并工具栏显示，保留读屏播报和非空附注。 */
   .nw-picker .nw-prog[data-state="done"]:has(.nw-counts:empty):has(.nw-pnote:empty) {
@@ -1417,4 +1419,19 @@
     #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle) { outline: 1px solid ButtonText; }
     #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle)::before { background: ButtonText; }
   }
+}
+
+@media (min-width: 551px) and (max-width: 767px) {
+  .nw-picker .nw-rename .nw-rn-input { min-height: 36px; }
+}
+/* 横屏编辑时为文件名与输入框同时留出空间。 */
+@media (max-width: 767px) and (max-height: 420px) and (orientation: landscape) {
+  .nw-picker .nw-list { min-height: 154px; }
+  .nw-picker .nw-rename .nw-rn-input { scroll-margin-block-start: 64px; }
+}
+/* 底栏布局下，重复的步骤提示收起，标题随内容滚动，提交栏保留。 */
+@media (max-width: 639.98px) and (max-height: 420px) and (orientation: landscape) {
+  .nw-picker-page:has(.nw-picker:not([hidden])) > .nw-steps { display: none; }
+  .nw-picker > .nw-picker-head { position: static; }
+  .nw-picker-page .nw-picker { scroll-padding-top: 4px; scroll-padding-bottom: 78px; }
 }
