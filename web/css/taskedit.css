@@ -2502,3 +2502,47 @@ body.liquid .sheet { position: fixed; }
   .ed-table .ed-row td.c-msg.empty { color: var(--ink-dim); }
   .ed-table .ed-row.show-actions td.c-msg.empty .msg-line { white-space: normal; }
 }
+
+#ed2-settings-toggle { display: none; }
+@media (max-width: 767.98px) {
+  #ed2-settings-toggle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 5px 10px;
+    background: transparent;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  #ed2-folder-summary {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+    unicode-bidi: plaintext;
+    color: var(--ink-dim);
+  }
+  #ed2-settings-toggle::after {
+    content: "";
+    width: 6px; height: 6px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg);
+  }
+  #ed2-settings-toggle[aria-expanded="true"]::after { transform: rotate(225deg); }
+  #ed2-settings-toggle[aria-expanded="false"] + .ed-settings > :is(.ed-field,.check-line:not(:has(input:checked))) { display: none; }
+  .editor-app .editor-head { padding: 9px 10px; gap: 6px; }
+  .editor-head .ed-settings { gap: 6px; }
+  #ed2-copy-count:empty { display: none; }
+}
+:root[data-theme="light"] .st-done { color: #086047; background: #d1f3e5; }
+:root[data-theme="light"] .st-pending { color: #784107; background: #ffebc9; }
+:root[data-theme="light"] .st-failed { color: #a61a35; background: #ffe1e7; }
+:root[data-theme="light"] .st-skipped { color: #404864; background: #e2e7f4; }

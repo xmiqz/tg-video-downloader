@@ -111,6 +111,17 @@ function edSetFolderPath(path) {
   if (!input) return;
   if (window.TVGPath) window.TVGPath.setPath(input, path);
   else input.value = String(path == null ? "" : path);
+  edSyncFolderSummary();
+}
+
+function edSyncFolderSummary() {
+  const summary = document.getElementById("ed2-folder-summary");
+  const toggle = document.getElementById("ed2-settings-toggle");
+  if (!summary || !toggle) return;
+  const path = edFolderValue();
+  summary.textContent = path || "—";
+  summary.title = path;
+  if (!path) toggle.setAttribute("aria-expanded", "true");
 }
 
 function edFolderValue() {
@@ -200,6 +211,13 @@ async function edLoad() {
       edTr, notify, r.task.interpolation_job);
   }).catch(() => { count.textContent = edTr("无法读取补帧状态"); });
   edSetFolderPath(r.task.folder || "");
+  const settingsToggle = document.getElementById("ed2-settings-toggle");
+  settingsToggle.setAttribute("aria-expanded", String(!edFolderValue() || document.getElementById("ed2-move").checked));
+  settingsToggle.onclick = () => {
+    settingsToggle.setAttribute("aria-expanded", String(settingsToggle.getAttribute("aria-expanded") !== "true"));
+    edSyncFolderSummary();
+  };
+  folderInput.oninput = edSyncFolderSummary;
   document.getElementById("ed2-parallel").value = r.task.parallel || 1;
   document.getElementById("ed2-retries").value =
     (r.task && r.task.retries !== undefined && r.task.retries !== null
@@ -1255,6 +1273,7 @@ function edSave() {
     }
     if (!r || !r.ok) {
       unlock();
+      document.getElementById("ed2-settings-toggle").setAttribute("aria-expanded", "true");
       return edNotice(edTr("保存失败：") + ((r && r.error) || ""));
     }
     if (typeof fields.interpolate_downloads === "boolean")
@@ -1273,6 +1292,7 @@ function edSave() {
     edNotice(edTr("已保存"));
   }).catch((e) => {
     unlock();
+    document.getElementById("ed2-settings-toggle").setAttribute("aria-expanded", "true");
     edNotice(edTr("保存失败：") + (e && e.message || e));
   });
 }
