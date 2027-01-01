@@ -15,10 +15,10 @@ import urllib.parse
 import urllib.request
 
 LOCKS = {
-    "requirements-build-tools-lock.txt", "requirements-ci-lock.txt",
-    "requirements-desktop-cli-lock.txt", "requirements-desktop-windows-lock.txt",
-    "requirements-quality-lock.txt", "requirements-server-build-lock.txt",
-    "requirements-server-lock.txt",
+    "requirements/build-tools-lock.txt", "requirements/ci-lock.txt",
+    "requirements/desktop-cli-lock.txt", "requirements/desktop-windows-lock.txt",
+    "requirements/quality-lock.txt", "requirements/server-build-lock.txt",
+    "requirements/server-lock.txt",
 }
 PIN = re.compile(r"^([A-Za-z0-9_.-]+)==([A-Za-z0-9.+!-]+)(?:\s*;[^\\]+)?\s*\\$")
 HASH = re.compile(r"^\s+--hash=sha256:[0-9a-f]{64}(\s*\\)?$")
@@ -28,7 +28,12 @@ BLOCKING = {"high", "critical", "unknown"}
 
 
 def inventory(root: Path):
+    directory = root / "requirements"
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError("required_dependency_lock_missing")
+    # Also audit any additional lock left at the old top-level location.
     files = {p.name for p in root.glob("requirements*-lock.txt")}
+    files.update(p.relative_to(root).as_posix() for p in directory.glob("*-lock.txt"))
     if not LOCKS <= files:
         raise ValueError("required_dependency_lock_missing")
     pairs = set()
@@ -176,12 +181,31 @@ def run(root, *, fetch=request_page, today=None):
             "package_versions_scanned":len(pairs), "findings":findings, "blockers":blockers}
 
 
+def receipt(report):
+    """Only a verified source identity and a digest may leave the runner."""
+    if (report.get("status") != "verified" or report.get("blockers") != []
+            or not re.fullmatch(r"[0-9a-f]{40}", report.get("source_sha") or "")
+            or not LOCKS.issubset(report.get("locks", {}))
+            or not report.get("package_versions_scanned")):
+        raise ValueError("incomplete_dependency_check")
+    canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "gate": "dependency-security/v1",
+        "source_sha": report["source_sha"],
+        "status": "verified",
+        "report_sha256": hashlib.sha256(canonical).hexdigest(),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--source-sha", default=None)
+    parser.add_argument("--receipt", type=Path, help="write a minimal verified status for CI")
     args = parser.parse_args()
+    if args.receipt and (not args.source_sha or args.receipt.resolve() == args.report.resolve()):
+        parser.error("a receipt needs a source commit and its own output path")
     try:
         if args.source_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", args.source_sha):
             raise ValueError("source_sha_invalid")
@@ -190,7 +214,12 @@ def main():
         report = {"status":"scan_unavailable", "error_type":type(exc).__name__}
     report["source_sha"] = args.source_sha if args.source_sha and re.fullmatch(r"[0-9a-f]{40}", args.source_sha) else None
     args.report.write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
-    print(json.dumps(report, indent=2))
+    if args.receipt:
+        if report["status"] == "verified":
+            args.receipt.write_text(json.dumps(receipt(report)) + "\n", encoding="utf-8")
+        print("Dependency check:", report["status"])
+    else:
+        print(json.dumps(report, indent=2))
     return 0 if report["status"]=="verified" else 1
 
 

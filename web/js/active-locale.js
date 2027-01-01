@@ -11,6 +11,16 @@ globalThis.addEventListener?.("storage", () => { current = undefined; });
 // Render UI labels only. Task names, server state identifiers and messages
 // stay unchanged in data, RPC requests and action routing.
 const labels = Object.freeze({
+  "历史速度": ["Speed history", "速度履歴"],
+  "采样中": ["Sampling…", "計測中…"],
+  "暂无历史速度": ["No speed history", "速度履歴なし"],
+  "最近 30 秒": ["Last 30 seconds", "直近30秒"],
+  "当前速度": ["Current speed", "現在の速度"],
+  "近 5 秒平均": ["5 s average", "直近5秒の平均"],
+  "峰值": ["Peak", "ピーク"],
+  "平均速度": ["Average", "平均速度"],
+  "完成量 / 总量": ["Transferred / total", "転送済み / 合計"],
+  "预计剩余": ["ETA", "残り時間"],
   "下载": ["Active", "実行中"],
   "重试": ["Retry", "再試行"],
   "复制": ["Copy", "コピー"],
@@ -112,6 +122,8 @@ const labels = Object.freeze({
   "未分派": ["Unassigned", "未割り当て"],
   "在下载列表查看此任务": ["Show this task in the download list", "このタスクをダウンロード一覧で表示"],
   "来源未知": ["Unknown source", "取得元不明"],
+  "存储数据 / 路径 · 演示": ["Storage demo", "ストレージのデモ"],
+  "目标存储已用容量": ["Used space at destination", "保存先の使用済み容量"],
   "任务保存位置": ["Destination", "保存先"],
   "存储位置待确认": ["Destination pending", "保存先未確認"],
   "不可用": ["Unavailable", "利用不可"],

@@ -2,6 +2,8 @@
 (function(root) {
   "use strict";
   const words = {
+  "请刷新后重试": ["Refresh and try again", "再読み込みしてからもう一度お試しください"],
+  "更多操作": ["More actions", "その他の操作"],
   "任务编辑": [
     "Edit task",
     "タスク編集"
@@ -34,6 +36,22 @@
     "Default",
     "既定"
   ],
+  "下载后生成补帧副本（保留原件）": ["Create a separate interpolated copy after download", "ダウンロード後に補間したコピーを作成（元の動画を保持）"],
+  "重试未完成副本": ["Retry incomplete copies", "未完了のコピーを再試行"],
+  "正在取消补帧": ["Cancelling interpolation", "補間をキャンセル中"],
+  "取消补帧": ["Cancel interpolation", "補間をキャンセル"],
+  "补帧副本已生成": ["Interpolated copies created", "補間コピーを作成しました"],
+  "已取消补帧": ["Interpolation cancelled", "補間をキャンセルしました"],
+  "补帧未完成": ["Interpolation incomplete", "補間が完了しませんでした"],
+  "无法读取补帧状态": ["Cannot read interpolation status", "補間の状態を取得できません"],
+  "已有同名文件，未覆盖。请另存副本或更改文件名后重试": ["File already exists. Save a copy elsewhere or rename it before retrying.", "同名ファイルは上書きしません。別名で保存するか、改名後に再試行してください。"],
+  "任务正在运行，请稍后重试": ["Task is busy. Try again later.", "タスクの実行中です。後で再試行してください。"],
+  "没有需要重试的补帧副本": ["No copies to retry", "再試行するコピーはありません"],
+  "原保存目录不可用": ["Original folder unavailable", "元の保存先を利用できません"],
+  "无法生成补帧副本，请检查原文件和目录权限": ["Check the source file and folder permissions.", "元動画とフォルダーの権限を確認してください。"],
+  "无法保存补帧状态，请检查磁盘空间和写入权限": ["Cannot save progress. Check space and write access.", "進捗を保存できません。空き容量と権限を確認してください。"],
+  "无法保存补帧结果，请检查磁盘空间和写入权限": ["Cannot save results. Check space and write access.", "結果を保存できません。空き容量と権限を確認してください。"],
+  "补帧副本（成功 / 未完成）": ["Interpolated copies (ready / incomplete)", "補間コピー（成功 / 未完了）"],
   "同时移动已下载文件": [
     "Also move downloaded files",
     "ダウンロード済みファイルも移動"
@@ -178,6 +196,8 @@
     "0 selected",
     "0 件選択"
   ],
+  "重新排队": ["Requeue", "再取得"],
+  "跳过下载": ["Skip", "スキップ"],
   "标记重新下载": [
     "Mark for redownload",
     "再ダウンロードに設定"
@@ -252,6 +272,14 @@
   "可输入服务器路径，或使用浏览按钮选择目录": [
     "Enter a server path or use Browse to choose a folder",
     "サーバーのパスを入力するか「参照」で選択してください"
+  ],
+  "输入或浏览本机目录": [
+    "Enter or browse for a local folder",
+    "ローカルフォルダーを入力または参照"
+  ],
+  "请选择可写的本机目录。": [
+    "Choose a local folder you can write to.",
+    "書き込み可能なローカルフォルダーを選択してください。"
   ],
   "输入或浏览服务器目录": [
     "Enter or browse the server directory",
@@ -369,6 +397,10 @@
     "Renaming…",
     "名前変更中…"
   ],
+  "任务清单保存失败，请检查写入权限和可用空间，并核对磁盘文件名后再重试。": [
+    "Could not save the task. Check write access, available space and file names on disk before retrying.",
+    "タスクを保存できません。書き込み権限、空き容量、ディスク上のファイル名を確認してから再試行してください。"
+  ],
   "改名失败：": [
     "Rename failed: ",
     "名前変更に失敗："
@@ -429,6 +461,22 @@
     "Reading directory…",
     "フォルダーを読み込み中…"
   ],
+  "目录不存在": [
+    "The folder does not exist.",
+    "フォルダーが存在しません。"
+  ],
+  "目录不在允许范围内": [
+    "Choose a folder within the allowed locations.",
+    "許可された場所のフォルダーを選択してください。"
+  ],
+  "没有可用的起始目录": [
+    "No starting folder is available.",
+    "利用可能な開始フォルダーがありません。"
+  ],
+  "请检查目录权限和设备连接": [
+    "Check folder permissions and the device connection.",
+    "フォルダーの権限とデバイスの接続を確認してください。"
+  ],
   "读取目录失败：": [
     "Could not read directory: ",
     "フォルダーの読み込みに失敗："
@@ -448,6 +496,10 @@
   "可再次执行，已存在文件自动跳过": [
     "You can retry. Existing files are skipped automatically.",
     "再実行できます。既存ファイルは自動的にスキップされます。"
+  ],
+  "移动记录已失效，请检查任务目录和文件": [
+    "Move status is no longer available. Check the task folder and files.",
+    "移動状況を取得できなくなりました。タスクの保存先とファイルを確認してください。"
   ],
   "移动失败": [
     "Move failed",

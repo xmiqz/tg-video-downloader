@@ -1,4 +1,0 @@
--r requirements-server.txt
-smbprotocol==1.17.0
-PyInstaller>=6
-certifi>=2026.11.20

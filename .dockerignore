@@ -8,6 +8,23 @@ build_tmp
 evidence
 dist
 TG视频下载器数据
+TG Video Downloader Data
+TG動画ダウンローダーデータ
+data
+downloads
+tasks
+**/*.session
+**/*.session-journal
+**/tg_config.json
+**/auth.json
+**/.setup-token
+.env
+.env.*
 *.exe
 *.spec
 work
+tests
+tools/v252
+.agent-run
+qa-evidence
+private-qa

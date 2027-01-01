@@ -6,31 +6,23 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main, release/3.0]
+    branches: [main, "release/**"]
     paths:
       - ".github/workflows/build.yml"
-      - "build.py"
-      - "gui.py"
-      - "host*.py"
-      - "wv2_*.py"
-      - "telegram_login.py"
-      - "folderpicker.cs"
-      - "lib/**"
-      - "requirements-server.txt"
-      - "requirements-desktop-*.txt"
-      - "requirements-build-tools-lock.txt"
-      - "tests/test_desktop_build_locks.py"
+      - "build/**"
+      - "src/**"
+      - "web/**"
+      - "requirements/server.txt"
+      - "requirements/desktop-*.txt"
+      - "requirements/build-tools-lock.txt"
       - "tools/check_windows_gui_package.py"
       - "tools/release_preflight.py"
+      - "tools/verify_qa.py"
+      - "tools/dependency_security_gate.py"
   workflow_dispatch:
     inputs:
-      publish_dev:
-        description: "Publish a public dev pre-release (default: keep Actions artifacts only)"
-        required: false
-        type: boolean
-        default: false
       release_tag:
-        description: "Existing release tag to rebuild (e.g. v2.5.1)"
+        description: "Existing release tag to rebuild after signed verification"
         required: false
         type: string
       source_ref:
@@ -90,14 +82,14 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Audit exact release source dependencies before publishing
-        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        if: steps.plan.outputs.publish == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.plan.outputs.source_sha }}
           path: audit-source
           persist-credentials: false
       - name: Enforce dependency security gate on locked commit
-        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        if: steps.plan.outputs.publish == 'true'
         timeout-minutes: 8
         working-directory: audit-source
         env:
@@ -107,9 +99,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-security.json"
+          python3 -I "$GITHUB_WORKSPACE/tools/verify_qa.py" "$SOURCE"
+          python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-details.json" --receipt "$RUNNER_TEMP/dependency-security.json"
       - name: Keep release dependency scan evidence
-        if: always() && (steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true))
+        if: success() && steps.plan.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
@@ -176,21 +169,21 @@ jobs:
       - name: Install locked packaging tools
         shell: bash
         run: |
-          if [[ ! -f requirements-build-tools-lock.txt ]]; then
+          if [[ ! -f requirements/build-tools-lock.txt ]]; then
             echo "::error::The selected source predates the desktop build locks. No unlocked build will run."
             exit 1
           fi
-          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/build-tools-lock.txt
 
       - name: Install deps (Windows GUI)
         if: runner.os == 'Windows'
         run: >-
-          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-windows-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements/desktop-windows-lock.txt
 
       - name: Install deps (CLI)
         if: runner.os != 'Windows'
         run: >-
-          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-desktop-cli-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements/desktop-cli-lock.txt
 
       - name: Check locked dependency metadata
         run: python -m pip check
@@ -200,7 +193,16 @@ jobs:
         env:
           TGDL_VERSION: ${{ needs.preflight.outputs.release_tag || github.ref_name }}
           TGDL_BUILD: ${{ needs.preflight.outputs.source_sha }}
-        run: python build.py dist
+        run: |
+          if [[ -f build/desktop.py && -f src/tg_video_dl.py ]]; then
+            python build/desktop.py dist
+          elif [[ -f build.py && -f tg_video_dl.py && ! -e src/tg_video_dl.py ]]; then
+            # A pinned source_ref may predate the src/ layout.
+            python build.py dist
+          else
+            echo "::error::Unrecognized desktop source layout"
+            exit 1
+          fi
 
       - name: Verify Windows GUI build stamp and QR dependency
         if: runner.os == 'Windows'
@@ -252,6 +254,7 @@ jobs:
           esac
 
       - name: Upload artifact
+        if: needs.preflight.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
@@ -259,7 +262,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: ${{ needs.preflight.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true) }}
+    if: ${{ needs.preflight.outputs.publish == 'true' }}
     needs: [preflight, build]
     permissions:
       contents: write
@@ -388,18 +391,3 @@ jobs:
             fi
           done
           test "$failed" = "0"
-
-      - name: Create pre-release (manual dispatch)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_dev == true && needs.preflight.outputs.publish != 'true' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # 用 preflight 解析出的源码 SHA，而不是分支 HEAD：
-          # 手动指定 source_ref 时两者可能不同。
-          SRC="${{ needs.preflight.outputs.source_sha }}"
-          TAG="dev-${SRC:0:7}"
-          mapfile -t FILES < <(find artifacts -type f)
-          gh release create "$TAG" "${FILES[@]}" \
-            --title "开发构建 $TAG" \
-            --notes "手动触发的开发构建，包含全部 6 个平台产物。" \
-            --prerelease

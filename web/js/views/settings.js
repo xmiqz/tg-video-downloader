@@ -455,7 +455,9 @@ let folderPickBusy = false;
 let openRootBusy = false;
 let saveRootBusy = false;
 let confirmOv = null;
-let segSilent = false;            // 程序化 set 分段不触发 onChange
+let appearanceRevision = 0;       // Ignore a settings read overtaken by a user choice.
+let appearanceWrite = null;
+let pendingAppearance = null;
 let hintBound = false;
 let hintHandler = null;
 
@@ -520,6 +522,7 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  ++appearanceRevision;
   // 全清理（任务书铁律 5）：暖机计时/弹层/事件/添加向导瞬态
   stopWarm();
   destroyConfirm();
@@ -744,7 +747,7 @@ function buildDom() {
   const smbHost = el("input", {
     id: "st-smb-host", class: "u-input st-smb-input",
     type: "text", maxlength: "253", autocomplete: "off",
-    spellcheck: "false", placeholder: "nas.local / 192.168.1.10",
+    spellcheck: "false", placeholder: "nas.local / 192.0.2.10",
     "aria-describedby": "st-smb-direct-note",
   });
   const smbPath = el("input", {
@@ -768,7 +771,10 @@ function buildDom() {
   function updateSmbDirect(event) {
     const parsed = parseSmbAddressInput(
       smbHost.value, smbPath.value, event?.target === smbPath);
-    if (parsed.pasted && parsed.address) {
+    // A UNC becomes valid on the first letter of the share. Splitting it
+    // mid-keystroke sends the remaining characters into the host field.
+    const commit = event?.type !== "input" || event.inputType === "insertFromPaste";
+    if (commit && parsed.pasted && parsed.address) {
       smbHost.value = parsed.host;
       smbPath.value = parsed.path;
     }
@@ -783,6 +789,7 @@ function buildDom() {
   }
   for (const field of [smbHost, smbPath]) {
     field.addEventListener("input", updateSmbDirect);
+    field.addEventListener("change", updateSmbDirect);
     field.addEventListener("keydown", function (event) {
       if (event.key !== "Enter") return;
       updateSmbDirect(event);
@@ -854,15 +861,11 @@ function buildDom() {
     [acctRegion, acctErr, btnAdd, addCard.el, credHint]));
 
   // —— 卡二：界面外观（index.html:391-399）——
-  // createSegmented 构造 set(初值) 会触发 onChange（segmented.js:149→129）：
-  // 静默构造，杜绝 mount 期 set_appearance 副作用覆盖已存外观。
-  segSilent = true;
   const appearanceSeg = createSegmented(appearanceSegs(HOST_MODE), {
     value: "dark", ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
-    onChange: function (v) { onAppearanceSeg(v); },
+    onChange: onAppearanceSeg,
   });
   appearanceSeg.el.classList.add("st-appearance");
-  segSilent = false;
   // 壁纸面板：仅在选中「每日壁纸」时展开
   const wpPanel = buildWallpaperPanel();
   const reduceStage = el("input", {
@@ -1009,6 +1012,7 @@ function makeCard(label, children) {
 // 数据装载（onEnter 全量刷新；app.js switchView("settings") → loadSettings）
 // ============================================================
 async function loadAll() {
+  const revision = ++appearanceRevision;
   if (!refs) return;
   let ready = false;
   try {
@@ -1072,8 +1076,10 @@ async function loadAll() {
   } catch (e) { /* 失败保留输入现值 */ }
   // 外观引导（app.js:2585-2593 bootAppearance）
   try {
+    if (appearanceWrite) await appearanceWrite;
+    if (revision !== appearanceRevision) return;
     const r = await window.pywebview.api.get_appearance();
-    if (r && r.ok && r.mode) {
+    if (revision === appearanceRevision && r && r.ok && r.mode) {
       try { localStorage.setItem("appearance", r.mode); } catch (e) {}
       applyAppearance(r.mode);
     }
@@ -1135,12 +1141,7 @@ function applyAppearance(mode) {
 function syncSeg(mode) {
   if (!refs || !refs.appearanceSeg) return;
   if (refs.appearanceSeg.get() === mode) return;
-  segSilent = true;
-  try {
-    refs.appearanceSeg.set(mode);
-  } finally {
-    segSilent = false;
-  }
+  refs.appearanceSeg.set(mode);
 }
 
 // ---------------------------------------------------------------
@@ -1363,7 +1364,7 @@ function rebuildAppearanceSeg() {
   const oldEl = refs.appearanceSeg.el;
   const fresh = createSegmented(appearanceSegs(HOST_MODE), {
     value: cur, ariaLabel: t("stAppearanceCard"), ariaKey: "stAppearanceCard",
-    onChange: function (v) { onAppearanceSeg(v); },
+    onChange: onAppearanceSeg,
   });
   fresh.el.classList.add("st-appearance");
   const parent = oldEl && oldEl.parentNode;
@@ -1597,25 +1598,47 @@ async function uploadWallpaper(file) {
   refreshWallpaper(false);
 }
 
-function onAppearanceSeg(mode) {
-  if (segSilent) return;
+function onAppearanceSeg(mode, flags) {
+  // Construction, host changes and settings reads also call the component.
+  if (!flags?.byUser) return;
+  ++appearanceRevision;
   setAppearance(mode);
 }
 
-async function setAppearance(mode) {
+function setAppearance(mode) {
   try { localStorage.setItem("appearance", mode); } catch (e) {}
   applyAppearance(mode);
+  // Render immediately. The host persists the mode and switches capture
+  // together, so finish one write before sending the newest pending choice.
+  pendingAppearance = mode;
+  if (!appearanceWrite) appearanceWrite = flushAppearance();
+}
+
+async function flushAppearance() {
+  try {
+    while (pendingAppearance !== null) {
+      const mode = pendingAppearance;
+      pendingAppearance = null;
+      await saveAppearance(mode);
+    }
+  } finally {
+    appearanceWrite = null;
+  }
+}
+
+async function saveAppearance(mode) {
   let r = null;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
-    r = await window.pywebview.api.set_appearance(mode);   // 同步直调
+    r = await window.pywebview.api.set_appearance(mode);
   } catch (e) {
+    if (pendingAppearance !== null) return;
     return toast("error",
       "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2578 逐字
       (e && e.message) || String(e));
   }
-  if (!r || !r.ok) {
+  if (pendingAppearance === null && (!r || !r.ok)) {
     toast("error",
       "外观设置保存失败（本地已切换，重启应用后需重新选择）",  // app.js:2581 逐字
       (r && (r.error || r)) || "后端保存未生效");
@@ -2387,6 +2410,7 @@ async function doLogout(btn) {
       toast("error", (r && r.error) || "退出登录失败");   // app.js:652 逐字兜底
       return;
     }
+    window.dispatchEvent(new CustomEvent("tg:account_reset"));
     // T56 Bug5：小号提升为主号——不弹登录卡不重置（app.js:654/609-630）
     if (r.stage === "promoted") {
       await afterPromote(r);

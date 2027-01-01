@@ -63,6 +63,7 @@ const state = {
   items: [],
   selected: new Set(),   // "src:mid"
   expanded: new Set(),
+  tools: new Set(),
   filter: "all",
   q: "",
 };
@@ -110,6 +111,17 @@ function edSetFolderPath(path) {
   if (!input) return;
   if (window.TVGPath) window.TVGPath.setPath(input, path);
   else input.value = String(path == null ? "" : path);
+  edSyncFolderSummary();
+}
+
+function edSyncFolderSummary() {
+  const summary = document.getElementById("ed2-folder-summary");
+  const toggle = document.getElementById("ed2-settings-toggle");
+  if (!summary || !toggle) return;
+  const path = edFolderValue();
+  summary.textContent = path || "—";
+  summary.title = path;
+  if (!path) toggle.setAttribute("aria-expanded", "true");
 }
 
 function edFolderValue() {
@@ -186,7 +198,26 @@ async function edLoad() {
     edTr("创建：") + (r.task.created || "");
   const folderInput = edFolderInput();
   if (folderInput && window.TVGPath) window.TVGPath.bind(folderInput);
+  const copy = document.getElementById("ed2-interpolate");
+  copy.checked = copy.defaultChecked = r.task.interpolate_downloads === true;
+  copy.disabled = r.task.interpolation_local !== true;
+  const count = document.getElementById("ed2-copy-count");
+  const retryCopy = document.getElementById("ed2-retry-copy");
+  import("./copy-retry.js").then(({renderCopies, retryCopies}) => {
+    renderCopies(retryCopy, count, r.task, edTr);
+    const notify = (_kind, message) => edNotice(message);
+    retryCopy.onclick = () => retryCopies(retryCopy, count, TASK_ID, api(), edTr, notify);
+    if (r.task.interpolation_job) retryCopies(retryCopy, count, TASK_ID, api(),
+      edTr, notify, r.task.interpolation_job);
+  }).catch(() => { count.textContent = edTr("无法读取补帧状态"); });
   edSetFolderPath(r.task.folder || "");
+  const settingsToggle = document.getElementById("ed2-settings-toggle");
+  settingsToggle.setAttribute("aria-expanded", String(!edFolderValue() || document.getElementById("ed2-move").checked));
+  settingsToggle.onclick = () => {
+    settingsToggle.setAttribute("aria-expanded", String(settingsToggle.getAttribute("aria-expanded") !== "true"));
+    edSyncFolderSummary();
+  };
+  folderInput.oninput = edSyncFolderSummary;
   document.getElementById("ed2-parallel").value = r.task.parallel || 1;
   document.getElementById("ed2-retries").value =
     (r.task && r.task.retries !== undefined && r.task.retries !== null
@@ -200,13 +231,19 @@ async function edLoad() {
   if (_edNeedEnrich()) _edRefetchStart();
 }
 
+// A standalone WebView2 editor shares the in-app picker with browsers.
+// Its token alone cannot distinguish a desktop from a remote server.
+function edUsesFolderPicker() {
+  return !!window.chrome?.webview || edFolderIsHeadless();
+}
+
 function edFolderIsHeadless() {
   return String(window.__TVG_HOST_MODE || "") === "headless";
 }
 
 async function edApplyHostMode() {
   let mode = window.__TVG_HOST_MODE;
-  if (mode !== "headless" && mode !== "desktop") {
+  if (window.chrome?.webview || (mode !== "headless" && mode !== "desktop")) {
     try {
       const st = await api().get_settings();
       mode = st && st.mode;
@@ -217,11 +254,15 @@ async function edApplyHostMode() {
   const browse = document.getElementById("ed2-folder-browse");
   if (!input) return;
   const headless = mode === "headless";
-  input.readOnly = !headless;
+  input.readOnly = !edUsesFolderPicker();
   if (browse) browse.hidden = false;
   input.title = headless ? edTr("可输入服务器路径，或使用浏览按钮选择目录") : "";
   if (headless) input.placeholder = edTr("输入或浏览服务器目录");
-  else input.removeAttribute("placeholder");
+  else if (edUsesFolderPicker()) {
+    input.title = input.placeholder = edTr("输入或浏览本机目录");
+    const hint = document.querySelector("#ed2-folder-modal .modal-sub");
+    if (hint) hint.textContent = edTr("请选择可写的本机目录。");
+  } else input.removeAttribute("placeholder");
 }
 
 // ---------- 补全回捞（P1-7：单飞收敛式轮询）----------
@@ -231,9 +272,28 @@ async function edApplyHostMode() {
 // 跳过（保留旧语义，不打断输入）；新链启动时代际号 +1 使旧链作废，
 // 任何时刻至多一条链在飞。替代旧的固定 setTimeout(…, 3500) 一次性回捞。
 let _edRefetchGen = 0;
+let edWide = false;
 
 function _edNeedEnrich() {
   return (state.items || []).some((it) => !it.text || !it.duration);
+}
+
+let edMutation = 0;
+function edInvalidateReads() {
+  // Discard stale responses, but keep the remaining bounded enrichment ticks.
+  ++edMutation;
+  // A committed change invalidates a pending tier request too.
+  if (typeof document.querySelectorAll === "function") edRenameTierSync(edWide ? "wide" : "rename");
+}
+
+function edSameItems(before, after) {
+  return before.length === after.length && before.every((item, i) => {
+    const next = after[i];
+    if (!item || !next) return item === next;
+    const fields = Object.keys(item);
+    return fields.length === Object.keys(next).length &&
+      fields.every(field => Object.prototype.hasOwnProperty.call(next, field) && item[field] === next[field]);
+  });
 }
 
 function _edRefetchStart() {
@@ -247,12 +307,17 @@ function _edRefetchStart() {
       if (gen !== _edRefetchGen) return;
       const q = document.getElementById("ed2-q");
       if (document.activeElement === q) { tick(); return; }  // 聚焦跳过本拍
-      api().editor_data(TASK_ID, false).then((r) => {
+      const revision = edMutation;
+      api().editor_data(TASK_ID, false, edWide).then((r) => {
         if (gen !== _edRefetchGen) return;
+        if (revision !== edMutation) { if (_edNeedEnrich()) tick(); return; }
         if (r && r.ok) {
-          state.items = r.items || state.items;
-          edRender();
-          edRenameSync();
+          // An unchanged enrichment poll must not replace focused controls or reload thumbnails.
+          if (Array.isArray(r.items) && !edSameItems(state.items, r.items)) {
+            state.items = r.items;
+            edRender();
+            edRenameSync();
+          }
           if (!_edNeedEnrich()) return;    // 条目补齐即停
         }
         tick();                            // 仍缺失：下一拍
@@ -318,6 +383,7 @@ function edRender() {
     const k = keyOf(ti);
     const checked = state.selected.has(k);
     const isOpen = state.expanded.has(k);
+    const showTools = state.tools.has(k);
     const [stText, stCls] = STATUS_LABEL[ti.status] || [ti.status, ""];
     const restoreSkipped = ti.status === "skipped";
     const text = ti.text || "";
@@ -327,10 +393,10 @@ function edRender() {
     const hasText = !!(text || ref);
 
     html.push(`
-      <tr class="ed-row ${checked ? "checked" : ""}" data-k="${esc(k)}">
+      <tr class="ed-row ${checked ? "checked" : ""}${showTools ? " show-actions" : ""}" data-k="${esc(k)}">
         <td class="c-check">
-          <div class="mini-cbox ${checked ? "on" : ""}"
-               onclick="edToggle('${esc(k)}')">${checked ? "✓" : ""}</div>
+          <button type="button" class="mini-cbox ${checked ? "on" : ""}"
+                  aria-label="${esc(ti.name || k)}" aria-pressed="${checked}">${checked ? "✓" : ""}</button>
         </td>
         <td class="c-name" title="${esc(ti.name)}">${esc(ti.name)}</td>
         <td class="c-msg ${hasText ? "" : "empty"}"
@@ -342,6 +408,8 @@ function edRender() {
         <td class="c-size" data-label="${esc(edTr("大小"))}">${humanSize(ti.size)}</td>
         <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
         <td class="c-act">
+          <button type="button" class="ed-more" aria-expanded="${showTools}"
+            aria-label="${esc(edTr("更多操作"))} · ${esc(ti.name || k)}">${showTools ? "×" : "•••"}</button>
           <button class="mini-action" title="${esc(edTr("打开本地文件"))}"
             onclick="edOpenFile('${esc(k)}')">${esc(edTr("文件"))}</button>
           <button class="mini-action" title="${restoreSkipped ? edTr("恢复为未下载") : edTr("标记跳过")}"
@@ -370,6 +438,21 @@ function edRender() {
   }
 
   tbody.innerHTML = html.join("");
+  // Keep message expansion, media and per-file actions independent of selection.
+  tbody.onclick = edPickItem;
+  if (window.pywebview?.itemMedia && rows.length) {
+    // The editor is a classic script. Keep the same bounded media component
+    // as the two module views, and never attach it to a newly sorted page.
+    const firstRow = tbody.firstElementChild;
+    import("./item-media.js").then(({createItemMedia}) => {
+      if (tbody.firstElementChild !== firstRow) return;
+      const cells = tbody.querySelectorAll("tr.ed-row > td.c-name");
+      cells.forEach((cell, index) => {
+        const media = createItemMedia(TASK_ID, rows[index]);
+        if (media) cell.prepend(media);
+      });
+    }).catch(() => { /* Keep the existing editor usable on older hosts. */ });
+  }
 
   const c = state.items.length;
   document.getElementById("ed2-counts").textContent =
@@ -380,15 +463,56 @@ function edRender() {
 function edRenderBulk() {
   const bar = document.getElementById("ed2-bulk");
   const n = state.selected.size;
-  document.getElementById("ed2-bulk-count").textContent = `${edTr("已选 {0}",n)}`;
+  const clear = document.getElementById("ed2-bulk-count");
+  clear.textContent = edTr("已选 {0}", n);
+  if (clear.dataset) clear.dataset.count = String(n);
+  clear.title = edTr("清空");
+  clear.ariaLabel = clear.title + " · " + clear.textContent;
+  clear.onclick = () => edSelectAll(false);
   bar.classList.toggle("hidden", n === 0);
 }
 
 // ---------- 选择 ----------
-function edToggle(k) {
-  if (state.selected.has(k)) state.selected.delete(k);
-  else state.selected.add(k);
-  edRender();
+function edPickItem(event) {
+  const target = event.target;
+  const row = target.closest("tr.ed-row");
+  if (!row || row.parentElement !== event.currentTarget) return;
+  const more = target.closest(".ed-more");
+  if (more) {
+    const key = row.dataset.k;
+    const open = row.classList.toggle("show-actions");
+    if (open) state.tools.add(key);
+    else {
+      state.tools.delete(key);
+      if (state.expanded.delete(key) && row.nextElementSibling?.classList.contains("ed-detail-row")) {
+        row.nextElementSibling.remove();
+      }
+    }
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "×" : "•••";
+    return;
+  }
+  const button = row.querySelector(".mini-cbox");
+  if (!button) return;
+  if (!button.contains(target)) {
+    if (!window.matchMedia("(max-width: 767.98px)").matches) return;
+    if (target.closest(".c-msg, .c-act, tvd-item-media, button, a, input, select, textarea, label, [contenteditable]")) return;
+    if (target !== row && !target.closest(".c-name, .c-dur, .c-size, .c-date, .c-st")) return;
+  }
+  edToggle(row.dataset.k, row, button);
+}
+
+function edToggle(k, row, button) {
+  const on = !state.selected.has(k);
+  if (on) state.selected.add(k);
+  else state.selected.delete(k);
+  if (!row || !button) return edRender();
+  // Preserve focus, scroll position and loaded media on a single selection.
+  row.classList.toggle("checked", on);
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-pressed", String(on));
+  button.textContent = on ? "✓" : "";
+  edRenderBulk();
 }
 
 function edSelectAll(on) {
@@ -412,6 +536,7 @@ function edOneStatus(k, status) {
       if (!r || !r.ok)
         return edNotice(edTr("标记失败：") + ((r && r.error) || ""));
       const ti = state.items.find((it) => keyOf(it) === k);
+      edInvalidateReads();
       if (ti) ti.status = status;
       edRender();
     })
@@ -424,9 +549,11 @@ async function edOneRemove(k) {
     .then((r) => {
       if (!r || !r.ok)
         return edNotice(edTr("移除失败：") + ((r && r.error) || ""));
+      edInvalidateReads();
       state.items = state.items.filter((it) => keyOf(it) !== k);
       state.selected.delete(k);
       state.expanded.delete(k);
+      state.tools.delete(k);
       edRender();
     })
     .catch((e) => edNotice(edTr("移除失败：") + (e && e.message || e)));
@@ -474,18 +601,23 @@ function selectedKeys() {
 }
 
 // P1-2/P1-7 同单条操作：失败可见；成功本地最小变更（含清空选中）。
+let edBulkStatusBusy = false;
 function edBulkStatus(status) {
-  api().editor_set_status(TASK_ID, selectedKeys(), status)
+  if (edBulkStatusBusy || !state.selected.size) return;
+  const keys = new Set(state.selected);
+  edBulkStatusBusy = true;
+  return Promise.resolve().then(() => api().editor_set_status(TASK_ID, [...keys].map(keyObj), status))
     .then((r) => {
       if (!r || !r.ok)
         return edNotice(edTr("批量标记失败：") + ((r && r.error) || ""));
-      const keys = new Set(state.selected);
+      edInvalidateReads();
       for (const ti of state.items)
         if (keys.has(keyOf(ti))) ti.status = status;
-      state.selected.clear();
+      for (const key of keys) state.selected.delete(key);
       edRender();
     })
-    .catch((e) => edNotice(edTr("批量标记失败：") + (e && e.message || e)));
+    .catch((e) => edNotice(edTr("批量标记失败：") + (e && e.message || e)))
+    .finally(() => { edBulkStatusBusy = false; });
 }
 
 async function edBulkRemove() {
@@ -496,8 +628,9 @@ async function edBulkRemove() {
       if (!r || !r.ok)
         return edNotice(edTr("批量移除失败：") + ((r && r.error) || ""));
       const keys = new Set(confirmedKeys.map(k=>k.src+":"+k.mid));
+      edInvalidateReads();
       state.items = state.items.filter((it) => !keys.has(keyOf(it)));
-      for (const removed of keys) state.selected.delete(removed);
+      for (const removed of keys) { state.selected.delete(removed); state.tools.delete(removed); }
       for (const k of [...state.expanded])
         if (keys.has(k)) state.expanded.delete(k);
       edRender();
@@ -536,6 +669,7 @@ function edRenameSync() {
 // 2.3「改名 / 更宽上下文命名」互斥两档（T64b 与新建页同文案同顺序）：
 // 切换档位按新档位重取拟名建议（用户已编辑内容保留）
 function edRenameTierSync(mode) {
+  edWide = mode === "wide";
   const radios = document.querySelectorAll('input[name="ed2-rn-tier"]');
   for (let i = 0; i < radios.length; i++) {
     radios[i].checked = radios[i].value === mode;
@@ -543,44 +677,76 @@ function edRenameTierSync(mode) {
 }
 
 async function edRenameTier(mode) {
+  const gen = ++_edRefetchGen;
+  const revision = edMutation;
   const wide = mode === "wide";
   try {
     const r = await api().editor_data(TASK_ID, false, wide);
-    if (r && r.ok) {
-      state.items = r.items || state.items;
+    if (gen !== _edRefetchGen || revision !== edMutation) return;
+    if (r && r.ok && Array.isArray(r.items)) {
+      edWide = wide;
+      state.items = r.items;
       edRender();
+      edRenameRender();
     }
-  } catch (e) { /* 静默：保留现建议 */ }
-  edRenameRender();
+  } catch (e) { /* Keep the previous mode and suggestions on failure. */ }
+  finally {
+    if (gen === _edRefetchGen) {
+      edRenameTierSync(edWide ? "wide" : "rename");
+      if (_edNeedEnrich()) _edRefetchStart();
+    }
+  }
 }
 
 function rnEff(k, ti) {
   return (((k in rnState.edits) ? rnState.edits[k] : (ti && ti.rename) || "")).trim();
 }
 
+function edRenameChanged(ti, name) {
+  if (!name || name === ti.name) return false;
+  // Preview suggestions and persisted download names use the same field.
+  const registered = ti.status !== "done" && ti.status !== "exists" && ti.rename_saved === true;
+  return !registered || name !== String(ti.rename || "").trim();
+}
+
+function edRenameStatus(ti, on, eff) {
+  if (on && edRenameChanged(ti, eff)) return edTr("待应用");
+  if (ti.status === "done" || ti.status === "exists") {
+    return edTr(ti.orig_name && ti.orig_name !== ti.name ? "已改名" : "保留原名");
+  }
+  return edTr(ti.rename_saved === true ? "已登记" : "保留原名");
+}
+
+function edUpdateRenameStatus(row, ti, on, eff) {
+  const label = row && row.querySelector(".rn-state");
+  if (label && ti) label.textContent = edRenameStatus(ti, on, eff);
+}
+
+function edCanRestoreName(ti) {
+  return Boolean(ti.orig_name && ti.orig_name !== ti.name);
+}
+
 function edRenameRender() {
   const box = document.getElementById("ed2-rn-rows");
   if (!box) return;
   const rows = state.items || [];
-  box.innerHTML = rows.length ? rows.map((ti) => {
+  box.innerHTML = rows.length ? rows.map((ti, index) => {
     const k = keyOf(ti);
     const eff = rnEff(k, ti);
-    const on = !rnState.off.has(k) && eff !== "";
-    // T64b 两态：文件已落盘=已改名（已下载）；否则=已登记（未下载）
+    const on = !rnState.off.has(k) && (eff !== "" || edCanRestoreName(ti));
     const stDone = ti.status === "done" || ti.status === "exists";
-    const saved = stDone ? Boolean(ti.orig_name && ti.orig_name !== ti.name) : ti.rename_saved === true;
-    const stText = on && eff !== ti.name && !saved ? edTr("待应用") :
-      saved ? (stDone ? edTr("已改名") : edTr("已登记")) : edTr("保留原名");
+    const stText = edRenameStatus(ti, on, eff);
+    const id = "rn-choice-" + index;
     return `<div class="rn-row">
-      <input type="checkbox" class="rn-check" data-k="${esc(k)}"${on ? " checked" : ""}
+      <input type="checkbox" class="rn-check" id="${id}" data-index="${index}" data-k="${esc(k)}"${on ? " checked" : ""}
         title="${esc(edTr("是否重命名（取消勾选=使用并展示原文件名）"))}"
         onchange="edRenameRowToggle('${esc(k)}', this)">
-      <span class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</span>
+      <label for="${id}" class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</label>
       <span class="rn-arrow">→</span>
       <input class="rn-input" aria-label="${esc(edTr("新文件名"))}" data-k="${esc(k)}"
-        value="${esc(on ? eff : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
+        value="${esc(on ? (eff || ti.name) : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
         oninput="edRenameInput('${esc(k)}', this)">
-      <span class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</span>
+      <label for="${id}" class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</label>
     </div>`;
   }).join("") : `<div class="rn-empty">${esc(edTr("没有可处理的条目"))}</div>`;
 }
@@ -589,11 +755,12 @@ function edRenameRowToggle(k, el) {
   const ti = (state.items || []).find((it) => keyOf(it) === k);
   const row = el.closest(".rn-row");
   const inp = row && row.querySelector(".rn-input");
+  edUpdateRenameStatus(row, ti, el.checked, rnEff(k, ti));
   if (el.checked) {
     rnState.off.delete(k);
     if (inp) {
       inp.disabled = false;
-      inp.value = rnEff(k, ti);
+      inp.value = rnEff(k, ti) || (ti && ti.name) || "";
     }
   } else {
     rnState.off.add(k);
@@ -609,6 +776,10 @@ function edRenameInput(k, el) {
   // 手工输入即视为启用重命名
   const row = el.closest(".rn-row");
   const cb = row && row.querySelector(".rn-check");
+  if (cb) {
+    const item = state.items[Number(cb.dataset.index)];
+    if (item && keyOf(item) === k) edUpdateRenameStatus(row, item, true, el.value.trim());
+  }
   if (el.value.trim() && cb && !cb.checked) {
     cb.checked = true;
     rnState.off.delete(k);
@@ -623,83 +794,119 @@ function edRenameAll(on) {
   edRenameRender();
 }
 
-async function _edRnReload() {
+// Take this snapshot before dispatch. Unchecked and unchanged names are not sent.
+function edSubmittedDrafts(entries) {
+  const drafts = new Map();
+  for (const {src, mid} of entries) {
+    const key = src + ":" + mid;
+    if (Object.prototype.hasOwnProperty.call(rnState.edits, key)) drafts.set(key, rnState.edits[key]);
+  }
+  return drafts;
+}
+
+async function _edRnReload(submitted) {
+  const gen = ++_edRefetchGen;
+  // Read again if a concurrent status change superseded a response.
   try {
-    const r = await api().editor_data(TASK_ID, false);
-    if (r && r.ok) {
-      state.items = r.items || state.items;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const revision = edMutation;
+      const r = await api().editor_data(TASK_ID, false, edWide);
+      if (gen !== _edRefetchGen) return;
+      if (revision !== edMutation) continue;
+      if (!r || !r.ok || !Array.isArray(r.items)) break;
+      state.items = r.items;
+      for (const [key, value] of submitted) {
+        if (!rnState.off.has(key) && rnState.edits[key] === value) delete rnState.edits[key];
+      }
       edRender();
+      edRenameRender();
+      return;
     }
-  } catch (e) { /* 静默：保留本地 state */ }
-  rnState.edits = {};
-  rnState.off = new Set();
-  edRenameRender();
+  } catch (e) { /* Preserve the current list and drafts on read failure. */ }
+  finally {
+    if (gen === _edRefetchGen && _edNeedEnrich()) _edRefetchStart();
+  }
+  edNotice(edTr("加载失败：") + edTr("请刷新后重试"));
 }
 
-let rnApplyBusy = false;
-async function edRenameApply(btn) {
-  const renames = [];
-  for (const ti of state.items || []) {
-    const k = keyOf(ti);
-    if (rnState.off.has(k)) continue;          // 取消勾选=保持原名
-    const name = rnEff(k, ti);
-    if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
-  }
-  if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
-  if (rnApplyBusy) return;
-  rnApplyBusy = true;
+// Apply and restore share a single mutation, including confirmation and readback.
+let rnMutationBusy = false;
+async function edRenameCommit(btn, commit) {
+  if (rnMutationBusy) return;
+  rnMutationBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = edTr("改名中…");
-  let r;
   try {
-    r = await api().edit_task(TASK_ID, { renames: renames });
-  } catch (e) {
-    btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-    return edNotice(edTr("改名失败：") + (e && e.message || e));
+    await commit();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+    rnMutationBusy = false;
   }
-  btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-  if (!r || !r.ok) return edNotice(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
-  await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
-    `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
-    ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
-  await _edRnReload();
 }
 
-let rnRestoreBusy = false;
-async function edRenameRestore(btn) {
-  const keys = [];
-  for (const ti of state.items || []) {
-    const k = keyOf(ti);
-    const eff = rnEff(k, ti);
-    if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
-  }
-  if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
-  if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
-  if (rnRestoreBusy) return;
-  rnRestoreBusy = true;
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = edTr("还原中…");
-  let r;
-  try {
-    r = await api().edit_task(TASK_ID, { restore: keys });
-  } catch (e) {
-    btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-    return edNotice(edTr("还原命名失败：") + (e && e.message || e));
-  }
-  btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-  if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
-  await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
-    (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
-    ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
-  await _edRnReload();
+function edRenameApply(btn) {
+  return edRenameCommit(btn, async () => {
+
+    const renames = [];
+    for (const ti of state.items || []) {
+      const k = keyOf(ti);
+      if (rnState.off.has(k)) continue;          // 取消勾选=保持原名
+      const name = rnEff(k, ti);
+      if (edRenameChanged(ti, name)) renames.push(Object.assign(keyObj(k), { name: name }));
+    }
+    if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
+    const submitted = edSubmittedDrafts(renames);
+    btn.textContent = edTr("改名中…");
+    let r;
+    try {
+      r = await api().edit_task(TASK_ID, { renames: renames });
+    } catch (e) {
+      return edNotice(edTr("改名失败：") + (e && e.message || e));
+    }
+    if (!r || !r.ok) return edNotice(edTr("改名失败：") + edTr((r && r.error) || "操作未生效"));
+    await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
+      `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
+      ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
+    // Aggregate warnings do not identify the failed rows. Keep uncertain drafts for retry.
+    const partial = r.skipped || r.errors?.length || r.warnings?.length;
+    await _edRnReload(partial ? new Map() : submitted);
+  });
+}
+
+function edRenameRestore(btn) {
+  return edRenameCommit(btn, async () => {
+
+    const keys = [];
+    for (const ti of state.items || []) {
+      const k = keyOf(ti);
+      const eff = rnEff(k, ti);
+      if (!rnState.off.has(k) && (eff !== "" || edCanRestoreName(ti))) keys.push(keyObj(k));  // 勾选条目
+    }
+    if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
+    const submitted = edSubmittedDrafts(keys);
+    if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
+    btn.textContent = edTr("还原中…");
+    let r;
+    try {
+      r = await api().edit_task(TASK_ID, { restore: keys });
+    } catch (e) {
+      return edNotice(edTr("还原命名失败：") + (e && e.message || e));
+    }
+    if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + edTr((r && r.error) || "操作未生效"));
+    await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
+      (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
+      ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
+    // Aggregate warnings do not identify the failed rows. Keep uncertain drafts for retry.
+    const partial = r.skipped || r.errors?.length || r.warnings?.length;
+    await _edRnReload(partial ? new Map() : submitted);
+  });
 }
 
 function edChooseFolder() {
   const btn = document.querySelector(".path-row .glass-btn");
   if (_edChoosing) return;                 // JS 锁兜底（disabled 之外）
-  if (edFolderIsHeadless()) {
+  if (edUsesFolderPicker()) {
     edOpenFolderPicker();
     return;
   }
@@ -806,6 +1013,12 @@ function edFolderStatus(text, state) {
   else delete node.dataset.state;
 }
 
+function edShowCurrentFolder(input, path) {
+  input.value = input.title = path || "";
+  // Keep the selected leaf visible without changing the copyable path.
+  input.scrollLeft = input.scrollWidth;
+}
+
 function edRenderFolderFailure(message, attemptedPath) {
   const list = document.getElementById("ed2-folder-list");
   const current = document.getElementById("ed2-folder-current");
@@ -815,7 +1028,7 @@ function edRenderFolderFailure(message, attemptedPath) {
   _edFolderWritable = false;
   edSetFolderConfirm(false, edTr("目录读取失败，不能选择"));
   edFolderStatus(message, "error");
-  if (current) current.value = attemptedPath || "";
+  if (current) edShowCurrentFolder(current, attemptedPath);
   if (up) up.disabled = true;
   if (!list) return;
   list.textContent = "";
@@ -825,15 +1038,9 @@ function edRenderFolderFailure(message, attemptedPath) {
   list.appendChild(empty);
 }
 
-function edRenderFolderBrowser(r) {
-  const roots = document.getElementById("ed2-folder-roots");
-  const list = document.getElementById("ed2-folder-list");
-  const current = document.getElementById("ed2-folder-current");
-  const up = document.getElementById("ed2-folder-up");
-  if (!roots || !list || !current || !up) return;
-
+function edRenderFolderRoots(roots, entries) {
   roots.textContent = "";
-  (r.roots || []).forEach(function (root) {
+  entries.forEach(function (root) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "btn glass-btn sm";
@@ -842,8 +1049,17 @@ function edRenderFolderBrowser(r) {
     b.addEventListener("click", function () { edBrowseFolder(root.path); });
     roots.appendChild(b);
   });
+}
 
-  current.value = r.path || "";
+function edRenderFolderBrowser(r) {
+  const roots = document.getElementById("ed2-folder-roots");
+  const list = document.getElementById("ed2-folder-list");
+  const current = document.getElementById("ed2-folder-current");
+  const up = document.getElementById("ed2-folder-up");
+  if (!roots || !list || !current || !up) return;
+
+  edRenderFolderRoots(roots, r.roots || []);
+  edShowCurrentFolder(current, r.path);
   up.disabled = !r.parent || _edFolderBusy;
   list.textContent = "";
   const dirs = Array.isArray(r.dirs) ? r.dirs : [];
@@ -903,8 +1119,19 @@ async function edBrowseFolder(path) {
     const r = await api().browse_folders(path || "");
     if (requestGen !== _edFolderRequestGen) return;
     if (!r || !r.ok) {
+      const roots = document.getElementById("ed2-folder-roots");
+      if (roots && Array.isArray(r?.roots)) edRenderFolderRoots(roots, r.roots);
+      // The attempted path remains visible in the path field.
+      let reason;
+      switch (r?.reason) {
+        case "missing": reason = edTr("目录不存在"); break;
+        case "outside_roots": reason = edTr("目录不在允许范围内"); break;
+        case "no_roots": reason = edTr("没有可用的起始目录"); break;
+        case "unreadable": reason = edTr("请检查目录权限和设备连接"); break;
+        default: reason = r?.error || edTr("未知错误");
+      }
       edRenderFolderFailure(
-        edTr("读取目录失败：") + ((r && r.error) || edTr("未知错误")),
+        edTr("读取目录失败：") + reason,
         path
       );
       return;
@@ -970,7 +1197,7 @@ document.addEventListener("DOMContentLoaded", function () {
 // 主窗 T50Move 共用 style.css 的 t50-move-* 样式）。运行中无取消/关闭
 // X/点遮罩关闭；done → 收层刷新；error → 错误全文 + 固定提示 + edTr("关闭")
 // 按钮收层并恢复保存按钮。事件源：原生 tg:job_update 监听（editor.js
-// 无 TgBus）+ 挂载时 job_state 快照兜底；按 updated_ts 去重幂等。
+// 无 TgBus）+ 串行补读原作业状态；按 updated_ts 去重幂等。
 let _edMove = null;   // {jobId, dom, handler, lastTs, ended, onDone, onClose}
 
 function _edMoveBuildDom() {
@@ -1005,6 +1232,7 @@ function _edMoveBuildDom() {
 
 function _edMoveTeardown() {
   if (!_edMove) return;
+  clearTimeout(_edMove.timer);
   window.removeEventListener("tg:job_update", _edMove.handler);
   if (_edMove.dom && _edMove.dom.mask && _edMove.dom.mask.parentNode)
     _edMove.dom.mask.remove();
@@ -1013,9 +1241,11 @@ function _edMoveTeardown() {
 
 function _edMoveHandle(job) {
   const st = _edMove;
-  if (!st || !job || job.job_id !== st.jobId) return;
+  if (!st || st.ended || !job || job.job_id !== st.jobId) return;
   const ts = Number(job.updated_ts) || 0;
-  if (st.lastTs !== null && ts <= st.lastTs) return;    // 迟到/同值帧
+  const terminal = ["done", "cancelled", "error"].includes(job.state);
+  // A fast move can finish in the same clock tick as its progress update.
+  if (st.lastTs !== null && (ts < st.lastTs || (ts === st.lastTs && !terminal))) return;
   st.lastTs = ts;
   const d = Number(job.done) || 0, t = Number(job.total) || 0;
   const bd = Number(job.bytes_done) || 0, bt = Number(job.bytes_total) || 0;
@@ -1033,6 +1263,7 @@ function _edMoveHandle(job) {
   } else if ((job.state === "error" || job.state === "cancelled")
              && !st.ended) {
     st.ended = true;
+    clearTimeout(st.timer);
     st.dom.err.classList.remove("hidden");
     st.dom.errText.textContent = job.error || edTr("移动失败");
   }
@@ -1048,10 +1279,29 @@ function edWatchMove(jobId, onDone, onClose) {
     _edMoveTeardown();
     if (onClose) onClose();
   });
-  // 挂载即拉一次快照兜底（防 WS 漏帧；终态外幂等）
-  api().job_state(jobId).then((r) => {
-    if (r && r.ok && r.job) _edMoveHandle(r.job);
-  }).catch(() => {});
+  // WebSocket delivery can race the first snapshot. Read only this job,
+  // serially, and never resubmit the move when an update is lost.
+  const watch = _edMove;
+  const active = () => _edMove === watch && !watch.ended;
+  async function refresh() {
+    if (!active()) return;
+    let reply;
+    try {
+      reply = await api().job_state(jobId);
+    } catch (_) { /* A reconnect can interrupt a read. */ }
+    if (!active()) return;
+    if (reply?.ok && reply.job) {
+      _edMoveHandle(reply.job);
+    } else if (reply?.error === "job_not_found") {
+      watch.dom.errText.textContent = edTr("移动记录已失效，请检查任务目录和文件");
+      watch.ended = true;
+      watch.dom.err.classList.remove("hidden");
+      const hint = watch.dom.box?.querySelector(".t50-move-err-hint");
+      if (hint) hint.hidden = true;
+    }
+    if (active()) watch.timer = setTimeout(refresh, 3000);
+  }
+  refresh();
 }
 
 function edSave() {
@@ -1072,6 +1322,9 @@ function edSave() {
     retries: document.getElementById("ed2-retries").value === ""
       ? "" : Number(document.getElementById("ed2-retries").value),
   };
+  const copy = document.getElementById("ed2-interpolate");
+  if (!copy.disabled && copy.checked !== copy.defaultChecked)
+    fields.interpolate_downloads = copy.checked;
   api().editor_save(TASK_ID, fields).then((r) => {
     if (r && r.need_login) {
       unlock();
@@ -1079,8 +1332,11 @@ function edSave() {
     }
     if (!r || !r.ok) {
       unlock();
+      document.getElementById("ed2-settings-toggle").setAttribute("aria-expanded", "true");
       return edNotice(edTr("保存失败：") + ((r && r.error) || ""));
     }
+    if (typeof fields.interpolate_downloads === "boolean")
+      copy.defaultChecked = fields.interpolate_downloads;
     if (r.job_id) {
       edWatchMove(r.job_id,
         async () => {
@@ -1095,6 +1351,7 @@ function edSave() {
     edNotice(edTr("已保存"));
   }).catch((e) => {
     unlock();
+    document.getElementById("ed2-settings-toggle").setAttribute("aria-expanded", "true");
     edNotice(edTr("保存失败：") + (e && e.message || e));
   });
 }

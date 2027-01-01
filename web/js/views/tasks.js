@@ -56,6 +56,7 @@ import {
 } from "../ui/index.js";
 import { t as translateUi } from "../i18n.js";
 import { taskViewText as local, taskStatusText } from "./task-view-locale.js";
+import { createItemMedia } from "../item-media.js";
 // T17 手势增量：边缘返回、滑动托盘与输入聚焦保持。
 import {
   attachEdgeBack, attachSwipeActions, attachFocusKeep, trayFromButtons,
@@ -354,7 +355,6 @@ function bridgeReady() {
     window.pywebview && window.pywebview.api);
 }
 
-let pyReadyHandler = null;
 let apiReadyP = null;
 
 function ensureApi() {
@@ -362,15 +362,13 @@ function ensureApi() {
     return Promise.resolve(true);   // 布尔；绝不 resolve 桥对象
   }
   if (!apiReadyP) {
+    // The sidebar shares this read even after the task view unmounts.
+    // Keep one listener until the bridge responds, then allow a fresh wait.
     apiReadyP = new Promise(function (resolve) {
-      pyReadyHandler = function () {
-        pyReadyHandler = null;
+      window.addEventListener("pywebviewready", function () {
+        apiReadyP = null;
         resolve(bridgeReady());     // 布尔；绝不 resolve 桥对象
-      };
-      window.addEventListener("pywebviewready", pyReadyHandler);
-    }).then(function (ready) {
-      apiReadyP = null;
-      return ready;                 // 布尔透传
+      }, { once: true });
     });
   }
   return apiReadyP;
@@ -476,6 +474,7 @@ function attachGestures() {
 }
 
 export function onLeave() {
+  taskRead++;
   sheetRequest++;
   activeSheetRequest = 0;
   cancelDetailRead();
@@ -518,11 +517,6 @@ function unbindList() {
     window.removeEventListener("tg:dl_phase", dlPhaseHandler);
     dlPhaseHandler = null;
   }
-  if (pyReadyHandler) {
-    window.removeEventListener("pywebviewready", pyReadyHandler);
-    pyReadyHandler = null;
-  }
-  apiReadyP = null;
 }
 
 function resetPhaseTimers() {
@@ -546,7 +540,7 @@ function buildDom() {
   const search = el("input", {
     id: "tk-search", type: "text", class: "tk-input",
     placeholder: translateUi("skydiveUi2"), "data-i18n-placeholder": "skydiveUi2", autocomplete: "off",
-    oninput: function () { loadTasks(); },   // app.js:188 oninput=renderTasks
+    oninput: function () { loadTasks({filterOnly:true}); },
   });
   const filterSeg = createSegmented([
     { value: "all", label: translateUi("qaUi2_27"), labelKey: "qaUi2_27" },
@@ -578,38 +572,78 @@ function buildDom() {
 // 列表加载与渲染（app.js:1679-1735 renderTasks 等价）
 // ============================================================
 let taskSummaryRequest = null;
+let queuedTaskSummary = null;
+let taskRead = 0;
+let gridLanguage = null;
 
 export function readTaskSummaries({ afterPending = false } = {}) {
-  // A terminal event may arrive while a pre-completion read is in flight.
+  // A mutation or re-entry must not consume a pre-mutation result. Until
+  // the next read starts, filters and the drawer share that one pending read.
+  if (queuedTaskSummary) return queuedTaskSummary;
   if (taskSummaryRequest) {
-    if (afterPending) return taskSummaryRequest.catch(() => {}).then(() => readTaskSummaries());
-    return taskSummaryRequest;
+    if (!afterPending) return taskSummaryRequest;
+    const refresh = () => {
+      queuedTaskSummary = null;
+      return readTaskSummaries();
+    };
+    queuedTaskSummary = taskSummaryRequest.then(refresh, refresh);
+    return queuedTaskSummary;
   }
   taskSummaryRequest = ensureApi().then(async function (ready) {
     if (!ready) throw new Error("bridge not ready");
     const tasks = await window.pywebview.api.list_tasks();
-    if (!Array.isArray(tasks)) throw Object.assign(new Error(t("taskListInvalid")), { localizedInvalidTaskList: true });
+    if (!Array.isArray(tasks) || tasks.some(row => typeof row?.id !== "string" || !row.id.trim())) {
+      throw Object.assign(new Error(t("taskListInvalid")), { localizedInvalidTaskList: true });
+    }
     return tasks;
   }).finally(function () { taskSummaryRequest = null; });
   return taskSummaryRequest;
 }
 
-async function loadTasks() {
+async function loadTasks({filterOnly=false}={}) {
   if (!refs) return;
+  const request=++taskRead;
   let tasks;
   try {
-    tasks = await readTaskSummaries();
+    tasks = await readTaskSummaries({ afterPending: !filterOnly });
   } catch (e) {
-    return showTaskListError(e);
+    if (request===taskRead) showTaskListError(e);
+    return;
   }
+  if (request!==taskRead) return;
+  const previous=filterOnly && gridLanguage===editorLanguage() ? tasksCache : null;
   tasksCache = tasks;
-  renderTasks();
+  renderTasks(previous);
   // A single actual task-list read also supplies the visible recent sidebar.
   window.dispatchEvent(new CustomEvent("tg:task_summaries", { detail: tasks }));
 }
 
-// 列表渲染（数据已到；纯本地过滤 + 卡片重建 + 相位恢复）
-function renderTasks() {
+// Reuse only cards whose entire server summary is unchanged. The grid owns
+// the visible cards. Filtered-out cards have no second cache or listeners here.
+function reconcileCards(previous,rows) {
+  const grid=refs.grid;
+  if (!previous || !grid.firstElementChild?.classList.contains("tk-card")) return false;
+  const old=new Map(previous.map(t=>[t.id,t]));
+  const next=new Map(rows.map(t=>[t.id,t]));
+  if (old.size!==previous.length || next.size!==rows.length ||
+      rows.some(t=>typeof t.id!=="string" || !t.id)) return false;
+  const kept=new Map();
+  for (const card of Array.from(grid.children)) {
+    const id=card.dataset.tid;
+    const was=old.get(id), now=next.get(id);
+    if (was && now && JSON.stringify(was)===JSON.stringify(now)) kept.set(id,card);
+    else card.remove();
+  }
+  let cursor=grid.firstElementChild;
+  for (const task of rows) {
+    const card=kept.get(task.id) || buildCard(task);
+    if (card===cursor) cursor=cursor.nextElementSibling;
+    else grid.insertBefore(card,cursor);
+  }
+  return true;
+}
+
+function renderTasks(previous=null) {
   if (!refs) return;
   const rows = filterTasks(tasksCache, refs.search.value, taskFilter);
   // T52：t.acct 种子（app.js:1694-1696；会话内手动值优先不被覆盖）
@@ -618,19 +652,28 @@ function renderTasks() {
     if (t.acct && !taskAcct.has(t.id)) taskAcct.set(t.id, t.acct);
   }
   ensureAcctAlts();
-  clearGrid();
+  gridLanguage=editorLanguage();
   if (!rows.length) {
+    clearGrid();
     // 空态（index.html:198-200：🗂 没有符合条件的任务）
     refs.grid.append(createEmptyState({
       icon: "🗂", title: translateUi("skydiveUi5"), "data-i18n-title": "skydiveUi5", hint: null,
     }).el);
     return;
   }
-  for (let i = 0; i < rows.length; i++) appendCard(rows[i]);
+  const reused=reconcileCards(previous,rows);
+  if (!reused) {
+    clearGrid();
+    for (let i = 0; i < rows.length; i++) appendCard(rows[i]);
+  }
   // T49：重建后恢复仍在进行中的阶段位（app.js:1729-1735；终态不复活）
   refs.grid.querySelectorAll(".tk-card").forEach(function (card) {
     const ph = dlPhaseByTask.get(card.dataset.tid);
     if (ph && restorablePhase(ph)) updateTaskPhaseCard(card, ph.phase, ph.detail);
+    else if (reused) {
+      const phase=card.querySelector(".tk-phase");
+      if (phase && !phase.hidden) phase.hidden=true;
+    }
   });
 }
 
@@ -658,10 +701,24 @@ function acctSegItems() {
   items.push({ value: "auto", label: translateUi("qaUi2_31"), labelKey: "qaUi2_31" });                     // app.js:3581
   return items;
 }
+const pendingTaskAccounts = new Set();
+function accountSavePending(id) {
+  if (!pendingTaskAccounts.has(id)) return false;
+  toast("info", local("保存中…"), translateUi("skydiveUi11"));
+  return true;
+}
 function renderAcctSeg(host) {
   if (!host) return;
   const tid = host.getAttribute("data-acct-tid") || "";
   const cur = taskAcct.get(tid) || "auto";                          // app.js:3587
+  if (host.accountToggle) {
+    const choice = acctSegItems().find(item => item.value === cur);
+    const label = choice ? choice.label : translateUi("skydiveUi11");
+    const saving = pendingTaskAccounts.has(tid);
+    host.accountToggle.setAttribute("aria-busy", String(saving));
+    host.accountToggle.textContent = saving ? local("保存中…") : label;
+    host.accountToggle.setAttribute("aria-label", translateUi("skydiveUi10") + " · " + host.accountToggle.textContent);
+  }
   const scroll = el("div", { class: "u-seg-scroll" });
   acctSegItems().forEach(function (it) {
     const on = it.value === cur;
@@ -676,17 +733,25 @@ function renderAcctSeg(host) {
   host.append(scroll);
 }
 async function pickAcctSeg(host, tid, value) {
+  if (pendingTaskAccounts.has(tid)) return;
   const prev = taskAcct.get(tid) || "auto";
   if (prev === value) return;                                       // app.js:3598
+  pendingTaskAccounts.add(tid);
   taskAcct.set(tid, value);
   renderAcctSeg(host);
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
     const r = await window.pywebview.api.edit_task(tid, { acct_pref: value });  // app.js:3613
-    if (r && r.ok === false) { taskAcct.set(tid, prev); renderAcctSeg(host); }  // app.js:3614-3617
+    if (!r || r.ok === false) throw new Error("account preference rejected");
   } catch (e) {
-    taskAcct.set(tid, prev); renderAcctSeg(host);                  // app.js:3618-3623
+    taskAcct.set(tid, prev);
+    toast("error", local("操作未生效"), translateUi("skydiveUi11"));
+  } finally {
+    pendingTaskAccounts.delete(tid);
+    for (const current of document.querySelectorAll(".tk-acct-seg")) {
+      if (current.getAttribute("data-acct-tid") === tid) renderAcctSeg(current);
+    }
   }
 }
 function ensureAcctAlts() {
@@ -745,6 +810,14 @@ function buildCard(t) {
     onclick: function (ev) { ev.stopPropagation(); quickDelete(t.id, ev.currentTarget); },
   }));
 
+  const accountToggle = el("button", {
+    type: "button", class: "tk-acct-toggle", "aria-expanded": "false",
+    onclick: function (event) {
+      event.stopPropagation();
+      const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+      event.currentTarget.setAttribute("aria-expanded", String(open));
+    },
+  });
   const card = el("div", {
     class: "tk-card",
     dataset: { tid: t.id },
@@ -775,6 +848,7 @@ function buildCard(t) {
       el("span", { text: String(t.created || "") }),
     ]),
     // T52 任务选号行（app.js:1713-1717：label + 选号段 + note，事件不透传卡片）
+    accountToggle,
     el("div", { class: "tk-acct", onclick: function (ev) { ev.stopPropagation(); } }, [
       el("span", { class: "tk-acct-label", text: translateUi("skydiveUi10"), "data-i18n": "skydiveUi10" }),
       (function () {
@@ -782,6 +856,7 @@ function buildCard(t) {
           class: "tk-acct-seg u-seg", dataset: { "acct-tid": t.id, "selection-lens": "inline" },
           role: "radiogroup", "aria-label": translateUi("skydiveUi11"), "data-i18n-aria": "skydiveUi11",
         });
+        host.accountToggle = accountToggle;
         renderAcctSeg(host);
         return host;
       })(),
@@ -810,7 +885,7 @@ function showTaskListError(v) {
 // 分段高亮由 createSegmented 组件自持，视图侧无需 DOM 对账）
 function setTaskFilter(f) {
   taskFilter = f;
-  loadTasks();          // 旧壳 setTaskFilter → renderTasks → await list_tasks（重拉）
+  loadTasks({filterOnly:true});
 }
 
 // ============================================================
@@ -852,6 +927,7 @@ function onDlPhase(detail) {
 
 // app.js:1788-1798 quickResume（failed 参数语义：resume_task(id, failed)）
 async function quickResume(id, failed, btn) {
+  if (accountSavePending(id)) return;
   const restore = busyOn(btn, failed ? "重试中…" : "继续中…");   // app.js:1792
   let r = null;
   try {
@@ -870,6 +946,7 @@ async function quickResume(id, failed, btn) {
 }
 
 async function scanNewTask(id, btn) {
+  if (accountSavePending(id)) return;
   const restore = busyOn(btn, "准备扫新…");
   let r = null;
   try {
@@ -923,6 +1000,7 @@ function quickDelete(id, btn) {
 // app.js:1748-1786 resumeSkipped（只拉 skipped：resume_task(id,false,true)；
 // 组在线观测/选号等旧壳全局态本波不实现——新壳账号区后续波次）
 async function resumeSkipped(id, btn) {
+  if (accountSavePending(id)) return;
   if (!id) return;
   const key = "resumeskip:" + id;
   if (resumeBusy.has(key)) return;                 // PendingOps 防重（app.js:1752）
@@ -1140,6 +1218,7 @@ function onSheetClosed() {
 
 // app.js:2299-2321 sheetResume（详情 footer 继续下载；failedOnly 口径）
 async function sheetResume(btn) {
+  if (accountSavePending(sheet.taskId)) return;
   const c = sheet.counts || {};
   const failedOnly = !(c.pending > 0) && (c.failed || 0) > 0;   // app.js:2301
   const taskId = sheet.taskId;
@@ -1477,6 +1556,7 @@ function buildDetailItem(ti) {
 
   const ditem = el("div", { class: "tk-ditem" + (ex ? " is-open" : ""), role: "listitem" }, [
     el("div", { class: "tk-dmain" }, [
+      createItemMedia(sheet.taskId, ti, !!f.exists && !f.partial),
       el("div", {
         class: "tk-dinfo", role: "button", tabindex: "0",
         "aria-expanded": ex ? "true" : "false",

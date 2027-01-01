@@ -169,7 +169,12 @@ export function runViewTransition(doc, update) {
   const fn = typeof update === "function" ? update : function () {};
   if (!canViewTransition(doc)) { fn(); return null; }
   try {
-    return doc.startViewTransition(function () { fn(); });
+    const transition = doc.startViewTransition(function () { fn(); });
+    // A rapid second navigation skips the animation but still runs the update.
+    transition?.ready?.catch?.(error => {
+      if (error?.name !== "AbortError") console.debug("[router] transition skipped", error);
+    });
+    return transition;
   } catch (e) {
     console.debug("[router] startViewTransition 不可用，直切：", e);
     fn();
@@ -235,6 +240,7 @@ export function createRouter(deps) {
   const nodes = new Map(); // viewName -> mounted node（keep-alive 缓存）
   const mounts = new Map(); // viewName -> in-flight mount Promise（fix1 R2：异步防重入）
   let navToken = 0;
+  let pendingSwap = null;
 
   function currentExtra() {
     return parseHash(location.hash).extra;
@@ -329,6 +335,9 @@ export function createRouter(deps) {
   async function render(name, params, path) {
     if (name === "login") return renderLogin(params, path);
     closeLoginOverlay();
+    // Finish attaching the outgoing view before capturing its scroll state.
+    // Otherwise a delayed transition can detach a page after it has re-entered.
+    if (pendingSwap) pendingSwap();
     const token = ++navToken;
     const prev = state.currentView;
     let pn = null;
@@ -363,10 +372,13 @@ export function createRouter(deps) {
     // T64：视图替换走 startViewTransition（壳三段已命名，不参与交叉淡出）；
     // 无引擎时 runViewTransition 同步直切，再补一次 CSS 淡入（fill:backwards）。
     const swapView = function () {
+      if (pendingSwap !== swapView) return;
+      pendingSwap = null;
       if (pn && pn.parentNode) pn.parentNode.removeChild(pn);
       if (host && node && node.parentNode !== host) host.appendChild(node);
       if (node?.querySelectorAll) applyTranslations(node);
     };
+    pendingSwap = swapView;
     const allowVT = allowsViewTransition(doc.documentElement);
     const vt = allowVT
       ? runViewTransition(doc, swapView)
@@ -622,31 +634,9 @@ export async function boot() {
   const doc = document;
   const win = window;
 
-  // Resolve stylesheet URLs alongside this module so the release namespace
-  // is retained when the app runs over HTTP (and previews still work).
-  ["login", "new", "active", "tasks", "settings", "editor", "xian", "stage"].forEach(function (n) {
-    const l = doc.createElement("link");
-    l.rel = "stylesheet";
-    l.href = new URL("../css/views/" + n + ".css", import.meta.url).href;
-    doc.head.appendChild(l);
-  });
-  // T10 组件库样式（t8_contract.md §7 R4-① 预授权的同型引导；随新壳
-  // 引导装载）
-  const uiCss = doc.createElement("link");
-  uiCss.rel = "stylesheet";
-  uiCss.href = new URL("../css/ui.css", import.meta.url).href;
-  doc.head.appendChild(uiCss);
-  // TVG Glass System: unified nav/panel/overlay/inset material. Loaded after
-  // the dynamic view styles so component geometry remains unchanged.
-  const glassSystem = doc.createElement("link");
-  glassSystem.rel = "stylesheet";
-  glassSystem.href = new URL("../css/glass-system.css", import.meta.url).href;
-  doc.head.appendChild(glassSystem);
-
   // —— 视觉底层三件套（对齐 2.1 旧壳 style.css:49-126）——
   // #sh-backdrop（液态玻璃背景图层）/ .sh-ambient（静态暗亮光斑）/
-  // #sh-frost（霜层面）；样式在 shell.css §0b。层元素由本壳自建（index.html
-  // 零改动，WC-4a 冻结保持绿）。
+  // #sh-frost（霜层面）；样式在 shell.css §0b。层元素由本壳自建。
   const backdropEl = doc.createElement("div");
   backdropEl.id = "sh-backdrop";
   const ambientEl = doc.createElement("div");
@@ -659,6 +649,13 @@ export async function boot() {
   doc.body.appendChild(backdropEl);
   doc.body.appendChild(ambientEl);
   doc.body.appendChild(frostEl);
+  const root = buildShellDom();
+  // These two stable surfaces own every optical pseudo-element. The dock
+  // mounts its children later. Keep each changing URL out of the list tree.
+  const opticalSurfaces = [
+    root.querySelector(".sh-drawer-optics"),
+    root.querySelector("#sh-jobdock"),
+  ].filter(Boolean);
 
   // bridge.js:85-92 _setBackdrop → window._setBackdrop 消费方（2.1
   // app.js:2546-2548 同口径：写背景图；空串清图）
@@ -743,24 +740,21 @@ export async function boot() {
   }
   let wallpaperMaterial = null;
   win._setBackdrop = function (url, backendLum) {
-    // A native liquid capture can arrive after the user has switched to the
-    // daily-wallpaper theme. Never let that stale event replace the static
-    // Bing image or its brightness classification.
-    const isWallpaperAsset = typeof url === "string"
-      && /\/wallpaper\//.test(url);
-    if (url && doc.documentElement.getAttribute("data-theme") === "wallpaper"
-        && !doc.documentElement.classList.contains("liquid")
-        && !isWallpaperAsset) {
-      return;
-    }
-    if (isWallpaperAsset && doc.documentElement.getAttribute("data-theme") !== "wallpaper") return;
+    // Only the active source may supply an image. Clearing is also used
+    // during bootstrap, before the next material has been selected.
+    const isWallpaperAsset = typeof url === "string" && /\/wallpaper\//.test(url);
+    const html = doc.documentElement;
+    if (url && (isWallpaperAsset ? html.getAttribute("data-theme") !== "wallpaper"
+                                 : !html.classList.contains("liquid"))) return;
     const nextImage = url ? 'url("' + url + '")' : "";
-    if (backdropEl.style.backgroundImage !== nextImage) backdropEl.style.backgroundImage = nextImage;
-    // The optical rim samples only the backdrop, never a snapshot of page text.
-    // Use the same CSS-parsed image so it cannot drift after a wallpaper swap.
-    const opticsImage = backdropEl.style.backgroundImage;
-    if (opticsImage) root.style.setProperty("--sh-optical-source", opticsImage);
-    else root.style.removeProperty("--sh-optical-source");
+    if (backdropEl.style.backgroundImage !== nextImage) {
+      backdropEl.style.backgroundImage = nextImage;
+      const opticsImage = backdropEl.style.backgroundImage;
+      for (const surface of opticalSurfaces) {
+        if (opticsImage) surface.style.setProperty("--sh-optical-source", opticsImage);
+        else surface.style.removeProperty("--sh-optical-source");
+      }
+    }
     if (isWallpaperAsset) {
       ++liquidGeneration;
       if (url !== lastWallpaperUrl) {
@@ -821,11 +815,13 @@ export async function boot() {
     doc.documentElement.classList.toggle("liquid", eff === "liquid");
     if (isBing) wallpaperPending = true;   // 图层尚未建，稍后再拉图
   }
-  try {
-    applyAppearance((win.localStorage.getItem("appearance") || "dark").toLowerCase());
-  } catch (e) { /* 私有模式等异常沿用系统主题 */ }
+  let startupMode = doc.documentElement.getAttribute("data-start-appearance");
+  if (!startupMode) {
+    try { startupMode = win.localStorage.getItem("appearance"); }
+    catch (e) { /* Local storage can be disabled. */ }
+  }
+  applyAppearance((startupMode || "dark").toLowerCase());
 
-  const root = buildShellDom();
   let routeTitle = "";
   function updateShellLanguage() {
     const language = activeLanguage();
@@ -834,6 +830,18 @@ export async function boot() {
     doc.querySelectorAll(".u-toaster").forEach(host => applyTranslations(host, language));
     doc.title = routeTitle ? t(routeTitle, language) + " - " + t("app", language) : t("app", language);
   }
+  // Set the first track width before mounting. Starting a wide shell on
+  // the 72px rail wraps its labels until the first width transition ends.
+  // Later viewport changes still animate through the same breakpoints.
+  const mqBar = win.matchMedia("(max-width: 639.98px)");
+  const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
+  const railEl = root.querySelector("#sh-side");
+  function setShellForm() {
+    const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
+    root.setAttribute("data-shell-form", f);
+    return f;
+  }
+  syncSideForm(setShellForm());
   doc.body.appendChild(root);
   // The trusted native SMB panel still owns its own form, credentials and
   // dismissal. Mirror its open/close visually without adding a web RPC.
@@ -894,12 +902,9 @@ export async function boot() {
   });
 
   // —— 断点形态：matchMedia 订阅，旋转/拖窗实时切换（不刷新页面）——
-  const mqBar = win.matchMedia("(max-width: 639.98px)");
-  const mqRail = win.matchMedia("(min-width: 640px) and (max-width: 1023.98px)");
   function syncForm() {
-    const f = mqBar.matches ? "bar" : (mqRail.matches ? "rail" : "side");
     const previous = root.getAttribute("data-shell-form");
-    root.setAttribute("data-shell-form", f);
+    const f = setShellForm();
     if (previous && previous !== f) {
       closeDrawer();
       closeRail({ breakpoint: true });
@@ -981,7 +986,6 @@ export async function boot() {
   // —— One responsive sidebar; the phone bottom bar just acts as its opener ——
   const maskEl = doc.getElementById("sh-drawer-mask");
   const phoneMenu = doc.getElementById("sh-burger");
-  const railEl = doc.getElementById("sh-side");
   const drawerEl = railEl;
   const railMenu = doc.getElementById("sh-rail-menu");
   const drawerClose = doc.getElementById("sh-drawer-close");

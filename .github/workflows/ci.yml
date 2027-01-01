@@ -5,10 +5,14 @@ on:
     branches:
       - main
       - "release/**"
+      - "develop/3.1.1"
+      - "develop/3.2"
   pull_request:
     branches:
       - main
       - "release/**"
+      - "develop/3.1.1"
+      - "develop/3.2"
   workflow_dispatch:
 
 permissions:
@@ -22,17 +26,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test and scan all locked Python dependency versions
+      - name: Scan all locked Python dependency versions
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m unittest discover -s tests -p test_dependency_security_gate.py
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 tools/dependency_security_gate.py --root . --source-sha "$GITHUB_SHA" --report "$RUNNER_TEMP/dependency-security.json"
+          python3 tools/dependency_security_gate.py --root . --source-sha "$GITHUB_SHA" --report "$RUNNER_TEMP/dependency-details.json" --receipt "$RUNNER_TEMP/dependency-security.json"
       - name: Keep dependency scan evidence
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
@@ -50,6 +53,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -60,8 +65,8 @@ jobs:
           # the action fails before any test runs with
           # "No file in ... matched to [**/requirements.txt or **/pyproject.toml]".
           cache-dependency-path: |
-            requirements-build-tools-lock.txt
-            requirements-ci-lock.txt
+            requirements/build-tools-lock.txt
+            requirements/ci-lock.txt
 
       - uses: actions/setup-node@v4
         with:
@@ -71,17 +76,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install --require-hashes --only-binary=:all: -r requirements-build-tools-lock.txt
-          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements-ci-lock.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/build-tools-lock.txt
+          python -m pip install --require-hashes --no-build-isolation --only-binary=:all: --no-binary=pyaes -r requirements/ci-lock.txt
           python -m pip check
 
-      - name: Compile
-        run: python -m py_compile server_app.py server_auth.py server_config.py gui.py tg_video_dl.py docker-entrypoint.py tvd_media.py tvd_search_filters.py tvd_download_errors.py tvd_resume.py tvd_integrity.py tvd_retry.py tvd_transfer.py tvd_download.py tvd_session.py tvd_scheduler.py tvd_accounts.py tvd_search.py tvd_messages.py tvd_storage.py tvd_reconcile.py tvd_files.py tvd_application.py tvd_persistence.py tvd_download_ui.py tvd_task_application.py tvd_job_application.py tvd_config.py tvd_models.py tvd_io.py
+      - name: Check source layout and compile all product modules
+        shell: bash
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          extensions = {".py", ".txt", ".cs"}
+          if any(p.is_file() and p.suffix.lower() in extensions for p in Path(".").iterdir()):
+              raise SystemExit("Keep code in src/, build/ or tools/ and dependency lists in requirements/")
+          PY
+          python -m compileall -q src build tools
 
-      - name: Test (backend)
-        run: python -m pytest -q
-
-      # The UI layer had no automated coverage before v2.4 hardening. Keep this
-      # step so the 39-case node:test suite actually gates merges.
-      - name: Test (frontend)
-        run: node --test "tests/js/*.test.mjs"
+      - name: Check the signed Windows and Linux QA result
+        shell: bash
+        run: python -I tools/verify_qa.py "$GITHUB_SHA"

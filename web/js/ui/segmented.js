@@ -114,7 +114,7 @@ export function createSegmented(items, opts) {
     // the view. offsetWidth/offsetLeft are then 0/0, so painting the thumb
     // immediately leaves a collapsed sliver at the left edge until a later
     // interaction forces layout. Only reveal it after a real measurement.
-    const w = target.offsetWidth || 0;
+    let w = target.offsetWidth || 0;
     const x = target.offsetLeft || 0;
     const h = target.offsetHeight || 0;
     const y = target.offsetTop || 0;
@@ -124,6 +124,13 @@ export function createSegmented(items, opts) {
       return;
     }
     syncTries = 0;
+    // Separate rounding of offsetLeft and offsetWidth can shift a wrapped
+    // row by a pixel. Only single-line tracks need to scroll horizontally.
+    const visible = scroll.clientWidth;
+    if (x < visible && x + w > visible && doc.defaultView &&
+        doc.defaultView.getComputedStyle(scroll).flexWrap === "wrap") {
+      w = visible - x;
+    }
     thumb.style.width = w + "px";
     thumb.style.height = h + "px";
     thumb.style.top = y + "px";
@@ -133,7 +140,6 @@ export function createSegmented(items, opts) {
     // At a narrow breakpoint keep the selected label and lens in view.
     // Do not handle scroll events: users can still swipe to any other option.
     const from = scroll.scrollLeft;
-    const visible = scroll.clientWidth;
     if (visible > 0 && w <= visible) {
       const left = x < from ? x : x + w > from + visible ? x + w - visible : from;
       if (left !== from) scroll.scrollLeft = clampScrollLeft(left, scroll.scrollWidth, visible);
@@ -196,13 +202,20 @@ export function createSegmented(items, opts) {
       const on = active !== null && btns[i].dataset.value === active;
       btns[i].classList.toggle("is-active", on);
       btns[i].setAttribute("aria-selected", on ? "true" : "false");
+      btns[i].tabIndex = on || (active === null && i === 0) ? 0 : -1;
     }
     syncThumb();
   }
 
   function nav(delta) {
     const idx = nextSegmentIndex(list.length, indexOf(current), delta);
-    if (list.length) api.set(list[idx].value, { byUser: true, byKey: true });
+    if (!list.length) return;
+    const from = doc.activeElement;
+    api.set(list[idx].value, { byUser: true, byKey: true });
+    // onChange may have closed this view or handed focus to a different field.
+    if (!disposed && doc.activeElement === from && btns.includes(from)) {
+      btns[indexOf(current)].focus();
+    }
   }
 
   function indexOf(v) {
@@ -212,9 +225,11 @@ export function createSegmented(items, opts) {
   }
 
   root.addEventListener("keydown", function (e) {
-    if (disposed) return;
+    if (disposed || e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return;
     if (e.key === "ArrowLeft") { e.preventDefault(); nav(-1); }
     else if (e.key === "ArrowRight") { e.preventDefault(); nav(1); }
+    else if (e.key === "Home") { e.preventDefault(); nav(-list.length); }
+    else if (e.key === "End") { e.preventDefault(); nav(list.length); }
   });
 
   const api = {

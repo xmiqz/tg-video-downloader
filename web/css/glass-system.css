@@ -135,12 +135,26 @@
     rgba(255, 255, 255, .72) 0%,
     rgba(255, 255, 255, .57) 48%,
     rgba(255, 255, 255, .46) 100%);
+  --tvg-glass-inset-bg: rgba(20, 30, 60, .055);
+  --tvg-glass-inset-border: rgba(20, 30, 60, .10);
+}
+
+/* On bright captures the text already uses the light theme's ink. Pair
+   it with the same overlay material as a bright wallpaper, including the
+   solid fallback. Login and its nested confirmation keep their dark card. */
+:root[data-theme="wallpaper"][data-lum="bright"],
+html.liquid[data-lum="bright"] body :is(
+  .u-overlay:not(.lg-shared-overlay, .lg-confirm),
+  .u-toast, .u-actionbar, .modal.glass, .ed-folder-modal, .bulk-bar
+) {
   --tvg-glass-overlay-bg: linear-gradient(160deg,
     rgba(255, 255, 255, .97) 0%,
     rgba(250, 252, 255, .95) 54%,
     rgba(245, 248, 253, .93) 100%);
-  --tvg-glass-inset-bg: rgba(20, 30, 60, .055);
-  --tvg-glass-inset-border: rgba(20, 30, 60, .10);
+  --tvg-glass-overlay-solid: #f2f5fb;
+  --tvg-glass-overlay-border: rgba(20, 30, 60, .14);
+  --tvg-glass-overlay-shadow: 0 28px 80px rgba(0, 0, 0, .32);
+  --tvg-glass-overlay-top-hi: inset 0 1px 0 rgba(255, 255, 255, .86);
   --tvg-glass-overlay-text: #1b2233;
   --tvg-glass-overlay-muted: rgba(27, 34, 51, .68);
   --tvg-glass-overlay-faint: rgba(27, 34, 51, .45);
@@ -1001,6 +1015,35 @@ html[data-theme="wallpaper"][data-lum="bright"] body .tk-card :is(.tk-mact--dang
   border-color: color-mix(in srgb, var(--color-danger) 58%, transparent) !important;
   color: #a51f35 !important;
 }
+/* A translucent danger tint alone can disappear over a saturated capture.
+   Keep destructive controls and inline errors readable on both materials. */
+html.liquid body :is(
+  .u-btn--danger, .tk-mact--danger, .nw-err:not(:empty),
+  .st-err-line:not(:empty), .nw-pnote.error:not(:empty)
+) {
+  background: rgba(78, 26, 47, .86);
+  border-color: rgba(255, 97, 114, .68);
+  color: #ffd9df;
+}
+html.liquid[data-lum="bright"] body :is(
+  .u-btn--danger, .tk-mact--danger, .nw-err:not(:empty),
+  .st-err-line:not(:empty), .nw-pnote.error:not(:empty)
+) {
+  background: rgba(255, 226, 231, .92);
+  border-color: rgba(229, 69, 90, .58);
+  color: #a51f35;
+}
+/* Only a nonempty message gets a reading surface. Leave the settings
+   page's reserved space and the search form's empty state alone. */
+html.liquid body :is(.nw-err, .st-err-line, .nw-pnote.error):not(:empty) {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+html.liquid body .lg-view .lg-err { color: #ffd9df; }
 html[data-theme="wallpaper"] body .tk-toolbar .tk-input {
   -webkit-backdrop-filter: blur(18px) saturate(165%);
   backdrop-filter: blur(18px) saturate(165%);
@@ -1206,23 +1249,42 @@ html[data-theme="wallpaper"].wp-adaptive body :is(.sh-side) {
 }
 /* Headings belong to the page, not to a separate glass card. A narrow
    opposite-tone halo follows the letterforms rather than covering the photo. */
+html.liquid,
 html[data-theme="wallpaper"] {
   --tvg-heading-ink: #f5f8ff;
   --tvg-heading-outline: rgba(11, 17, 29, .94);
   --tvg-heading-halo: rgba(11, 17, 29, .82);
 }
+html.liquid[data-lum="bright"],
 html[data-theme="wallpaper"][data-lum="bright"] {
   --tvg-heading-ink: #172337;
   --tvg-heading-outline: rgba(249, 252, 255, .98);
   --tvg-heading-halo: rgba(249, 252, 255, .90);
 }
+html.liquid body .nw-step,
+html.liquid body .u-empty :is(.u-empty-title, .u-empty-hint, .u-empty-ico),
+html.liquid body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
+  :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub),
 html[data-theme="wallpaper"] body :is(.ac-head-main,.tk-head,.nw-head,.st-head)
   :is(h2,.ac-sub,.tk-sub,.nw-sub,.st-sub) {
   color: var(--tvg-heading-ink);
-  text-shadow: 0 1px 1px var(--tvg-heading-outline),
-    1px 0 1px var(--tvg-heading-outline), -1px 0 1px var(--tvg-heading-outline),
-    0 -1px 1px var(--tvg-heading-outline), 0 1px 5px var(--tvg-heading-halo);
+  text-shadow: 0 0 2px var(--tvg-heading-outline),
+    0 0 3px var(--tvg-heading-outline), 0 1px 6px var(--tvg-heading-halo);
 }
+html.liquid body .nw-step i { text-shadow: none; }
+html.liquid body .tk-card .tk-channel {
+  color: color-mix(in srgb, var(--color-primary) 28%, var(--tvg-heading-ink));
+}
+/* A frame's average tone cannot predict the small patch beneath a notice. */
+html.liquid body :is(.sh-guestbar, .st-guest-row) {
+  color: #ffdc9e;
+  background: rgba(43, 29, 18, .79);
+}
+html.liquid[data-lum="bright"] body :is(.sh-guestbar, .st-guest-row) {
+  color: #603509;
+  background: rgba(255, 241, 215, .82);
+}
+html.liquid .sh-guestbar::before { color: currentColor; }
 html[data-theme="wallpaper"].wp-adaptive .sh-guestbar { color: var(--color-text-strong); }
 html[data-theme="wallpaper"].wp-adaptive body .tk-input::placeholder {
   color: var(--color-text-muted);
@@ -1395,6 +1457,51 @@ html[data-theme="wallpaper"][data-lum="bright"] .ac-stage-host[data-xian-relay="
   }
   :root:is([data-theme="light"], [data-theme="wallpaper"][data-lum="bright"], .liquid[data-lum="bright"])
     body :is(.u-seg-thumb, .seg-thumb) { background: #d0dfee; }
+}
+
+
+/* Contrast changes with each new desktop frame. Text and its surface must
+   switch together. Keep focus, spring, thumb and press feedback independent. */
+html.liquid body :is(.sh-guestbar, .st-guest-row, .nw-step i) {
+  transition-property: border-color;
+}
+html.liquid body :is(.sh-side .sh-nav-item, .u-seg-item) {
+  transition-property: background-color, box-shadow;
+}
+html.liquid body :is(.sh-bar-menu, .sh-bottombar .sh-nav-item) {
+  transition-property: box-shadow, transform;
+}
+html.liquid body .nw-step > span {
+  border-radius: 6px;
+  padding: 2px 5px;
+  background: rgba(19, 29, 47, .66);
+  text-shadow: none;
+}
+html.liquid[data-lum="bright"] body .nw-step > span {
+  background: rgba(248, 251, 255, .80);
+}
+
+/* The average desktop brightness can disagree with the small area behind
+   a filter. Keep a translucent base under the whole group, including its
+   unselected actions. No additional blur or background sampling is needed. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  html.liquid body :is(.tk-toolbar .u-seg, .u-seg.nw-save-types, .u-seg.tk-acct-seg,
+                        .nw-acctseg .u-seg, .u-seg.st-appearance) {
+    background: rgba(14, 23, 42, .66);
+  }
+  html.liquid[data-lum="bright"] body :is(.tk-toolbar .u-seg, .u-seg.nw-save-types,
+      .u-seg.tk-acct-seg, .nw-acctseg .u-seg, .u-seg.st-appearance) {
+    background: rgba(247, 250, 255, .79);
+  }
+  html.liquid:not([data-lum="bright"]) body :is(.tk-toolbar, .nw-save-types,
+      .tk-acct-seg, .nw-acctseg, .st-appearance) .u-seg-item:not(:disabled) {
+    color: #f2f6ff;
+  }
+}
+html.liquid body :is(.st-hint, .tk-acct-label, .tk-acct-note, .nw-taskacct-label,
+                     .nw-taskacct-note, .nw-hint, .nw-save-note) {
+  color: var(--tvg-heading-ink);
+  opacity: 1;
 }
 
 /* Settings cards move; the wallpaper they reveal does not. On wider views

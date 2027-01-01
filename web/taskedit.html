@@ -38,7 +38,10 @@
           <span id="ed2-created"></span>
         </div>
       </div>
-      <div class="ed-settings">
+      <button type="button" id="ed2-settings-toggle" aria-expanded="true" aria-controls="ed2-settings">
+        <span>保存目录</span><span id="ed2-folder-summary"></span>
+      </button>
+      <div class="ed-settings" id="ed2-settings">
         <div class="ed-field">
           <label>保存目录</label>
           <div class="path-row">
@@ -59,6 +62,10 @@
           <label>重试次数 (0-8)</label>
           <input id="ed2-retries" type="number" min="0" max="8" placeholder="默认">
         </div>
+        <label class="check-line"><input id="ed2-interpolate" type="checkbox">
+          <span>下载后生成补帧副本（保留原件）</span></label>
+        <span id="ed2-copy-count"></span>
+        <button id="ed2-retry-copy" type="button" class="btn glass-btn sm" hidden></button>
         <label class="check-line"><input id="ed2-move" type="checkbox">
           同时移动已下载文件</label>
         <button class="btn glass-btn sm" onclick="edAppendScan(this)">追加扫描</button>
@@ -89,7 +96,7 @@
       </div>
       <button id="ed2-order-reset" class="btn glass-btn sm" type="button" data-editor-sort-reset hidden disabled>原顺序</button>
       <button class="btn glass-btn sm" onclick="edSelectAll(true)">全选</button>
-      <button class="btn glass-btn sm" onclick="edSelectAll(false)">清空</button>
+      <button class="btn glass-btn sm ed-clear-top" onclick="edSelectAll(false)">清空</button>
       <span id="ed2-counts" class="ed-counts"></span>
         <nav id="ed2-paging" class="ed2-paging" hidden aria-label="Pages">
           <button type="button" class="btn glass-btn sm" data-ed-page="prev" onclick="edMovePage(-1)">‹</button>
@@ -150,10 +157,10 @@
 
     <!-- 批量操作（选中时常驻底部） -->
     <div id="ed2-bulk" class="bulk-bar hidden">
-      <span id="ed2-bulk-count" class="bulk-count">已选 0</span>
-      <button class="btn glass-btn sm" onclick="edBulkStatus('pending')">标记重新下载</button>
-      <button class="btn glass-btn sm" onclick="edBulkStatus('skipped')">标记跳过</button>
-      <button class="btn danger sm" onclick="edBulkRemove()">移除条目</button>
+      <button type="button" id="ed2-bulk-count" class="bulk-count">已选 0</button>
+      <button class="btn glass-btn sm" onclick="edBulkStatus('pending')" aria-label="标记重新下载"><span class="bulk-wide">标记重新下载</span><span class="bulk-short">重新排队</span></button>
+      <button class="btn glass-btn sm" onclick="edBulkStatus('skipped')" aria-label="标记跳过"><span class="bulk-wide">标记跳过</span><span class="bulk-short">跳过下载</span></button>
+      <button class="btn danger sm" onclick="edBulkRemove()" aria-label="移除条目"><span class="bulk-wide">移除条目</span><span class="bulk-short">移除</span></button>
     </div>
   </div>
 
