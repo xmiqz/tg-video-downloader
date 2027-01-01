@@ -201,6 +201,7 @@ def _deny_external(*args):
 
 
 def _container(av, file, size, copy, cancel, deadline):
+    _check_time(cancel, deadline)
     head = file.read(12)
     file.seek(0)
     options = {
