@@ -1,6 +1,8 @@
 """Media file naming and task directory movement, independent of the application."""
 import os
 import pathlib
+import tempfile
+import time
 
 import taskport
 
@@ -229,6 +231,42 @@ def copy_file_chunked(src, dst_tmp, on_bytes, *, chunk_size):
     return got
 
 
+def _move_same_volume(src, dst):
+    """Allow a Windows reader to release a sharing lock without resubmitting the job."""
+    if os.name != "nt":
+        os.rename(src, dst)
+        return
+
+    def identity():
+        info = os.stat(src, follow_symlinks=False)
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+    original = identity()
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.8):
+        try:
+            os.rename(src, dst)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 32:
+                raise
+            time.sleep(delay)
+            if identity() != original:
+                raise
+    # On Windows rename refuses to replace a destination created during the wait.
+    os.rename(src, dst)
+
+
+def _verify_existing_copy(src, dst):
+    # Only ambiguous retries read both files. A size match is not proof of ownership.
+    with open(src, "rb") as left, open(dst, "rb") as right:
+        while True:
+            block = left.read(1024 * 1024)
+            if block != right.read(1024 * 1024):
+                raise FileExistsError("目标文件内容不同，已保留两份文件")
+            if not block:
+                return
+
+
 def change_folder(task, new_path, move_files=False, progress=None, *,
                   norm_dir, save_task, move_lock, moving_tasks,
                   plan_move_files, copy_file_chunked):
@@ -245,10 +283,7 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
 
     P0-1 语义：task["folder"] 仅在全部文件确认到目标后一次性更新落盘；
     单文件失败即停、不再动后续文件，folder 仍指旧路径——可再次发起，
-    已在目标且同大小的文件自动跳过（幂等判定只认 os.path.getsize 大小
-    相等：下载管线自身对 .dl 完成度的既有判据即"存在且大小==目标尺寸"，
-    成品经原子 rename 产生；同大小即内容完整，重哈希大文件代价不可接受，
-    mtime 在 copy/rename 后不可靠）。
+    仅目标存在时跳过。同名同大小且源文件仍存在时，先逐块比对内容。
 
     progress：可调用 progress(done, total, bytes_done, bytes_total, name)。
     帧序：开工一次 (0, n, 0, total_bytes, "")；每文件开始
@@ -272,13 +307,22 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
         except Exception:
             pass
 
-    if not move_files:
-        # 纯路径修改：不搬任何文件，一次 save_task（行为与旧版一致）
-        # Generated copies remain independent at the old location.
+    def persist_folder():
+        updated = dict(task, folder=new_path)
+        updated["items"] = [dict(item) for item in task.get("items", [])]
+        for item in updated["items"]:
+            item.pop("interpolation", None)
+        if save_task(updated, force=True) is False:
+            return False
+        task["folder"] = new_path
         for item in task.get("items", []):
             item.pop("interpolation", None)
-        task["folder"] = new_path
-        save_task(task, force=True)
+        return True
+
+    if not move_files:
+        if not persist_folder():
+            return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
+                    "pending": [], "error": "任务清单保存失败，原目录未变，请检查写入权限和可用空间"}
         return {"ok": True, "unchanged": False, "moved": [], "skipped": [],
                 "pending": [], "error": ""}
 
@@ -331,6 +375,7 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                     skipped.append(fn)
                 elif act == "clean":
                     # 上次拷贝已完成但漏删 src：删 src 即完成，计入 moved
+                    _verify_existing_copy(ent["src"], ent["dst"])
                     os.remove(ent["src"])
                     moved.append(fn)
                 else:                                      # move
@@ -338,30 +383,29 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                     if fail_at is not None and action_no == fail_at:
                         raise OSError("[T50 fault injection]")
                     if same_volume:
-                        os.rename(ent["src"], ent["dst"])
+                        _move_same_volume(ent["src"], ent["dst"])
                     else:
-                        tmp = ent["dst"] + ".t50tmp"
+                        fd, tmp = tempfile.mkstemp(dir=new_path, suffix=".t50tmp")
                         try:
-                            os.remove(tmp)          # best-effort 清残留
-                        except OSError:
-                            pass
-                        base = bytes_done
-                        copy_file_chunked(
-                            ent["src"], tmp,
-                            lambda got, _b=base, _d=done, _nm=disp:
-                                _emit(_d, n, _b + got, total_bytes, _nm))
-                        os.replace(tmp, ent["dst"])
+                            os.close(fd)
+                            base = bytes_done
+                            copy_file_chunked(
+                                ent["src"], tmp,
+                                lambda got, _b=base, _d=done, _nm=disp:
+                                    _emit(_d, n, _b + got, total_bytes, _nm))
+                            if os.name == "nt":
+                                os.rename(tmp, ent["dst"])
+                            else:
+                                os.replace(tmp, ent["dst"])
+                        except Exception:
+                            try:
+                                os.remove(tmp)
+                            except OSError:
+                                pass
+                            raise
                         os.remove(ent["src"])
                     moved.append(fn)
             except Exception as e:
-                # 单文件失败即停：best-effort 清理该文件临时副本，不再
-                # 动后续文件；不写 folder、不 save_task
-                tmp = ent["dst"] + ".t50tmp"
-                try:
-                    if os.path.exists(tmp):
-                        os.remove(tmp)
-                except OSError:
-                    pass
                 msg = str(e)[:200]
                 pending = [fn] + [p["name"] for p in plan[idx + 1:]
                                   if p["action"] != "skip"]
@@ -372,11 +416,10 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
             bytes_done += size
             _emit(done, n, bytes_done, total_bytes, disp)  # 文件完成帧
         # 全部确认到目标：folder 一次性更新落盘（仍在 moving_tasks 内）
-        # Generated copies remain independent at the old location.
-        for item in task.get("items", []):
-            item.pop("interpolation", None)
-        task["folder"] = new_path
-        save_task(task, force=True)
+        if not persist_folder():
+            return {"ok": False, "unchanged": False, "moved": moved,
+                    "skipped": skipped, "pending": [],
+                    "error": f"文件已在 {new_path}，任务清单保存失败。请检查写入权限和可用空间后重新选择该目录保存。"}
         return {"ok": True, "unchanged": False, "moved": moved,
                 "skipped": skipped, "pending": [], "error": ""}
     finally:
