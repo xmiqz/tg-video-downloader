@@ -79,6 +79,19 @@ class DirectCredentialsPanel(ttk.Frame):
             "Sign in within one minute. Tick again if the connection expires.",
             "1 分以内に送信してください。期限切れの場合は再度チェックしてください。",
         )
+        self.saved_hint = local(
+            "连接已保存，可在下载时选择此共享。",
+            "Saved. You can select this share for downloads.",
+            "保存しました。ダウンロード先にこの共有を選べます。",
+        )
+        self.ended_hint = local(
+            "请核对下方提示，关闭窗口后重新连接。",
+            "Check the message below, then close this window.",
+            "下のメッセージを確認してから、この画面を閉じてください。",
+        )
+        self.saving_hint = local("正在验证共享…", "Checking the share…", "共有を確認中…")
+        self.done_text = local("完成", "Done", "完了")
+        self.close_text = local("关闭", "Close", "閉じる")
         self.retry_hint = local(
             "请重新勾选以重试，或取消并修改共享地址。",
             "Tick again to retry, or cancel to change the address.",
@@ -269,6 +282,7 @@ class DirectCredentialsPanel(ttk.Frame):
             return
         self.secret = (account, password)
         self.sending = True
+        self.guidance.configure(text=self.saving_hint)
         self.domain.delete(0, "end")
         self.password.delete(0, "end")
         self.account.delete(0, "end")
@@ -341,6 +355,16 @@ class DirectCredentialsPanel(ttk.Frame):
             self.confirm.configure(state="normal")
             self.guidance.configure(text=self.retry_hint)
             self.confirm.focus_set()
+        elif not self.closed:
+            saved = status == "verified" and not cleanup_warning
+            self.guidance.configure(text=self.saved_hint if saved else self.ended_hint)
+            self.connect.pack_forget()
+            self.close_button.configure(
+                text=self.done_text if saved else self.close_text,
+                style="TVD.Primary.TButton" if saved else "TButton",
+            )
+            self.close_button.pack_configure(padx=0)
+            self.close_button.focus_set()
 
     def _poll(self):
         self.timer = None

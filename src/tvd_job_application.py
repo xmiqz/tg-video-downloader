@@ -1084,7 +1084,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                 _preflight_smb_task(task, deps)
         except (OSError, ValueError, TypeError, ImportError):
             return {"ok":False,"error":_SMB_DESTINATION_ERROR}
-    if agent and not agent.active():
+    if agent and (not tasks or not agent.reserve(tasks[0]["id"])):
         return {"ok": False, "error": "Session expired."}
     result = create_task_group(
         tasks, create_task=deps.create_task, delete_task=deps.delete_task)

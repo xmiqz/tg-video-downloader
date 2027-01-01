@@ -118,7 +118,7 @@ class _CreationGuard:
         self.owner = owner
         self.client = client
         self.rid = rid
-        self.task_id = None
+        self.task_id = self.reserved_id = None
 
     def active(self):
         service = self.service
@@ -129,14 +129,29 @@ class _CreationGuard:
                                       AND state='dispatching'""", (self.rid, self.owner)).fetchone() is not None
                     and not service._stop.is_set() and service.current_client() is self.client)
 
-    def saved(self, tid):
+    def reserve(self, tid):
+        # Publish the lookup key before the task writer can notify observers.
+        # An unknown receipt is not proof that the manifest was committed.
         if not TASK_ID.fullmatch(tid):
             raise ValueError("invalid_task_id")
+        service = self.service
+        plane = service.plane
+        with plane._transaction() as db:
+            if (service._stop.is_set() or service.current_client() is not self.client
+                    or service._owner != self.owner or plane._owner(db, int(plane.clock())) != self.owner):
+                return False
+            updated = db.execute("""UPDATE agent_jobs SET result=? WHERE id=? AND owner=?
+                                    AND state='dispatching'""",
+                                 (json.dumps({"task_id": tid}), self.rid, self.owner))
+            if updated.rowcount != 1:
+                return False
+        self.reserved_id = tid
+        return self.active()
+
+    def saved(self, tid):
+        if tid != self.reserved_id:
+            raise ValueError("task_id_changed")
         self.task_id = tid
-        with self.service.plane._transaction() as db:
-            db.execute("""UPDATE agent_jobs SET result=? WHERE id=? AND owner=?
-                          AND state IN ('dispatching','unknown')""",
-                       (json.dumps({"task_id": tid}), self.rid, self.owner))
 
 
 class LocalJobs:
@@ -177,6 +192,8 @@ class LocalJobs:
             state, result = "failed", {"reason": str(exc)}
         except Exception:
             state, result = "unknown", {"reason": "dispatch_uncertain"}
+        if state == "unknown" and guard.reserved_id:
+            result["task_id"] = guard.reserved_id
         if guard.task_id:
             result["task_id"] = guard.task_id
             if state == "failed":
