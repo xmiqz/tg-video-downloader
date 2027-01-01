@@ -489,6 +489,10 @@
     "You can retry. Existing files are skipped automatically.",
     "再実行できます。既存ファイルは自動的にスキップされます。"
   ],
+  "移动记录已失效，请检查任务目录和文件": [
+    "Move status is no longer available. Check the task folder and files.",
+    "移動状況を取得できなくなりました。タスクの保存先とファイルを確認してください。"
+  ],
   "移动失败": [
     "Move failed",
     "移動に失敗"
