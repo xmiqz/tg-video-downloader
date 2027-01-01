@@ -35,6 +35,47 @@ def _image(parent, fill, border, second=None, radius=14, size=64):
     ImageDraw.Draw(im).rounded_rectangle((1,1,size-2,size-2),radius=radius,outline=border,width=2)
     return ImageTk.PhotoImage(im,master=parent)
 
+def _trust_style(root, style, colors):
+    """Keep ttk checkbox semantics and scale the entire hit target with DPI."""
+    side = max(24, round(root.winfo_fpixels("18p")))
+    gap = max(8, side // 3)
+
+    def indicator(checked, edge):
+        icon = Image.new("RGBA", (side + gap, side))
+        pen = ImageDraw.Draw(icon)
+        pen.rounded_rectangle(
+            (1, 1, side - 2, side - 2), radius=side // 4,
+            fill=colors["brand"] if checked else colors["field"],
+            outline=edge, width=max(2, side // 14),
+        )
+        if checked:
+            pen.line(
+                [(side * 0.24, side * 0.51), (side * 0.43, side * 0.70),
+                 (side * 0.77, side * 0.31)],
+                fill="white", width=max(3, side // 8), joint="curve",
+            )
+        return ImageTk.PhotoImage(icon, master=root)
+
+    off = indicator(False, colors["border"])
+    hot = indicator(False, colors["focus"])
+    on = indicator(True, colors["brand"])
+    root._tvd_trust_images = (off, hot, on)
+    style.element_create("TVD.Trust.indicator", "image", off,
+                         ("selected", on), ("focus", hot), ("active", hot))
+    name = "TVD.Trust.TCheckbutton"
+    style.layout(name, [("Checkbutton.padding", {"sticky": "nsew", "children": [
+        ("TVD.Trust.indicator", {"side": "left", "sticky": "w"}),
+        ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [
+            ("Checkbutton.label", {"sticky": "w"}),
+        ]}),
+    ]})])
+    inactive = "TVD.Inactive.TCheckbutton"
+    style.layout(inactive, style.layout(name))
+    style.configure(inactive, padding=(0, 3))
+    style.configure(name, padding=(0, max(10, side // 3)), font=("Segoe UI", 11, "bold"))
+    style.map(name, foreground=[("disabled", colors["dim"]), ("focus", colors["focus"])])
+
+
 def install_native_style(root, theme="dark"):
     theme="light" if theme=="light" else "dark"
     root._tvd_smb_theme=theme
@@ -81,5 +122,6 @@ def install_native_style(root, theme="dark"):
                      foreground="#ffffff" if name.startswith("TVD.Primary") else p["ink"])
         st.map(name,foreground=[("disabled",p["dim"])])
     # Keep ImageTk references until this native dialog is destroyed.
+    _trust_style(root, st, p)
     root._tvd_smb_style_images=images
     return st
