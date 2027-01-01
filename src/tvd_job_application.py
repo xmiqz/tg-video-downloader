@@ -5,6 +5,7 @@ import pathlib
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable
 
 from tvd_task_application import create_task_group, records_for_task, scan_content_key
@@ -1146,10 +1147,9 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         deps.dl_jobs[job_id] = first["id"]
         deps.dl_tasks[first["id"]] = job_id
     threading.Thread(
-        target=deps.dl_worker,
+        target=partial(deps.dl_worker, client=agent.client) if agent else deps.dl_worker,
         args=(job_id, cancel_event, first["id"], first, sess,
               None),
-        kwargs={"client": agent.client} if agent else {},
         daemon=True, name="dl-" + job_id,
     ).start()
     deps.start_dl_cancel_watcher(job_id, cancel_event, first["id"])
