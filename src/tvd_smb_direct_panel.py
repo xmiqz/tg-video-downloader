@@ -45,9 +45,11 @@ class DirectCredentialsPanel(ttk.Frame):
         self.confirmed = False
         self.closed = False
 
+        def local(zh, en, ja):
+            return {"zh-CN": zh, "ja": ja}.get(language, en)
         self.columnconfigure(1, weight=1)
         ttk.Label(
-            self, text=self._text("确认 SMB 目标并连接"),
+            self, text=local("连接 SMB 共享", "Connect to an SMB share", "SMB 共有に接続"),
             style="TVD.Heading.TLabel",
         ).grid(row=0, columnspan=2, sticky="w")
         ttk.Label(self, text=self._text("确定要连接的准确共享地址")).grid(
@@ -71,6 +73,18 @@ class DirectCredentialsPanel(ttk.Frame):
             command=self.confirm_target,
         )
         self.confirm.pack(anchor="w")
+        self.retry_hint = local(
+            "请重新勾选以重试，或取消并修改共享地址。",
+            "Tick again to retry, or cancel to change the address.",
+            "再度チェックして再試行するか、キャンセルして接続先を変更してください。",
+        )
+        self.guidance = ttk.Label(
+            trust, style="TVD.Note.TLabel", wraplength=self.winfo_fpixels("350p"),
+            text=local("核对地址并勾选上方选项。连接成功后即可输入账号。",
+                       "Check the address and tick the box above to enable sign-in.",
+                       "接続先を確認し、上の項目にチェックを入れると入力できます。"),
+        )
+        self.guidance.pack(anchor="w", pady=(0, 6))
 
         try:
             prior = store.profiles()
@@ -110,7 +124,9 @@ class DirectCredentialsPanel(ttk.Frame):
             field.grid(row=(row+1 if field is self.alias else row), column=1, sticky="ew", pady=5)
 
         self.status = tk.StringVar(
-            self, value=self._text("请先在本机核对并确认准确目标。确认前不会开始网络连接。")
+            self, value=local("确认前不会连接。验证写入时会创建并删除一个测试文件。",
+                              "No connection before approval. The write test creates and removes a file.",
+                              "確認後に接続します。書き込み確認用のファイルは作成後に削除します。")
         )
         ttk.Label(
             self, textvariable=self.status, wraplength=self.winfo_fpixels("360p"),
@@ -156,6 +172,7 @@ class DirectCredentialsPanel(ttk.Frame):
         if self.closed or self.confirmed:
             return
         self.confirmed = True
+        self.guidance.configure(text="SMB 3.1.1   ·   TCP 445")
         self.confirm.configure(state="disabled")
         try:
             alias = self.alias_text.get().strip()
@@ -243,6 +260,7 @@ class DirectCredentialsPanel(ttk.Frame):
             return
         self.secret = (account, password)
         self.sending = True
+        self.domain.delete(0, "end")
         self.password.delete(0, "end")
         self.account.delete(0, "end")
         self._enabled(False)
@@ -259,8 +277,6 @@ class DirectCredentialsPanel(ttk.Frame):
             self.timer = None
         if isinstance(status, VerifyResult):
             status = status.value
-        if status == "trust_changed":
-            status = "protocol"
         if status not in {
             "verified", "permission", "path", "timeout", "mismatch", "cleanup",
             "protocol", "auth_failed", "write_failed", "create_failed",
@@ -301,6 +317,17 @@ class DirectCredentialsPanel(ttk.Frame):
             else self._errors.get(status, self._text(ERRORS["unavailable"]))
         )
 
+        if (not self.closed and not cleanup_warning and status in
+                {"unavailable", "timeout", "auth_failed", "path", "permission", "protocol"}):
+            # A retry needs fresh native approval and a fresh transport. Keep
+            # the compare-and-swap guard if another window changed the profile.
+            self.old = self.interim
+            self.confirmed = False
+            self.trust_checked.set(False)
+            self.confirm.configure(state="normal")
+            self.guidance.configure(text=self.retry_hint)
+            self.confirm.focus_set()
+
     def _poll(self):
         self.timer = None
         pending = self.pending
@@ -339,7 +366,6 @@ class DirectCredentialsPanel(ttk.Frame):
             return
         if not self.session.live():
             self._finish("unavailable")
-            self.status.set(self._text("连接已过期或中断。请关闭窗口后重新确认目标。"))
 
     def destroy(self):
         self.closed = True
