@@ -2581,7 +2581,8 @@ def scan_group_info(task, tasks=None):
     for item_task in group:
         for ti in item_task.get("items") or []:
             item_keys.add((ti.get("src", SRC_CHANNEL), ti["msg"]))
-            content_keys.add((ti.get("name"), ti.get("size")))
+            if (content_key := task_application.scan_content_key(ti)) is not None:
+                content_keys.add(content_key)
 
     return {
         "channel": channel,
@@ -3010,20 +3011,23 @@ def append_records(task, records, status="pending"):
     返回新增数。src==频道 的最大消息 ID 同时推进 last_msg_id；即使本批
     全部重复但水位前进，也以 force=True 持久化水位。"""
     exist = {item_key(ti) for ti in task["items"]}
-    content = {(ti["name"], ti["size"]) for ti in task["items"]}
+    content = {value for ti in task["items"]
+               if (value := task_application.scan_content_key(ti)) is not None}
     added = 0
     max_mid = 0
     for r in records:
         key = (r.get("src", SRC_CHANNEL), r["msg"].id)
         if r.get("src", SRC_CHANNEL) == SRC_CHANNEL:
             max_mid = max(max_mid, int(r["msg"].id))
-        if key in exist or (r["name"], r["size"]) in content:
+        value = task_application.scan_content_key(r)
+        if key in exist or value in content:
             continue
         ti = make_task_item(r)
         ti["status"] = status
         task["items"].append(ti)
         exist.add(key)
-        content.add((r["name"], r["size"]))
+        if value is not None:
+            content.add(value)
         added += 1
     old_watermark = int(task.get("last_msg_id") or 0)
     watermark_advanced = max_mid > old_watermark
