@@ -955,8 +955,17 @@ async function edBrowseFolder(path) {
     if (!r || !r.ok) {
       const roots = document.getElementById("ed2-folder-roots");
       if (roots && Array.isArray(r?.roots)) edRenderFolderRoots(roots, r.roots);
+      // The attempted path remains visible in the path field.
+      let reason;
+      switch (r?.reason) {
+        case "missing": reason = edTr("目录不存在"); break;
+        case "outside_roots": reason = edTr("目录不在允许范围内"); break;
+        case "no_roots": reason = edTr("没有可用的起始目录"); break;
+        case "unreadable": reason = edTr("请检查目录权限和设备连接"); break;
+        default: reason = r?.error || edTr("未知错误");
+      }
       edRenderFolderFailure(
-        edTr("读取目录失败：") + ((r && r.error) || edTr("未知错误")),
+        edTr("读取目录失败：") + reason,
         path
       );
       return;

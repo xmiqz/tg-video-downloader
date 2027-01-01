@@ -2710,7 +2710,7 @@ class Api:
         shortcuts = [{"name": root.name or str(root), "path": str(root)}
                      for root in dict.fromkeys(roots)]
         if not roots:
-            return {"ok": False, "error": "没有可浏览的目录根"}
+            return {"ok": False, "reason": "no_roots", "roots": [], "error": "没有可浏览的目录根"}
 
         raw = str(path or "").strip()
         if not raw:
@@ -2718,11 +2718,11 @@ class Api:
         try:
             current, error = self._resolve_runtime_folder(raw)
             if error:
-                return {"ok": False, "roots": shortcuts, "error": error}
+                return {"ok": False, "roots": shortcuts, "reason": "outside_roots", "error": error}
             if not current.is_dir():
-                return {"ok": False, "roots": shortcuts, "error": f"目录不存在：{current}"}
+                return {"ok": False, "roots": shortcuts, "reason": "missing", "error": f"目录不存在：{current}"}
         except (OSError, ValueError, RuntimeError):
-            return {"ok": False, "roots": shortcuts, "error": "目录不可读取"}
+            return {"ok": False, "roots": shortcuts, "reason": "unreadable", "error": "目录不可读取"}
 
         dirs = []
         try:
@@ -2743,7 +2743,7 @@ class Api:
                     })
         except OSError as exc:
             return {
-                "ok": False, "roots": shortcuts,
+                "ok": False, "roots": shortcuts, "reason": "unreadable",
                 "error": f"目录不可读取：{type(exc).__name__}: {exc}",
             }
         dirs.sort(key=lambda item: item["name"].casefold())

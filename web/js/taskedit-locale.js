@@ -453,6 +453,22 @@
     "Reading directory…",
     "フォルダーを読み込み中…"
   ],
+  "目录不存在": [
+    "The folder does not exist.",
+    "フォルダーが存在しません。"
+  ],
+  "目录不在允许范围内": [
+    "Choose a folder within the allowed locations.",
+    "許可された場所のフォルダーを選択してください。"
+  ],
+  "没有可用的起始目录": [
+    "No starting folder is available.",
+    "利用可能な開始フォルダーがありません。"
+  ],
+  "请检查目录权限和设备连接": [
+    "Check folder permissions and the device connection.",
+    "フォルダーの権限とデバイスの接続を確認してください。"
+  ],
   "读取目录失败：": [
     "Could not read directory: ",
     "フォルダーの読み込みに失敗："
