@@ -2690,10 +2690,10 @@ class Api:
         for raw_root in (self.allowed_roots or (core.DATA_DIR,)):
             try:
                 root = pathlib.Path(raw_root).expanduser().resolve()
-            except OSError:
+                if root.is_dir():
+                    roots.append(root)
+            except (OSError, ValueError, RuntimeError):
                 continue
-            if root.is_dir():
-                roots.append(root)
         desktop = self.runtime_mode == "desktop"
         if desktop:
             # Enumerate drive letters without probing removable or offline volumes.
@@ -2712,12 +2712,12 @@ class Api:
             raw = str(core.get_download_root(self.cfg))
         try:
             current, error = self._resolve_runtime_folder(raw)
+            if error:
+                return {"ok": False, "roots": shortcuts, "error": error}
+            if not current.is_dir():
+                return {"ok": False, "roots": shortcuts, "error": f"目录不存在：{current}"}
         except (OSError, ValueError, RuntimeError):
             return {"ok": False, "roots": shortcuts, "error": "目录不可读取"}
-        if error:
-            return {"ok": False, "roots": shortcuts, "error": error}
-        if not current.is_dir():
-            return {"ok": False, "roots": shortcuts, "error": f"目录不存在：{current}"}
 
         dirs = []
         try:
@@ -2726,11 +2726,11 @@ class Api:
                     try:
                         if not entry.is_dir(follow_symlinks=False):
                             continue
-                    except OSError:
-                        continue
-                    child = current / entry.name
-                    resolved, child_error = self._resolve_runtime_folder(child)
-                    if child_error or not resolved.is_dir():
+                        child = current / entry.name
+                        resolved, child_error = self._resolve_runtime_folder(child)
+                        if child_error or not resolved.is_dir():
+                            continue
+                    except (OSError, ValueError, RuntimeError):
                         continue
                     dirs.append({
                         "name": entry.name,
