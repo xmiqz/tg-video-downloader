@@ -234,7 +234,10 @@ def copy_file_chunked(src, dst_tmp, on_bytes, *, chunk_size):
 def _move_same_volume(src, dst):
     """Allow a Windows reader to release a sharing lock without resubmitting the job."""
     if os.name != "nt":
-        os.rename(src, dst)
+        # A POSIX rename could replace a file created since planning.
+        # Publish without replacement or fail with the source intact.
+        os.link(src, dst)
+        os.unlink(src)
         return
 
     def identity():
@@ -295,7 +298,17 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
     new_path = norm_dir(new_path)
     os.makedirs(new_path, exist_ok=True)
     old = norm_dir(task["folder"])
-    if new_path == old:
+    # Case aliases, short names and mount aliases can refer to the same
+    # directory. Never schedule duplicate cleanup against that directory.
+    same_dir = new_path == old
+    if not same_dir:
+        try:
+            same_dir = os.path.samefile(old, new_path)
+        except OSError:
+            if move_files:
+                return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
+                        "pending": [], "error": "无法确认目录位置，未移动文件"}
+    if same_dir:
         return {"ok": True, "unchanged": True, "moved": [], "skipped": [],
                 "pending": [], "error": ""}
 
@@ -375,6 +388,8 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                     skipped.append(fn)
                 elif act == "clean":
                     # 上次拷贝已完成但漏删 src：删 src 即完成，计入 moved
+                    if os.path.samefile(old, new_path):
+                        raise OSError("源目录和目标目录相同，已停止移动")
                     _verify_existing_copy(ent["src"], ent["dst"])
                     os.remove(ent["src"])
                     moved.append(fn)
@@ -393,10 +408,7 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                                 ent["src"], tmp,
                                 lambda got, _b=base, _d=done, _nm=disp:
                                     _emit(_d, n, _b + got, total_bytes, _nm))
-                            if os.name == "nt":
-                                os.rename(tmp, ent["dst"])
-                            else:
-                                os.replace(tmp, ent["dst"])
+                            _move_same_volume(tmp, ent["dst"])
                         except Exception:
                             try:
                                 os.remove(tmp)
