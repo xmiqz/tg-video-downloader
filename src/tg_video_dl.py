@@ -2997,10 +2997,24 @@ def set_items_status(task, keys, status):
     return n
 
 
+def _commit_enrichment(snapshot, apply):
+    # 网络请求返回时，原任务可能已编辑、扫新或完成补帧。仅在最新清单上补空值。
+    tid = snapshot["id"]
+    if get_active_session(tid) is not None:
+        return
+    with _PERSIST_IO_LOCK:
+        current = load_task(tid)
+        if current is None or current.get("channel") != snapshot.get("channel"):
+            return
+        if apply(current):
+            # 已持有落盘锁，不能入队等待写线程。后续排队的用户变更仍优先。
+            _persist_write_one_locked(current, True)
+
+
 async def enrich_task_items(client, task):
     return await message_service.enrich_task_items(
         client, task, hooks=_message_hooks(), src_channel=SRC_CHANNEL,
-        src_comment=SRC_COMMENT, flood_error=FloodWaitError)
+        src_comment=SRC_COMMENT, flood_error=FloodWaitError, commit=_commit_enrichment)
 
 
 def remove_items(task, keys):

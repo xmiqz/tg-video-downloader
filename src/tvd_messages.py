@@ -99,7 +99,7 @@ async def refresh_record(client, sess, item, *, hooks, src_channel, src_comment,
     return m
 
 
-async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, flood_error):
+async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, flood_error, commit=None):
     """从 Telegram 拉取全部条目消息，补全旧任务缺失的 text/duration。"""
     entity = await client.get_entity(_saved_channel_peer(task["channel"]))
     groups = {src_channel: [], src_comment: []}
@@ -124,6 +124,16 @@ async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, fl
         if discuss is not None:
             await pull(discuss, groups[src_comment], src_comment)
 
+    def apply(current):
+        return _fill_missing(current, remote, src_channel, hooks)
+
+    if commit is not None:
+        commit(task, apply)
+    elif apply(task):
+        hooks.save_task(task, force=True)
+
+
+def _fill_missing(task, remote, src_channel, hooks):
     changed = False
     for ti in task["items"]:
         m = remote.get((ti.get("src") or src_channel, ti["msg"]))
@@ -139,8 +149,7 @@ async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, fl
             if dur:
                 ti["duration"] = dur
                 changed = True
-    if changed:
-        hooks.save_task(task, force=True)
+    return changed
 
 
 async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks, src_channel, src_comment, flood_error):
