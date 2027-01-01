@@ -641,3 +641,28 @@ html[data-theme="wallpaper"] .tk-card:hover { transform: none; }
     flex-wrap: wrap;
   }
 }
+
+@media (max-width: 767.98px) {
+  .tk-sheet-ov .tk-dlist { gap: 4px; }
+  .tk-sheet-ov .tk-ditem { padding: 6px 8px; border-radius: 10px; }
+  .tk-sheet-ov .tk-dmain { gap: 6px; }
+  .tk-sheet-ov .tk-dinfo { position: relative; padding-inline-end: 16px; min-height: 44px; }
+  .tk-sheet-ov .tk-dinfo::after {
+    content: "";
+    position: absolute;
+    right: 3px;
+    top: 15px;
+    width: 6px;
+    height: 6px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg);
+  }
+  .tk-sheet-ov .tk-dinfo[aria-expanded="true"]::after { transform: rotate(225deg); }
+  .tk-sheet-ov .tk-dname { font-size: 13px; line-height: 20px; }
+  .tk-sheet-ov .tk-dsub { gap: 2px 5px; font-size: 11.5px; margin-top: 2px; }
+  .tk-sheet-ov .tk-dsub :is(.tk-badge,.tk-srctag) { padding: 1px 4px; }
+  .tk-sheet-ov .tk-ditem:not(.is-open) .tk-dacts { display: none; }
+  .tk-sheet-ov .tk-ditem.is-open .tk-dmain { flex-wrap: wrap; }
+  .tk-sheet-ov .tk-ditem.is-open .tk-dacts { flex-basis: 100%; justify-content: end; flex-wrap: wrap; }
+}
