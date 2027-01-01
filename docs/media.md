@@ -4,7 +4,7 @@
 
 **下载后自动生成副本** 默认关闭。停止本地任务，在任务编辑中勾选并保存。之后新下载成功的视频会在原目录生成同名的 `.2x.mp4` 副本。目标文件系统需支持硬链接，已有文件和本任务其他条目预留的同名文件不会被覆盖。直接写入 SMB 的任务不支持此选项。
 
-中断后仍处于等待状态的副本，会在同一任务下次运行下载时重新处理。已经取消、失败或没有剩余下载时，可从媒体信息手动生成并另存。补帧会从头开始。移动任务或重命名原件不会移动或改名已生成的独立副本，旧位置的结果会从任务计数中移除。
+中断后仍处于等待状态的副本，会在同一任务下次运行下载时重新处理。即使所有视频都已下载完成，也可在任务编辑中选择 **重试未完成副本**，仅处理本地等待中、已取消或失败的副本。点 **取消补帧** 可停止重试。已有同名文件时请先处理冲突，或从媒体信息手动另存。补帧会从头开始。移动任务或重命名原件不会移动或改名已生成的独立副本，旧位置的结果会从任务计数中移除。
 
 在下载列表、任务详情或独立任务编辑器中，点击文件名旁的视频图或信息按钮，查看编码、画面尺寸、封装、帧率、时长、音轨、大小和比特率。已完成的本地条目进入可视区后，应用从文件解码实际画面。未下载完成的条目需要手动加载 Telegram 封面。此操作依赖创建任务时的预览、当前登录和可用的静态缩略图。预览过期或会话变化后，封面可能不可用。
 
@@ -18,7 +18,7 @@ Android 上，选择另存补帧副本或导出任务后，在系统文件选择
 
 **Automatic copies after download** are off by default. Stop the local task, enable the option in the task editor and save. Each new successful download gets a separate `.2x.mp4` in its folder. The volume must support hard links. Existing files and names reserved by the task are protected. Direct SMB delivery is excluded.
 
-Pending copies left by an interruption are retried on the next download run for that task. After cancellation or failure, or when no downloads remain, generate and save a copy manually in media information. Processing restarts from the beginning. Moving the task or renaming a source leaves independent copies in place and clears their old counts.
+Pending copies left by an interruption are retried on the next download run for that task. In the task editor, select **Retry incomplete copies** to process pending, cancelled or failed local copies even if no downloads remain. Select **Cancel interpolation** to stop the retry. Resolve name conflicts first or save another copy from media information. Processing restarts from the beginning. Moving the task or renaming a source leaves independent copies in place and clears their old counts.
 
 Select the frame or information button next to a filename in Downloads, task details or the task editor. The panel shows codec, dimensions, container, frame rate, duration, audio tracks, size and bit rate. Completed local videos load a decoded frame when visible. For pending items, request a Telegram thumbnail manually. A valid original preview, current session and available static thumbnail are required.
 
@@ -32,7 +32,7 @@ On Android, choose the destination and name in the system document picker when s
 
 **ダウンロード後の自動補間** は初期設定でオフです。ローカルタスクを停止し、タスク編集で有効にして保存します。以降、新たに取得した動画と同じフォルダーに `.2x.mp4` を作成します。ハードリンク対応のボリュームが必要です。既存のファイルやタスクで予約された名前は上書きしません。SMB への直接保存は対象外です。
 
-中断時に保留中だった処理は同じタスクの次回ダウンロード時に再試行します。キャンセルや失敗の後、または残りのダウンロードがない場合は、メディア情報から手動で別名保存できます。処理は最初から行います。タスクの移動や元動画の改名後もコピーは元の場所に残り、以前の件数はリセットされます。
+中断時に保留中だった処理は同じタスクの次回ダウンロード時に再試行します。ダウンロードがすべて完了した後でも、タスク編集の **未完了のコピーを再試行** で保留、キャンセル、失敗したローカルコピーを再作成できます。停止するには **補間をキャンセル** を押します。同名のファイルがある場合は先に競合を解消するか、メディア情報から別名で保存してください。処理は最初から行います。タスクの移動や元動画の改名後もコピーは元の場所に残り、以前の件数はリセットされます。
 
 ダウンロード一覧、タスク詳細、タスク編集画面でファイル名の横の画像または情報ボタンを選ぶと、コーデック、画面サイズ、コンテナ、フレームレート、再生時間、音声、容量、ビットレートを確認できます。保存済みのローカル動画は画面に表示されたときに実際のフレームを読み込みます。未完了の項目では Telegram のサムネイルを手動で取得できます。タスク作成時のプレビューと現在のセッションが有効で、静止画がある場合に限ります。
 

@@ -189,9 +189,15 @@ async function edLoad() {
   const copy = document.getElementById("ed2-interpolate");
   copy.checked = copy.defaultChecked = r.task.interpolate_downloads === true;
   copy.disabled = r.task.interpolation_local !== true;
-  document.getElementById("ed2-copy-count").textContent =
-    r.task.interpolation_ready || r.task.interpolation_incomplete
-      ? edTr("补帧副本（成功 / 未完成）") + " " + r.task.interpolation_ready + " / " + r.task.interpolation_incomplete : "";
+  const count = document.getElementById("ed2-copy-count");
+  const retryCopy = document.getElementById("ed2-retry-copy");
+  import("./copy-retry.js").then(({renderCopies, retryCopies}) => {
+    renderCopies(retryCopy, count, r.task, edTr);
+    const notify = (_kind, message) => edNotice(message);
+    retryCopy.onclick = () => retryCopies(retryCopy, count, TASK_ID, api(), edTr, notify);
+    if (r.task.interpolation_job) retryCopies(retryCopy, count, TASK_ID, api(),
+      edTr, notify, r.task.interpolation_job);
+  }).catch(() => { count.textContent = edTr("无法读取补帧状态"); });
   edSetFolderPath(r.task.folder || "");
   document.getElementById("ed2-parallel").value = r.task.parallel || 1;
   document.getElementById("ed2-retries").value =

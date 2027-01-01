@@ -200,6 +200,71 @@ def persist_download_item(task: Task, key, status: str, error=None, *, deps) -> 
     return True
 
 
+async def _create_copy(task, sess, item, deps):
+    folder = pathlib.Path(task["folder"])
+    if not item or item.get("status") != "done" or item.get("interpolation") != "pending":
+        return
+    from tvd_item_media import scheduled_copy
+    name = item["name"]
+    reserved = {str(i.get("name", "")).casefold() for i in task["items"]}
+    job = asyncio.create_task(asyncio.to_thread(
+        scheduled_copy, folder, name, reserved, sess.abort))
+    try:
+        await asyncio.shield(job)
+    except asyncio.CancelledError:
+        sess.abort.set()
+        # Wait for the writer to relinquish the source and report any
+        # already-published result before releasing the task.
+        await asyncio.shield(job)
+        raise
+    finally:
+        if (job.done() and not job.cancelled() and job.exception() is None
+                and item.get("status") == "done" and item.get("name") == name
+                and any(i is item for i in task["items"])):
+            item["interpolation"] = job.result()
+            if deps.save_task(task, force=True) is False:
+                sess.copy_save_failed = True
+                sess.fatal_error = sess.fatal_error or "无法保存补帧结果，请检查磁盘空间和写入权限"
+
+
+async def _retry_copies(task, sess, deps):
+    """A registered, cancellable session that never enters the transfer queue."""
+    from tvd_task_application import can_retry_copy
+    counters = {"ok": 0, "skipped": 0, "exists": 0, "fail": 0}
+    status, detail = "error", "补帧未完成"
+    try:
+        if "smb_destination" in task or sess.task is not task:
+            raise ValueError("invalid copy source")
+        await sess.mon.set_phase("disk_check", "核对原视频")
+        todo = [i for i in task["items"] if can_retry_copy(i)]
+        for index, item in enumerate(todo):
+            if sess.abort.is_set() or sess.fatal_error:
+                break
+            await sess.mon.set_phase("downloading", f"补帧 {index + 1}/{len(todo)}",
+                                     index=index, total=len(todo))
+            previous = item["interpolation"]
+            item["interpolation"] = "pending"
+            if deps.save_task(task, force=True) is False:
+                item["interpolation"] = previous
+                sess.fatal_error = "无法保存补帧状态，请检查磁盘空间和写入权限"
+                break
+            await _create_copy(task, sess, item, deps)
+            counters["ok" if item.get("interpolation") == "ready" else "fail"] += 1
+        if sess.fatal_error:
+            detail = sess.fatal_error
+        elif sess.abort.is_set():
+            status, detail = "aborted", "已取消补帧"
+        elif todo and not counters["fail"]:
+            status, detail = "done", "补帧副本已生成"
+        elif any(i.get("interpolation") == "conflict" for i in todo):
+            detail = "已有同名文件，未覆盖。请另存副本或更改文件名后重试"
+    except (OSError, ValueError, KeyError, TypeError):
+        detail = "无法生成补帧副本，请检查原文件和目录权限"
+    finally:
+        await deps.close_session(task["id"], status, detail)
+    return {"status": status, "error": detail if status == "error" else "", "counters": counters}
+
+
 async def run_download_session(client, task: Task, sess, *, gui=None,
                                lazy_statuses=None, deps) -> DownloadSessionResult:
     """执行已 open 的下载会话（T49）。返回
@@ -207,6 +272,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     阶段时序：preparing(open 已置) -> disk_check -> (reconciling) ->
     fetching(lazy) -> downloading <=> flood_wait/refreshing -> 终态墓碑。"""
     import collections
+    if getattr(sess, "retry_copies", False) is True:
+        return await _retry_copies(task, sess, deps)
     mon = sess.mon
     folder = pathlib.Path(task["folder"])
     planned_n = len(mon.entries)
@@ -354,30 +421,6 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     interrupted = [item for item in task["items"]
                    if item.get("interpolation") == "pending" and item.get("status") == "done"
                    ] if automatic else []
-
-    async def create_copy(item):
-        if not item or item.get("status") != "done" or item.get("interpolation") != "pending":
-            return
-        from tvd_item_media import scheduled_copy
-        name = item["name"]
-        reserved = {str(i.get("name", "")).casefold() for i in task["items"]}
-        job = asyncio.create_task(asyncio.to_thread(
-            scheduled_copy, folder, name, reserved, sess.abort))
-        try:
-            await asyncio.shield(job)
-        except asyncio.CancelledError:
-            sess.abort.set()
-            # Wait for the writer to relinquish the source and report any
-            # already-published result before releasing the task.
-            await asyncio.shield(job)
-            raise
-        finally:
-            if (job.done() and not job.cancelled() and job.exception() is None
-                    and item.get("status") == "done" and item.get("name") == name
-                    and any(i is item for i in task["items"])):
-                item["interpolation"] = job.result()
-                if deps.save_task(task, force=True) is False:
-                    sess.fatal_error = sess.fatal_error or "无法保存补帧结果，请检查磁盘空间和写入权限"
 
     async def worker(it):
         key = deps.record_key(it)
@@ -536,7 +579,7 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
                     sess.note_item_success()
                 persisted = persist(key, PERSIST_STATUS[r])
                 if persisted and r == "ok" and automatic:
-                    await create_copy(deps.find_item(task, key))
+                    await _create_copy(task, sess, deps.find_item(task, key), deps)
                 await mon.finish(key, FINAL_LABEL[r])
             else:
                 if info is None:
@@ -623,7 +666,7 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         for item in interrupted:
             if sess.abort.is_set() or sess.fatal_error:
                 break
-            await create_copy(item)
+            await _create_copy(task, sess, item, deps)
     finally:
         heartbeat.cancel()
         # T25：让路巡检随 run 收尾取消（退出前打 loop=exit 生命周期行）；
@@ -645,7 +688,9 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             display.cancel()
 
     # ---- i. 收尾判定 + 终态墓碑 ----
-    if sess.abort.is_set():
+    if getattr(sess, "copy_save_failed", False) is True:
+        status, detail = "error", sess.fatal_error
+    elif sess.abort.is_set():
         status, detail = "aborted", "未完成视频可随时继续"
     elif sess.fatal_error:
         status, detail = "error", sess.fatal_error
