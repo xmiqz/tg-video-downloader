@@ -465,6 +465,7 @@ function edRenderBulk() {
   const n = state.selected.size;
   const clear = document.getElementById("ed2-bulk-count");
   clear.textContent = edTr("已选 {0}", n);
+  if (clear.dataset) clear.dataset.count = String(n);
   clear.title = edTr("清空");
   clear.ariaLabel = clear.title + " · " + clear.textContent;
   clear.onclick = () => edSelectAll(false);
@@ -707,29 +708,39 @@ function rnEff(k, ti) {
   return (((k in rnState.edits) ? rnState.edits[k] : (ti && ti.rename) || "")).trim();
 }
 
+function edRenameStatus(ti, on, eff) {
+  const downloaded = ti.status === "done" || ti.status === "exists";
+  const saved = downloaded ? ti.orig_name && ti.orig_name !== ti.name : ti.rename_saved === true;
+  if (on && eff && eff !== ti.name) return edTr("待应用");
+  return saved ? edTr(downloaded ? "已改名" : "已登记") : edTr("保留原名");
+}
+
+function edUpdateRenameStatus(row, ti, on, eff) {
+  const label = row && row.querySelector(".rn-state");
+  if (label && ti) label.textContent = edRenameStatus(ti, on, eff);
+}
+
 function edRenameRender() {
   const box = document.getElementById("ed2-rn-rows");
   if (!box) return;
   const rows = state.items || [];
-  box.innerHTML = rows.length ? rows.map((ti) => {
+  box.innerHTML = rows.length ? rows.map((ti, index) => {
     const k = keyOf(ti);
     const eff = rnEff(k, ti);
     const on = !rnState.off.has(k) && eff !== "";
-    // T64b 两态：文件已落盘=已改名（已下载）；否则=已登记（未下载）
     const stDone = ti.status === "done" || ti.status === "exists";
-    const saved = stDone ? Boolean(ti.orig_name && ti.orig_name !== ti.name) : ti.rename_saved === true;
-    const stText = on && eff !== ti.name && !saved ? edTr("待应用") :
-      saved ? (stDone ? edTr("已改名") : edTr("已登记")) : edTr("保留原名");
+    const stText = edRenameStatus(ti, on, eff);
+    const id = "rn-choice-" + index;
     return `<div class="rn-row">
-      <input type="checkbox" class="rn-check" data-k="${esc(k)}"${on ? " checked" : ""}
+      <input type="checkbox" class="rn-check" id="${id}" data-index="${index}" data-k="${esc(k)}"${on ? " checked" : ""}
         title="${esc(edTr("是否重命名（取消勾选=使用并展示原文件名）"))}"
         onchange="edRenameRowToggle('${esc(k)}', this)">
-      <span class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</span>
+      <label for="${id}" class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</label>
       <span class="rn-arrow">→</span>
       <input class="rn-input" aria-label="${esc(edTr("新文件名"))}" data-k="${esc(k)}"
         value="${esc(on ? eff : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
         oninput="edRenameInput('${esc(k)}', this)">
-      <span class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</span>
+      <label for="${id}" class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</label>
     </div>`;
   }).join("") : `<div class="rn-empty">${esc(edTr("没有可处理的条目"))}</div>`;
 }
@@ -738,6 +749,7 @@ function edRenameRowToggle(k, el) {
   const ti = (state.items || []).find((it) => keyOf(it) === k);
   const row = el.closest(".rn-row");
   const inp = row && row.querySelector(".rn-input");
+  edUpdateRenameStatus(row, ti, el.checked, rnEff(k, ti));
   if (el.checked) {
     rnState.off.delete(k);
     if (inp) {
@@ -758,6 +770,10 @@ function edRenameInput(k, el) {
   // 手工输入即视为启用重命名
   const row = el.closest(".rn-row");
   const cb = row && row.querySelector(".rn-check");
+  if (cb) {
+    const item = state.items[Number(cb.dataset.index)];
+    if (item && keyOf(item) === k) edUpdateRenameStatus(row, item, true, el.value.trim());
+  }
   if (el.value.trim() && cb && !cb.checked) {
     cb.checked = true;
     rnState.off.delete(k);
