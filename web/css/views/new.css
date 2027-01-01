@@ -1338,3 +1338,78 @@
   .nw-picker .nw-list .nw-row { min-height: 60px; row-gap: 0; padding-block: 1px; }
   .nw-picker .nw-list .nw-row .nw-meta-snippet { flex: 1 1 0; min-width: 0; }
 }
+
+/* 手机以整行作为选择目标，封面和各项操作独立。只在选中时显示状态标志。 */
+.nw-picker .nw-rename-choice { display: contents; }
+@media (max-width: 767px) {
+  .nw-picker .nw-list .nw-row .nw-cbox { display: none; }
+  .nw-picker .nw-list .is-expanded > .nw-row + .nw-row .nw-cover-slot {
+    padding-inline-start: 0;
+  }
+  .nw-picker .nw-list .nw-row.is-sel {
+    box-shadow: inset 3px 0 var(--nwp-accent);
+  }
+  .nw-picker .nw-row.is-sel .nw-name::before {
+    content: "✓";
+    display: inline-grid;
+    place-items: center;
+    margin-inline-end: 4px;
+    width: 1.15em;
+    height: 1.15em;
+    border-radius: 50%;
+    color: var(--color-on-primary);
+    background: var(--color-primary-strong);
+    line-height: 1;
+    font-size: .9em;
+    vertical-align: middle;
+    pointer-events: none;
+  }
+  .nw-picker .nw-rename-choice,
+  .nw-picker .nw-naming-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    cursor: pointer;
+  }
+  .nw-picker .nw-rename-choice { grid-column: 1 / -1; justify-self: start; }
+  #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle) {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    display: inline-grid;
+    align-items: center;
+    place-content: stretch;
+    justify-items: start;
+    width: 32px;
+    height: 19px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 2px;
+    border: 0;
+    border-radius: 100px;
+    background: color-mix(in srgb, var(--nwp-ink) 38%, transparent);
+  }
+  #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle)::before {
+    content: "";
+    transform: none;
+    border: 0;
+    margin: 0;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--color-on-primary);
+  }
+  #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle):checked {
+    background: var(--color-primary-strong);
+  }
+  #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle):checked::before { justify-self: end; }
+  #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle):focus-visible {
+    outline: 2px solid var(--nwp-accent);
+    outline-offset: 2px;
+  }
+  @media (forced-colors: active) {
+    #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle) { outline: 1px solid ButtonText; }
+    #sh-root .nw-picker :is(.nw-rn-check, .nw-rn-toggle)::before { background: ButtonText; }
+  }
+}
