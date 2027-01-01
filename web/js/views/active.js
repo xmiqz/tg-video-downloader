@@ -168,9 +168,16 @@ function buildSpeedHistory(reading) {
   let samples = [], latest = null, current = null;
   const mini = speedPlot(true), chart = speedPlot(false);
   const heading = el("strong"), empty = el("span",{class:"ac-speed-empty"});
+  const ceiling = el("span");
+  const graphArea = el("div", {class:"ac-speed-graph"}, [
+    el("div", {class:"ac-speed-scale"}, [ceiling, el("span", {text:"0"})]),
+    chart.svg,
+    el("div", {class:"ac-speed-times"}, ["−30 s", "−15 s", "0 s"].map(
+      text => el("span", {text}))),
+  ]);
   const metrics = el("div",{class:"ac-speed-metrics"});
   const panel = el("section",{id:"ac-speed-details",class:"ac-speed-details",hidden:true},
-    [heading, empty, chart.svg, metrics]);
+    [heading, empty, graphArea, metrics]);
   const button = el("button",{type:"button",class:"ac-stage-speed ac-speed-toggle",
     "aria-controls":panel.id,"aria-expanded":"false",onclick() {
       panel.hidden = !panel.hidden;
@@ -191,6 +198,9 @@ function buildSpeedHistory(reading) {
     empty.hidden = enough;
     empty.textContent = noData;
     if (panel.hidden || !latest) return;
+    // The SVG path scales to its rolling peak. Keep the labels in HTML so
+    // resizing the chart never stretches the numbers.
+    ceiling.textContent = enough && graph.peak > 0 ? humanSpeed(graph.peak) : "—";
     const speed = n => n == null ? "—" : humanSpeed(n);
     const pairs = [
       ["当前速度",speed(current)], ["近 5 秒平均",speed(graph.short)],

@@ -2240,7 +2240,8 @@ function buildRow(it) {
   // 详情钮始终保留（不随命名档位消失）
   const rnWrap = el("div", { class: "nw-rename" });
   if (isRenameOn(nameMode)) {
-    rnWrap.append(rnCheck, stateTag, rnInput);
+    const choice = el("label", { class: "nw-rename-choice" }, [rnCheck, stateTag]);
+    rnWrap.append(choice, rnInput);
   }
   const sub = el("div", { class: "nw-sub" });
   const meta = [
@@ -2278,7 +2279,10 @@ function buildRow(it) {
     "aria-checked": on ? "true" : "false",
     "aria-label": String(it.name || ""),
     tabindex: "0",
-    onclick: function () { toggleVideo(k); },
+    onclick: function (e) {
+      if (e.target.closest(".nw-cover-slot, .nw-rename, .nw-det, button, input, a, label")) return;
+      toggleVideo(k);
+    },
     onkeydown: function (e) {
       if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); toggleVideo(k); }
     },

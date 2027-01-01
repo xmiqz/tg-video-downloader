@@ -1,6 +1,7 @@
 """Media file naming and task directory movement, independent of the application."""
 import os
 import pathlib
+import stat
 import tempfile
 import time
 
@@ -231,6 +232,18 @@ def copy_file_chunked(src, dst_tmp, on_bytes, *, chunk_size):
     return got
 
 
+def _move_identity(path):
+    info = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or taskport.is_reparse_point(path):
+        raise OSError("文件类型已变化，已停止移动")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _require_move_identity(path, expected):
+    if _move_identity(path) != expected:
+        raise OSError("移动期间文件已变化，已保留源文件，请核对后重试")
+
+
 def _move_same_volume(src, dst):
     """Allow a Windows reader to release a sharing lock without resubmitting the job."""
     if os.name != "nt":
@@ -240,11 +253,7 @@ def _move_same_volume(src, dst):
         os.unlink(src)
         return
 
-    def identity():
-        info = os.stat(src, follow_symlinks=False)
-        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
-
-    original = identity()
+    original = _move_identity(src)
     for delay in (0.05, 0.1, 0.2, 0.4, 0.8):
         try:
             os.rename(src, dst)
@@ -253,7 +262,7 @@ def _move_same_volume(src, dst):
             if getattr(exc, "winerror", None) != 32:
                 raise
             time.sleep(delay)
-            if identity() != original:
+            if _move_identity(src) != original:
                 raise
     # On Windows rename refuses to replace a destination created during the wait.
     os.rename(src, dst)
@@ -390,7 +399,11 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                     # 上次拷贝已完成但漏删 src：删 src 即完成，计入 moved
                     if os.path.samefile(old, new_path):
                         raise OSError("源目录和目标目录相同，已停止移动")
+                    original = _move_identity(ent["src"])
+                    existing = _move_identity(ent["dst"])
                     _verify_existing_copy(ent["src"], ent["dst"])
+                    _require_move_identity(ent["dst"], existing)
+                    _require_move_identity(ent["src"], original)
                     os.remove(ent["src"])
                     moved.append(fn)
                 else:                                      # move
@@ -400,6 +413,7 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                     if same_volume:
                         _move_same_volume(ent["src"], ent["dst"])
                     else:
+                        original = _move_identity(ent["src"])
                         fd, tmp = tempfile.mkstemp(dir=new_path, suffix=".t50tmp")
                         try:
                             os.close(fd)
@@ -408,6 +422,10 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                                 ent["src"], tmp,
                                 lambda got, _b=base, _d=done, _nm=disp:
                                     _emit(_d, n, _b + got, total_bytes, _nm))
+                            copied = _move_identity(tmp)
+                            if copied[2] != original[2]:
+                                raise OSError("副本大小与源文件不符，已保留源文件")
+                            _require_move_identity(ent["src"], original)
                             _move_same_volume(tmp, ent["dst"])
                         except Exception:
                             try:
@@ -415,6 +433,10 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
                             except OSError:
                                 pass
                             raise
+                        # Publication may have waited on a Windows sharing lock.
+                        # Recheck both paths before removing the original.
+                        _require_move_identity(ent["dst"], copied)
+                        _require_move_identity(ent["src"], original)
                         os.remove(ent["src"])
                     moved.append(fn)
             except Exception as e:
