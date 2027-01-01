@@ -829,7 +829,7 @@ nav { flex: 1; display: flex; flex-direction: column; gap: 5px; }
   align-items: center;
   gap: 8px;
 }
-.ed-folder-roots { flex-wrap: wrap; }
+.ed-folder-roots { flex-wrap: wrap; max-height: 20vh; overflow-y: auto; }
 .ed-folder-roots .btn { max-width: 100%; }
 .ed-folder-location input {
   flex: 1;

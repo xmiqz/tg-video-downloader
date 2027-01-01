@@ -2679,7 +2679,7 @@ class Api:
             lock.release()
 
     def browse_folders(self, path=""):
-        """List server directories without escaping the configured roots.
+        """List desktop folders or stay within the configured server roots.
 
         The browser cannot use a native folder dialog, so the editor needs a
         small server-side picker. Symlinked directories are deliberately not
@@ -2694,17 +2694,30 @@ class Api:
                 continue
             if root.is_dir():
                 roots.append(root)
+        desktop = self.runtime_mode == "desktop"
+        if desktop:
+            # Enumerate drive letters without probing removable or offline volumes.
+            if os.name == "nt":
+                mask = ctypes.windll.kernel32.GetLogicalDrives()
+                roots.extend(pathlib.Path(f"{chr(65 + i)}:/") for i in range(26) if mask & (1 << i))
+            else:
+                roots.append(pathlib.Path("/"))
+        shortcuts = [{"name": root.name or str(root), "path": str(root)}
+                     for root in dict.fromkeys(roots)]
         if not roots:
             return {"ok": False, "error": "没有可浏览的目录根"}
 
         raw = str(path or "").strip()
         if not raw:
             raw = str(core.get_download_root(self.cfg))
-        current, error = self._resolve_runtime_folder(raw)
+        try:
+            current, error = self._resolve_runtime_folder(raw)
+        except (OSError, ValueError, RuntimeError):
+            return {"ok": False, "roots": shortcuts, "error": "目录不可读取"}
         if error:
-            return {"ok": False, "error": error}
+            return {"ok": False, "roots": shortcuts, "error": error}
         if not current.is_dir():
-            return {"ok": False, "error": f"目录不存在：{current}"}
+            return {"ok": False, "roots": shortcuts, "error": f"目录不存在：{current}"}
 
         dirs = []
         try:
@@ -2725,26 +2738,29 @@ class Api:
                     })
         except OSError as exc:
             return {
-                "ok": False,
+                "ok": False, "roots": shortcuts,
                 "error": f"目录不可读取：{type(exc).__name__}: {exc}",
             }
         dirs.sort(key=lambda item: item["name"].casefold())
 
         parent = ""
-        for root in roots:
-            if current == root:
-                break
-            try:
-                current.relative_to(root)
+        if desktop:
+            if current.parent != current:
                 parent = str(current.parent)
-                break
-            except ValueError:
-                continue
+        else:
+            for root in roots:
+                if current == root:
+                    break
+                try:
+                    current.relative_to(root)
+                    parent = str(current.parent)
+                    break
+                except ValueError:
+                    continue
 
         return {
             "ok": True,
-            "roots": [{"name": root.name or str(root), "path": str(root)}
-                      for root in roots],
+            "roots": shortcuts,
             "path": str(current),
             "parent": parent,
             "dirs": dirs,

@@ -212,13 +212,19 @@ async function edLoad() {
   if (_edNeedEnrich()) _edRefetchStart();
 }
 
+// A standalone WebView2 editor shares the in-app picker with browsers.
+// Its token alone cannot distinguish a desktop from a remote server.
+function edUsesFolderPicker() {
+  return !!window.chrome?.webview || edFolderIsHeadless();
+}
+
 function edFolderIsHeadless() {
   return String(window.__TVG_HOST_MODE || "") === "headless";
 }
 
 async function edApplyHostMode() {
   let mode = window.__TVG_HOST_MODE;
-  if (mode !== "headless" && mode !== "desktop") {
+  if (window.chrome?.webview || (mode !== "headless" && mode !== "desktop")) {
     try {
       const st = await api().get_settings();
       mode = st && st.mode;
@@ -229,11 +235,15 @@ async function edApplyHostMode() {
   const browse = document.getElementById("ed2-folder-browse");
   if (!input) return;
   const headless = mode === "headless";
-  input.readOnly = !headless;
+  input.readOnly = !edUsesFolderPicker();
   if (browse) browse.hidden = false;
   input.title = headless ? edTr("可输入服务器路径，或使用浏览按钮选择目录") : "";
   if (headless) input.placeholder = edTr("输入或浏览服务器目录");
-  else input.removeAttribute("placeholder");
+  else if (edUsesFolderPicker()) {
+    input.title = input.placeholder = edTr("输入或浏览本机目录");
+    const hint = document.querySelector("#ed2-folder-modal .modal-sub");
+    if (hint) hint.textContent = edTr("请选择可写的本机目录。");
+  } else input.removeAttribute("placeholder");
 }
 
 // ---------- 补全回捞（P1-7：单飞收敛式轮询）----------
@@ -724,7 +734,7 @@ async function edRenameRestore(btn) {
 function edChooseFolder() {
   const btn = document.querySelector(".path-row .glass-btn");
   if (_edChoosing) return;                 // JS 锁兜底（disabled 之外）
-  if (edFolderIsHeadless()) {
+  if (edUsesFolderPicker()) {
     edOpenFolderPicker();
     return;
   }
@@ -831,6 +841,12 @@ function edFolderStatus(text, state) {
   else delete node.dataset.state;
 }
 
+function edShowCurrentFolder(input, path) {
+  input.value = input.title = path || "";
+  // Keep the selected leaf visible without changing the copyable path.
+  input.scrollLeft = input.scrollWidth;
+}
+
 function edRenderFolderFailure(message, attemptedPath) {
   const list = document.getElementById("ed2-folder-list");
   const current = document.getElementById("ed2-folder-current");
@@ -840,7 +856,7 @@ function edRenderFolderFailure(message, attemptedPath) {
   _edFolderWritable = false;
   edSetFolderConfirm(false, edTr("目录读取失败，不能选择"));
   edFolderStatus(message, "error");
-  if (current) current.value = attemptedPath || "";
+  if (current) edShowCurrentFolder(current, attemptedPath);
   if (up) up.disabled = true;
   if (!list) return;
   list.textContent = "";
@@ -850,15 +866,9 @@ function edRenderFolderFailure(message, attemptedPath) {
   list.appendChild(empty);
 }
 
-function edRenderFolderBrowser(r) {
-  const roots = document.getElementById("ed2-folder-roots");
-  const list = document.getElementById("ed2-folder-list");
-  const current = document.getElementById("ed2-folder-current");
-  const up = document.getElementById("ed2-folder-up");
-  if (!roots || !list || !current || !up) return;
-
+function edRenderFolderRoots(roots, entries) {
   roots.textContent = "";
-  (r.roots || []).forEach(function (root) {
+  entries.forEach(function (root) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "btn glass-btn sm";
@@ -867,8 +877,17 @@ function edRenderFolderBrowser(r) {
     b.addEventListener("click", function () { edBrowseFolder(root.path); });
     roots.appendChild(b);
   });
+}
 
-  current.value = r.path || "";
+function edRenderFolderBrowser(r) {
+  const roots = document.getElementById("ed2-folder-roots");
+  const list = document.getElementById("ed2-folder-list");
+  const current = document.getElementById("ed2-folder-current");
+  const up = document.getElementById("ed2-folder-up");
+  if (!roots || !list || !current || !up) return;
+
+  edRenderFolderRoots(roots, r.roots || []);
+  edShowCurrentFolder(current, r.path);
   up.disabled = !r.parent || _edFolderBusy;
   list.textContent = "";
   const dirs = Array.isArray(r.dirs) ? r.dirs : [];
@@ -928,6 +947,8 @@ async function edBrowseFolder(path) {
     const r = await api().browse_folders(path || "");
     if (requestGen !== _edFolderRequestGen) return;
     if (!r || !r.ok) {
+      const roots = document.getElementById("ed2-folder-roots");
+      if (roots && Array.isArray(r?.roots)) edRenderFolderRoots(roots, r.roots);
       edRenderFolderFailure(
         edTr("读取目录失败：") + ((r && r.error) || edTr("未知错误")),
         path

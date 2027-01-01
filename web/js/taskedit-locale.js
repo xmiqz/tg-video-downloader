@@ -269,6 +269,14 @@
     "Enter a server path or use Browse to choose a folder",
     "サーバーのパスを入力するか「参照」で選択してください"
   ],
+  "输入或浏览本机目录": [
+    "Enter or browse for a local folder",
+    "ローカルフォルダーを入力または参照"
+  ],
+  "请选择可写的本机目录。": [
+    "Choose a local folder you can write to.",
+    "書き込み可能なローカルフォルダーを選択してください。"
+  ],
   "输入或浏览服务器目录": [
     "Enter or browse the server directory",
     "サーバーのフォルダーを入力または選択"
