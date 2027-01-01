@@ -609,6 +609,12 @@ html.liquid .ev-move-mask {
 .sh-bar-fab.is-active { box-shadow: var(--btn-primary-shadow), 0 0 0 3px var(--color-primary-soft); }
 
 /* 材质层：半透明渐变 + backdrop 模糊 + 细描边 + 顶部高光（参考图语汇） */
+.sh-bar-lens-content {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
 .sh-bar-mat {
   position: absolute;
   inset: 0;

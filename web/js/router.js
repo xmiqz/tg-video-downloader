@@ -570,7 +570,7 @@ function buildShellDom() {
     "</div></main>" +
     // 手机悬浮液态玻璃底栏（<640）
     '<nav class="sh-bottombar" aria-label="底部导航" data-i18n-aria="bottomNav">' +
-    '<div class="sh-bar-mat" aria-hidden="true"></div>' +
+    '<div class="sh-bar-lens-content" aria-hidden="true"></div>' +
     '<div class="sh-bar-thumb" aria-hidden="true"></div>' +
     barItems +
     "</nav>" +
@@ -907,16 +907,31 @@ export async function boot() {
   markStill(root, reducedMotion);  // reduced-motion：抑制弹簧滑行，终态保留
   const bottom = root.querySelector(".sh-bottombar");
   const destinations = bottom ? Array.from(bottom.querySelectorAll(".sh-bar-menu, [data-nav]")) : [];
+  const lensContent = bottom?.querySelector(".sh-bar-lens-content");
+  let detachBar = null;
   function refreshLens() {
-    if (!bottom) return;
+    if (!bottom || !lensContent) return;
     bottom.dataset.current = root.getAttribute("data-bar-page") || "";
-  }
-  if (bottom && !noFrost) {
-    bindLiquidTrack(bottom, destinations, {
-      bar: true,
-      selected: () => destinations.findIndex(b => b.dataset.nav === root.getAttribute("data-bar-page")),
-      activate: i => destinations[i].click(),
-    });
+    // Dispose pointer listeners and SVG filters synchronously on a form
+    // change, even when the host postpones ResizeObserver delivery.
+    if (detachBar && root.getAttribute("data-shell-form") !== "bar") {
+      detachBar();
+      detachBar = null;
+    }
+    if (root.getAttribute("data-shell-form") !== "bar") { lensContent.innerHTML = ""; return; }
+    if (lensContent.firstElementChild) return;
+    // The phone owns a single live backdrop. Never duplicate page text,
+    // buttons, IDs or the central action in the optical layer.
+    const material = doc.createElement("div");
+    material.className = "sh-bar-mat";
+    lensContent.append(material);
+    if (!noFrost) {
+      detachBar = bindLiquidTrack(bottom, destinations, {
+        bar: true,
+        selected: () => destinations.findIndex(b => b.dataset.nav === root.getAttribute("data-bar-page")),
+        activate: i => destinations[i].click(),
+      });
+    }
   }
 
   // —— One responsive sidebar; the phone bottom bar just acts as its opener ——
