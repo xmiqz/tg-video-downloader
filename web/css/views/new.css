@@ -174,6 +174,12 @@
   gap: 0 16px;                 /* 2.1 .form-grid gap:0 16px（style.css:525） */
   margin-top: 4px;             /* 2.1 .top-gap margin-top:4px（style.css:526） */
 }
+.nw-grid2 .nw-field { min-width: 0; }
+.nw-grid2 label { text-wrap: balance; }
+@media (max-width: 379.98px) {
+  .nw-grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+
 
 /* T52 任务选号行（2.1 .task-acct 系 逐值 style.css:1397-1405） */
 .nw-taskacct {
