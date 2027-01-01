@@ -314,6 +314,38 @@ def _session_cancel(store, expected_profile, state, cancelled, task_id):
     return requested
 
 
+class _ScanDelivery:
+    """Bind a validated scan to one task and recheck its source before use."""
+
+    def __init__(self, store, task, source_loader, deliver):
+        self.store = store
+        self.task = task
+        self.loader = source_loader
+        self.deliver = deliver
+        self.binding = self._identity(task)
+
+    @staticmethod
+    def _identity(task):
+        return (task["id"], task["folder"], task["channel"],
+                task["params"]["scan_task_id"], dict(task["smb_destination"]))
+
+    def check(self, task):
+        if task is not self.task or self.binding != self._identity(task):
+            raise ValueError("scan_destination_not_allowed")
+        validate_scan_origin(self.store, task, self.loader)
+
+    def __call__(self, *args, **kwargs):
+        self.check(self.task)
+        return self.deliver(*args, **kwargs)
+
+
+def check_scan_delivery(task, delivery):
+    if _scan_origin(task) or isinstance(delivery, _ScanDelivery):
+        if not isinstance(delivery, _ScanDelivery):
+            raise ValueError("scan_destination_not_allowed")
+        delivery.check(task)
+
+
 def resolve_delivery(store, task, *, source_loader=None):
     """Return a per-item delivery callback, or None for a trusted local task.
 
@@ -380,6 +412,8 @@ def resolve_delivery(store, task, *, source_loader=None):
             require_unattempted_publish(source)
         return delivered
 
+    if _scan_origin(task):
+        return _ScanDelivery(store, task, source_loader, deliver_verified)
     return deliver_verified
 
 

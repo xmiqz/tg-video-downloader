@@ -3569,15 +3569,8 @@ async def run_download_session(client, task, sess, *, gui=None,
         if task.get("smb_destination") is not None:
             if getattr(sess, "task", None) is not task:
                 raise ValueError("session/task mismatch")
-            from tvd_smb_task_delivery import is_local_folder
-            params = task.get("params")
-            if (any(key in task for key in (
-                    "scan_token", "scan_task_id", "scan_group_info"))
-                    or (isinstance(params, dict)
-                        and any(key in params for key in (
-                            "scan_token", "scan_task_id", "scan_base_title",
-                            "scan_date")))):
-                raise ValueError("scan_destination_not_allowed")
+            from tvd_smb_task_delivery import check_scan_delivery, is_local_folder
+            check_scan_delivery(task, getattr(sess, "smb_delivery", None))
             folder = pathlib.Path(task["folder"]).expanduser()
             resolved = folder.resolve()
             if (not folder.is_absolute() or resolved.name != task_id

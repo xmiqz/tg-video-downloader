@@ -824,6 +824,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                         *, deps, agent=None):
     if acct_pref is not None and acct_pref not in ("auto", "main", "alt1"):
         return {"ok": False, "error": "Invalid account preference."}
+    preview_filters = {}
     dedup_records = None
     if dedup is not None:
         # New UI contract: snapshot one explicit job only. No fallback to the
@@ -840,6 +841,7 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
                 snapshot["items"] = [dict(item) if type(item) is dict else item
                                      for item in state.get("items") or ()]
                 snapshot["params"] = dict(state.get("params") or {})
+                preview_filters = snapshot["params"]
             dedup_records = verify_selection(
                 dedup, job_id=job_id, channel=channel, scan=scan, keys=keys,
                 pool=pool, state=snapshot)
@@ -921,6 +923,8 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
             with deps.preview_lock:
                 pool_map = dict(deps.search_previews.get(job_id) or {})
                 event_state = (getattr(deps,"search_event_state",None) or {}).get(job_id)
+                if isinstance(event_state, dict) and isinstance(event_state.get("params"), dict):
+                    preview_filters = dict(event_state["params"])
             if not pool_map or type(event_state) is not dict or event_state.get("channel") != channel:
                 return {"ok":False,"error":"Preview selection unavailable."}
         else:
@@ -1050,6 +1054,13 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
         "query": str(query or ""),
         "name_wide": str(name_wide or ""),
     }
+    # Keep only reusable criteria from this job's snapshot. A new library
+    # must never inherit scan authority, a destination, or a date watermark.
+    if not scan:
+        for key in ("mode", "scope", "sort", "limit", "min_mb", "max_mb",
+                    "deep_scan", "min_duration", "max_duration"):
+            if type(preview_filters.get(key)) in (str, int, float, bool):
+                task_params[key] = preview_filters[key]
     if scan:
         params_in.pop("scan_token", None)
         for key in deps.scan_param_whitelist():
