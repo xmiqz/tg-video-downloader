@@ -15,6 +15,22 @@ def text(message, *args):
 
 # Chinese source text → English, Japanese. Keep numbered arguments in sync.
 _MESSAGES = {
+    "\n本次处理 {0} 个；保存目录：{1}": ("\nItems: {0} | Destination: {1}", "\n対象：{0} 件｜保存先：{1}"),
+    "!! 磁盘空间不足：需要约 {0}，仅剩 {1}": ("!! Not enough disk space. About {0} required, only {1} free.", "!! ディスク容量不足。約 {0} 必要ですが、空きは {1} です。"),
+    "仍要开始下载吗？（y=继续，其他=取消）：": ("Start anyway? Enter y to continue or any other key to cancel: ", "続行しますか？（y で続行、それ以外でキャンセル）："),
+    "已取消": ("Cancelled", "キャンセルしました"),
+    "未完成视频可随时继续": ("You can resume unfinished downloads at any time", "未完了のダウンロードはいつでも再開できます"),
+    "网络断开，等待自动恢复": ("Offline. Waiting to reconnect", "接続が切れました。自動再接続を待っています"),
+    "引用已刷新": ("File reference refreshed", "ファイル参照を更新しました"),
+    "没有可下载条目": ("No items to download", "ダウンロード対象がありません"),
+    "核对原视频": ("Checking original videos", "元の動画を確認中"),
+    "需要约 {0}，剩余 {1}": ("About {0} required, {1} free", "必要容量は約 {0}、空き容量は {1}"),
+    "重置 {0} 条，补登 {1} 条，清理分片工件 {2} 个": ("Reset {0}, recovered {1}, cleaned up {2} partial files", "リセット {0} 件、復元 {1} 件、分割ファイルの整理 {2} 件"),
+    "已取 {0}/{1} 条": ("Fetched {0}/{1}", "{0}/{1} 件取得済み"),
+    "已取 {0} 条，开始下载": ("Fetched {0} items. Starting download", "{0} 件を取得し、ダウンロードを開始します"),
+    "等待服务器 {0}s": ("Waiting for server {0}s", "サーバーの応答待ち {0} 秒"),
+    "已用 {0}s": ("Elapsed {0}s", "経過 {0} 秒"),
+    "补帧 {0}/{1}": ("Interpolating {0}/{1}", "フレーム補間 {0}/{1}"),
     "本次：新下载 {0} | 手动跳过 {1} | 已存在 {2} | 失败 {3}": (
         "This run: Downloaded {0} | Manually skipped {1} | Already present {2} | Failed {3}",
         "今回：新規ダウンロード {0} | 手動スキップ {1} | 既存 {2} | 失敗 {3}",

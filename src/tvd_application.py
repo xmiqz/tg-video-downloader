@@ -64,6 +64,7 @@ class ApplicationDependencies:
     tombstone_ttl: float
     requires_remote_delivery: bool = False
     scheduling_policy: Callable | None = None
+    terminal_text: Callable = str.format
 
 
 def active_states(*, deps) -> list[SessionSnapshot]:
@@ -305,7 +306,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     await mon.set_phase(
         "disk_check", f"需要约 {deps.human(need)}，剩余 {deps.human(free)}",
         index=0, total=planned_n)
-    print(f"\n本次处理 {planned_n} 个；保存目录：{folder}")
+    tr = deps.terminal_text if gui is None else str.format
+    print(tr("\n本次处理 {0} 个；保存目录：{1}", planned_n, folder))
     if need > free:
         if gui is not None:
             # GUI：不询问，直接终态失败（错误文案透传，不再静默 return）
@@ -313,9 +315,9 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             await deps.close_session(task["id"], "error", err)
             print(f"[GUI] 下载结束：error 磁盘空间不足 aborted=False")
             return {"status": "error", "error": err, "counters": counters}
-        print(f"!! 磁盘空间不足：需要约 {deps.human(need)}，仅剩 {deps.human(free)}")
-        if input("仍要开始下载吗？（y=继续，其他=取消）：").strip().lower() != "y":
-            print("已取消")
+        print(tr("!! 磁盘空间不足：需要约 {0}，仅剩 {1}", deps.human(need), deps.human(free)))
+        if input(tr("仍要开始下载吗？（y=继续，其他=取消）：")).strip().lower() != "y":
+            print(tr("已取消"))
             await deps.close_session(task["id"], "aborted", "已取消")
             return {"status": "aborted", "error": "", "counters": counters}
 

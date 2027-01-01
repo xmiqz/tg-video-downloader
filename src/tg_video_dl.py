@@ -3489,6 +3489,7 @@ def _application_dependencies(*, deliver_verified=None):
         schedule_queue=download_scheduler.schedule,
         translate_keys=download_ui.translate_keys,
         show_summary=download_ui.show_summary,
+        terminal_text=_tr,
         force_statuses=PERSIST_FORCE_STATUSES,
         terminal_phases=PHASE_TERMINAL,
         red=RED,
@@ -3619,7 +3620,33 @@ def _tui_phase(detail):
         seconds, count = wait.groups()
         note = (_tr("等待 {0}s（{1} 项）", seconds, count)
                 if count else _tr("等待 {0}s", seconds))
+    elif note:
+        note = " · ".join(_terminal_note(part) for part in note.split(" · "))
     return _tr(phase) + separator + note
+
+
+def _terminal_note(note):
+    """Translate known progress fields without formatting server or file text."""
+    for pattern, template in _TERMINAL_FIELDS:
+        match = pattern.fullmatch(note)
+        if match:
+            return _tr(template, *match.groups())
+    return _tr(note) if note in _TERMINAL_NOTES else note
+
+
+_TERMINAL_NOTES = frozenset({
+    "未完成视频可随时继续", "已取消", "网络断开，等待自动恢复", "引用已刷新",
+    "没有可下载条目", "核对原视频",
+})
+_TERMINAL_FIELDS = (
+    (re.compile(r"需要约 (\d+(?:\.\d+)? [MG]B)，剩余 (\d+(?:\.\d+)? [MG]B)"), "需要约 {0}，剩余 {1}"),
+    (re.compile(r"重置 (\d+) 条，补登 (\d+) 条，清理分片工件 (\d+) 个"), "重置 {0} 条，补登 {1} 条，清理分片工件 {2} 个"),
+    (re.compile(r"已取 (\d+)/(\d+) 条"), "已取 {0}/{1} 条"),
+    (re.compile(r"已取 (\d+) 条，开始下载"), "已取 {0} 条，开始下载"),
+    (re.compile(r"等待服务器 (\d+)s"), "等待服务器 {0}s"),
+    (re.compile(r"已用 (\d+)s"), "已用 {0}s"),
+    (re.compile(r"补帧 (\d+)/(\d+)"), "补帧 {0}/{1}"),
+)
 
 
 def _tui_phase_cb():
