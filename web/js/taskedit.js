@@ -807,66 +807,78 @@ async function _edRnReload(submitted) {
   edNotice(edTr("加载失败：") + edTr("请刷新后重试"));
 }
 
-let rnApplyBusy = false;
-async function edRenameApply(btn) {
-  const renames = [];
-  for (const ti of state.items || []) {
-    const k = keyOf(ti);
-    if (rnState.off.has(k)) continue;          // 取消勾选=保持原名
-    const name = rnEff(k, ti);
-    if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
-  }
-  if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
-  if (rnApplyBusy) return;
-  const submitted = edSubmittedDrafts(renames);
-  rnApplyBusy = true;
+// Apply and restore share a single mutation, including confirmation and readback.
+let rnMutationBusy = false;
+async function edRenameCommit(btn, commit) {
+  if (rnMutationBusy) return;
+  rnMutationBusy = true;
   const old = btn.textContent;
   btn.disabled = true;
-  btn.textContent = edTr("改名中…");
-  let r;
   try {
-    r = await api().edit_task(TASK_ID, { renames: renames });
-  } catch (e) {
-    btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-    return edNotice(edTr("改名失败：") + (e && e.message || e));
+    await commit();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+    rnMutationBusy = false;
   }
-  btn.disabled = false; btn.textContent = old; rnApplyBusy = false;
-  if (!r || !r.ok) return edNotice(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
-  await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
-    `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
-    ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
-  await _edRnReload(submitted);
 }
 
-let rnRestoreBusy = false;
-async function edRenameRestore(btn) {
-  const keys = [];
-  for (const ti of state.items || []) {
-    const k = keyOf(ti);
-    const eff = rnEff(k, ti);
-    if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
-  }
-  if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
-  if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
-  if (rnRestoreBusy) return;
-  const submitted = edSubmittedDrafts(keys);
-  rnRestoreBusy = true;
-  const old = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = edTr("还原中…");
-  let r;
-  try {
-    r = await api().edit_task(TASK_ID, { restore: keys });
-  } catch (e) {
-    btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-    return edNotice(edTr("还原命名失败：") + (e && e.message || e));
-  }
-  btn.disabled = false; btn.textContent = old; rnRestoreBusy = false;
-  if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
-  await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
-    (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
-    ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
-  await _edRnReload(submitted);
+function edRenameApply(btn) {
+  return edRenameCommit(btn, async () => {
+
+    const renames = [];
+    for (const ti of state.items || []) {
+      const k = keyOf(ti);
+      if (rnState.off.has(k)) continue;          // 取消勾选=保持原名
+      const name = rnEff(k, ti);
+      if (name && name !== ti.name) renames.push(Object.assign(keyObj(k), { name: name }));
+    }
+    if (!renames.length) return edNotice(edTr("没有可应用的命名（勾选行并在「→」后填写新名）"));
+    const submitted = edSubmittedDrafts(renames);
+    btn.textContent = edTr("改名中…");
+    let r;
+    try {
+      r = await api().edit_task(TASK_ID, { renames: renames });
+    } catch (e) {
+      return edNotice(edTr("改名失败：") + (e && e.message || e));
+    }
+    if (!r || !r.ok) return edNotice(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
+    await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
+      `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
+      ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
+    // Aggregate warnings do not identify the failed rows. Keep uncertain drafts for retry.
+    const partial = r.skipped || r.errors?.length || r.warnings?.length;
+    await _edRnReload(partial ? new Map() : submitted);
+  });
+}
+
+function edRenameRestore(btn) {
+  return edRenameCommit(btn, async () => {
+
+    const keys = [];
+    for (const ti of state.items || []) {
+      const k = keyOf(ti);
+      const eff = rnEff(k, ti);
+      if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
+    }
+    if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
+    const submitted = edSubmittedDrafts(keys);
+    if (!await edConfirmAction(edTr("还原选中 {0} 条为原始命名？",keys.length))) return;
+    btn.textContent = edTr("还原中…");
+    let r;
+    try {
+      r = await api().edit_task(TASK_ID, { restore: keys });
+    } catch (e) {
+      return edNotice(edTr("还原命名失败：") + (e && e.message || e));
+    }
+    if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
+    await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
+      (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
+      ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));
+    // Aggregate warnings do not identify the failed rows. Keep uncertain drafts for retry.
+    const partial = r.skipped || r.errors?.length || r.warnings?.length;
+    await _edRnReload(partial ? new Map() : submitted);
+  });
 }
 
 function edChooseFolder() {
