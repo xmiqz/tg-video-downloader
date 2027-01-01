@@ -13,7 +13,7 @@ export function selectionForProjection(projection,selected) {
   const plan=projectSelection(projection,[...selected]);
   return {plan,statuses:new Map(plan.states.map(value=>[value.id,value]))};
 }
-export function buildDedupView(rows,state,selected,filtered=rows,locale="en") {
+export function buildDedupView(rows,state,selected,filtered=rows,locale="en",submitted=[]) {
   const projection=orderDedupProjection(rows,projectDedup(rows,state.options),
     {sort:state.sort,locale});
   const {plan,statuses}=selectionForProjection(projection,selected);
@@ -48,11 +48,21 @@ export function buildDedupView(rows,state,selected,filtered=rows,locale="en") {
       if(loose.length)resumeAuto.set(loose[0],loose);
     }
   }
-  return {projection,plan,groups,statuses,visibility,groupById,clusterById,indexByKey,groupByKey,manualChoices,resumeAuto};
+  // Submission order survives draft restoration. Only visible members can
+  // represent a submitted group. Resolve them once, not once per rendered row.
+  const lastSubmitted=new Map();
+  for(const key of submitted){
+    const group=groupByKey.get(key);
+    const index=indexByKey.get(key);
+    if(group && group.memberIndices.length>1 && visibility.has(rows[index])){
+      lastSubmitted.set(group.id,index);
+    }
+  }
+  return {projection,plan,groups,statuses,visibility,groupById,clusterById,indexByKey,groupByKey,manualChoices,resumeAuto,lastSubmitted};
 }
 export function groupDisplayRow(rows,view,g) {
   const chosen=view.statuses.get(g.id)?.chosenKey;
-  const i=chosen ? view.indexByKey.get(chosen) : undefined;
+  const i=chosen ? view.indexByKey.get(chosen) : view.lastSubmitted?.get(g.id);
   if(i!==undefined)return rows[i];
   return rows[g.memberIndices.find(i=>view.visibility.has(rows[i]))??g.first];
 }
