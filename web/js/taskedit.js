@@ -433,7 +433,7 @@ function edRenderBulk() {
   const clear = document.getElementById("ed2-bulk-count");
   clear.textContent = edTr("已选 {0}", n);
   clear.title = edTr("清空");
-  clear.setAttribute("aria-label", clear.title + " · " + clear.textContent);
+  clear.ariaLabel = clear.title + " · " + clear.textContent;
   clear.onclick = () => edSelectAll(false);
   bar.classList.toggle("hidden", n === 0);
 }
