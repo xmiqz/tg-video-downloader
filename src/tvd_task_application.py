@@ -524,6 +524,12 @@ def scan_content_key(item):
     return None
 
 
+def can_retry_copy(item):
+    return (item.get("status") == "done" and
+            item.get("interpolation") in ("pending", "cancelled", "failed", "conflict",
+                                          "changed", "unavailable", "limit", "unsupported"))
+
+
 def save_interpolation_option(t, fields, save_task):
     """Commit only after the editor has accepted the destination."""
     if "interpolate_downloads" not in fields:

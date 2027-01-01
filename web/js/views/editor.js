@@ -1,3 +1,4 @@
+import { renderCopies, retryCopies } from "../copy-retry.js";
 import { actionToastText } from "./action-toast-locale.js";
 // views/editor.js — T16 任务编辑器（应用内全屏路由 task/:id/edit）。
 // 所有权恰两文件（+ web/css/views/editor.css）。行为基线=旧壳
@@ -269,6 +270,10 @@ function buildDom() {
   });
   const interpolate = el("input", { type: "checkbox" });
   const copyCount = el("span", {});
+  const retryCopy = el("button", {
+    class: "u-btn u-btn--ghost", type: "button", hidden: true,
+    onclick: () => retryCopies(retryCopy, copyCount, state.taskId, window.pywebview.api, local, toast),
+  });
   const parallelInput = el("input", {
     class: "ev-parallel-input", type: "number", min: "1", max: "8",
     "aria-label": local("并发"), id: "ev-parallel",
@@ -310,7 +315,7 @@ function buildDom() {
       el("label", { class: "ev-check-line" }, [
         interpolate, el("span", { text: local("下载后生成补帧副本（保留原件）") }),
       ]),
-      copyCount, btnAppendScan, btnSave,
+      copyCount, retryCopy, btnAppendScan, btnSave,
     ]),
   ]);
 
@@ -401,7 +406,7 @@ function buildDom() {
     metaCreated: metaCreated,
     folderInput: folderInput,
     btnBrowse: btnBrowse,
-    interpolate, copyCount, parallelInput: parallelInput,
+    interpolate, copyCount, retryCopy, parallelInput: parallelInput,
     moveCheck: moveCheck,
     btnSave: btnSave,
     qInput: qInput,
@@ -486,8 +491,9 @@ function fillTask() {
   refs.folderInput.value = t.folder || "";
   refs.interpolate.checked = refs.interpolate.defaultChecked = t.interpolate_downloads === true;
   refs.interpolate.disabled = t.interpolation_local !== true;
-  refs.copyCount.textContent = t.interpolation_ready || t.interpolation_incomplete
-    ? local("补帧副本（成功 / 未完成）") + " " + t.interpolation_ready + " / " + t.interpolation_incomplete : "";
+  renderCopies(refs.retryCopy, refs.copyCount, t, local);
+  if (t.interpolation_job) retryCopies(refs.retryCopy, refs.copyCount,
+    state.taskId, window.pywebview.api, local, toast, t.interpolation_job);
   refs.parallelInput.value = t.parallel || 1;
   if (evXianApi) evXianApi.setState(xianStateFromItems(state.items));
   // move 勾选不回填（基线 edLoad 不设 #ed2-move，editor.js:61-91）

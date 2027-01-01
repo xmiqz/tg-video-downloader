@@ -83,6 +83,7 @@ class JobDependencies:
     validate_custom_folder: Callable | None = None
     runtime_mode: str = ""
     ensure_smb_folder: Callable | None = None
+    close_unstarted: Callable | None = None
 
 
 _SMB_DESTINATION_ERROR = "Selected SMB destination is unavailable."
@@ -557,7 +558,8 @@ def dl_worker(job_id, cancel_event, task_id, task, sess, lazy_statuses, *, deps)
                      phase_detail=detail, error=err)
     with deps.dl_lock:
         deps.dl_jobs.pop(job_id, None)
-        deps.dl_tasks.pop(task_id, None)
+        if deps.dl_tasks.get(task_id) == job_id:
+            deps.dl_tasks.pop(task_id, None)
 
 
 def start_dl_cancel_watcher(job_id, cancel_event, task_id, *, deps):
@@ -567,12 +569,14 @@ def start_dl_cancel_watcher(job_id, cancel_event, task_id, *, deps):
     def _watch():
         while True:
             cancel_event.wait(0.5)
-            if job_id not in deps.dl_jobs:
-                return
-            if cancel_event.is_set():
-                sess = deps.get_active_session(task_id)
-                if sess is not None:
-                    sess.request_abort()
+            with deps.dl_lock:
+                if deps.dl_tasks.get(task_id) != job_id:
+                    return
+                if cancel_event.is_set():
+                    sess = deps.get_active_session(task_id)
+                    if sess is not None:
+                        sess.request_abort()
+                    return
 
     threading.Thread(target=_watch, daemon=True,
                      name="dl-cancel-" + job_id).start()
@@ -1222,6 +1226,46 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         _preflight_smb_task(t, deps)
     except (OSError, ValueError, TypeError, ImportError) as exc:
         return {"ok": False, "error": _smb_preflight_error(exc)}
+    return _launch_resume(task_id, t, planned, parallel, statuses, n, deps)
+
+
+def retry_copies(task_id, *, deps):
+    # Reserve the task before reading it. A concurrent append must never
+    # publish a new watermark into a snapshot the retry is about to replace.
+    guard = object()
+    with deps.scan_lock:
+        if task_id in deps.scan_tasks:
+            return {"ok": False, "busy": True, "error": "任务正在运行，请稍后重试"}
+        deps.scan_tasks[task_id] = guard
+    try:
+        return _retry_local_copies(task_id, deps)
+    finally:
+        with deps.scan_lock:
+            if deps.scan_tasks.get(task_id) is guard:
+                deps.scan_tasks.pop(task_id)
+
+
+def _retry_local_copies(task_id, deps):
+    from tvd_task_application import can_retry_copy
+    t = deps.load_task(task_id)
+    if not t or t.get("id") != task_id or "smb_destination" in t:
+        return {"ok": False, "error": "仅本地任务支持重试补帧"}
+    from tvd_smb_task_delivery import is_local_folder
+    if not is_local_folder(t.get("folder")):
+        return {"ok": False, "error": "原保存目录不可用"}
+    folder, error = deps.resolve_runtime_folder(t["folder"], create=False)
+    if error or not is_local_folder(folder):
+        return {"ok": False, "error": error or "原保存目录不可用"}
+    if deps.is_task_active(task_id) or deps.is_task_moving(task_id):
+        return {"ok": False, "error": "任务正在运行，请稍后重试"}
+    count = sum(can_retry_copy(i) for i in t["items"])
+    if not count:
+        return {"ok": False, "error": "没有需要重试的补帧副本"}
+    t["folder"] = str(folder)
+    return _launch_resume(task_id, t, [], 1, None, count, deps, copies_only=True)
+
+
+def _launch_resume(task_id, t, planned, parallel, statuses, n, deps, *, copies_only=False):
     job_id, cancel_event = deps.jobs.create("download")
     deps.jobs.update(job_id, force=True, state="running",
                      phase="preparing",
@@ -1241,7 +1285,7 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
             deps.open_download_session(
                 deps.client(), t, planned, parallel, gui={},
                 lazy_statuses=statuses, phase_cb=cb,
-                pool=deps.pool(), event_cb=deps.account_sink),
+                pool=None if copies_only else deps.pool(), event_cb=deps.account_sink),
             deps.engine.loop)
         sess = fut.result()
     except Exception as e:
@@ -1257,15 +1301,31 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
                          error="该任务已在下载中，请勿重复开始")
         return {"ok": False,
                 "error": "该任务已在下载中，请勿重复开始"}
+    if copies_only:
+        sess.retry_copies = True
+        sess.copy_job_id = job_id
     with deps.dl_lock:
         deps.dl_jobs[job_id] = task_id
         deps.dl_tasks[task_id] = job_id
     # 边读边下：会话已建立，消息分批补取（大清单读取阶段有反馈）
-    threading.Thread(
-        target=deps.dl_worker,
-        args=(job_id, cancel_event, task_id, t, sess,
-              statuses),
-        daemon=True, name="dl-" + job_id,
-    ).start()
-    deps.start_dl_cancel_watcher(job_id, cancel_event, task_id)
+    try:
+        deps.start_dl_cancel_watcher(job_id, cancel_event, task_id)
+        threading.Thread(
+            target=deps.dl_worker,
+            args=(job_id, cancel_event, task_id, t, sess,
+                  statuses),
+            daemon=True, name="dl-" + job_id,
+        ).start()
+    except RuntimeError:
+        with deps.dl_lock:
+            deps.dl_jobs.pop(job_id, None)
+            if deps.dl_tasks.get(task_id) == job_id:
+                deps.dl_tasks.pop(task_id, None)
+        message = "任务启动失败，请稍后重试"
+        if deps.close_unstarted and deps.get_active_session(task_id) is sess:
+            asyncio.run_coroutine_threadsafe(
+                deps.close_unstarted(task_id, "error", message), deps.engine.loop).result()
+        deps.jobs.update(job_id, state="error", phase="error",
+                         phase_detail=message, error=message)
+        return {"ok": False, "error": message}
     return {"ok": True, "job_id": job_id}

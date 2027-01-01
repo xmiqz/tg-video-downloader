@@ -111,6 +111,9 @@ def scheduled_copy(folder, name, reserved, cancel):
     if cancel.is_set():
         return "cancelled"
     try:
+        from tvd_smb_task_delivery import is_local_folder
+        if not is_local_folder(folder):
+            return "unavailable"
         import av
         path = taskport.resolve_item_path(folder, name)
         dest = taskport.resolve_item_path(folder, path.stem + ".2x.mp4")

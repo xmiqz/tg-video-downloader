@@ -2261,6 +2261,7 @@ class Api:
             build_planned=core.build_planned,
             is_task_moving=core.is_task_moving,
             open_download_session=core.open_download_session,
+            close_unstarted=core._close_session,
             is_task_active=core.is_task_active,
             reconcile_task=reconcile,
             validate_smb_destination=self._validate_smb_destination,
@@ -2430,6 +2431,8 @@ class Api:
                 merged["min_id"] = explicit_min_id
             scan_params = merged
         with self._scan_lock:
+            if core.is_task_active(task_id):
+                return {"ok": False, "busy": True, "error": "任务正在运行，请稍后重试"}
             if task_id in self._scan_tasks:
                 return {"ok": False,
                         "error": "该任务正在追加扫描中，请勿重复提交"}
@@ -2469,7 +2472,9 @@ class Api:
         # 首屏返回——否则条目多时 get_entity + 分批 get_messages 会让编辑窗口
         # 长时间停在 loading。后台独立重新加载任务副本，避免与本次返回竞争；
         # 补全结果由 enrich 内部 save_task 持久化，前端再静默拉一次即可。
-        if enrich and self.client is not None:
+        active = core.get_active_session(task_id)
+        copy_job = getattr(active, "copy_job_id", None)
+        if enrich and self.client is not None and active is None:
             def _bg_enrich():
                 try:
                     tt = self._load_one(task_id)
@@ -2521,6 +2526,9 @@ class Api:
                 "name_wide": "1" if wide else "",
                 "interpolate_downloads": t.get("interpolate_downloads") is True,
                 "interpolation_local": "smb_destination" not in t,
+                "interpolation_job": copy_job if isinstance(copy_job, str) else "",
+                "interpolation_retry": ("smb_destination" not in t and
+                                        any(task_application.can_retry_copy(i) for i in items_out)),
                 "interpolation_ready": sum(i.get("interpolation") == "ready" for i in items_out),
                 "interpolation_incomplete": sum(bool(i.get("interpolation")) and
                                                 i["interpolation"] != "ready" for i in items_out),
@@ -2531,6 +2539,10 @@ class Api:
         }
 
     def editor_save(self, task_id, fields):
+        if isinstance(fields, dict) and "retry_copies" in fields:
+            if len(fields) != 1 or fields["retry_copies"] is not True:
+                return {"ok": False, "error": "补帧重试参数无效"}
+            return job_application.retry_copies(task_id, deps=self._job_dependencies())
         return self.edit_task(task_id, fields)
 
     def editor_set_status(self, task_id, keys, status):
