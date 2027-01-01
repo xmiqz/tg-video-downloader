@@ -203,11 +203,11 @@ export function createToaster(opts) {
     return id;
   }
 
-  function dismiss(id) {
+  function dismiss(id, animated = true) {
     if (!host) return false;
     const target = host.querySelector('.u-toast[data-t-id="' + String(id == null ? "" : id).replace(/"/g, '\\"') + '"]');
     if (!target) return false;
-    removeToast(target, true);
+    removeToast(target, animated);
     return true;
   }
 

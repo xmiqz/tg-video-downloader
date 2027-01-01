@@ -467,6 +467,7 @@ let keptDraft = null;
 let pendingDraftSave = null;
 let cancelBusy = false;      // app.js:156 在途防重
 let toaster = null;
+let lastCreationNotice = null;
 let listBound = false;       // window tg:* 监听挂载标志
 let pyReadyHandler = null;   // pywebviewready 待清理引用
 let apiReadyP = null;
@@ -1975,7 +1976,12 @@ function ensureApi() {
 
 function toast(type, text) {
   if (!toaster) toaster = createToaster({ max: 5 });
-  toaster.show({ type: type, text: actionToastText(text) });
+  const message = actionToastText(text);
+  if (type === "success" && lastCreationNotice?.message === message) {
+    toaster.dismiss(lastCreationNotice.id, false);
+  }
+  const id = toaster.show({ type, text: message });
+  if (type === "success") lastCreationNotice = { id, message };
 }
 
 // ============================================================
@@ -2174,6 +2180,7 @@ function buildRow(it) {
   });
   const rnInput = el("input", {
     class: "nw-rn-input", type: "text", value: eff,
+    "aria-label": t("namingField"), "data-i18n-aria": "namingField",
     placeholder: t("namingPlaceholder"), "data-i18n-placeholder": "namingPlaceholder", disabled: !useRn,
     title: t("qaUi2_50"), "data-i18n-title": "qaUi2_50",
     onclick: function (ev) { ev.stopPropagation(); },
@@ -2227,9 +2234,7 @@ function buildRow(it) {
   // 详情钮始终保留（不随命名档位消失）
   const rnWrap = el("div", { class: "nw-rename" });
   if (isRenameOn(nameMode)) {
-    rnWrap.append(rnCheck,
-      el("span", { class: "nw-rename-label", text: t("namingField"), "data-i18n": "namingField" }),
-      rnInput, stateTag);
+    rnWrap.append(rnCheck, stateTag, rnInput);
   }
   const sub = el("div", { class: "nw-sub" });
   const meta = [
