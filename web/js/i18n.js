@@ -2,6 +2,14 @@ export const LANGUAGE_KEY = "tvd.ui-language";
 export const LANGUAGE_OPTIONS = Object.freeze(["system", "zh-CN", "en", "ja"]);
 
 const STRINGS = Object.freeze({
+  stServiceUpdate: ["服务版本", "Service version", "サービスのバージョン"],
+  stCheckUpdate: ["检查更新", "Check for updates", "更新を確認"],
+  stUpdateNote: ["点击后由服务端向 GitHub 查询最新正式版，不会自动安装。", "Check GitHub for the latest stable release from this server. Nothing is installed automatically.", "操作時にサーバーから GitHub に最新の正式版を問い合わせます。自動インストールは行いません。"],
+  stUpdateBusy: ["正在检查…", "Checking…", "確認中…"],
+  stUpdateNew: ["可更新至 {0}", "Update available · {0}", "{0} に更新できます"],
+  stUpdateNone: ["最新正式版 {0}，暂无更高正式版", "Latest stable {0}. No newer stable release.", "最新の正式版は {0} です。新しい正式版はありません"],
+  stUpdateUnknown: ["无法识别当前服务版本", "Unknown service version", "現在のバージョンを判別できません"],
+  stUpdateError: ["检查失败，请稍后重试", "Check failed. Try again later.", "確認できません。しばらくしてから再試行してください"],
   namingToggle: ["智能重命名（高级）", "Smart renaming (advanced)", "スマート名前変更（詳細）"],
   namingRename: ["改名", "Rename", "名前変更"],
   namingWide: ["更宽上下文命名", "Use more context", "追加コンテキストを使用"],

@@ -16,6 +16,8 @@
 
 The [local control interface](docs/control-plane.md) provides a JSON CLI and an interactive terminal in three languages through `--agent`. Page through tasks, follow changes, adjust concurrency and track resume requests. Task JSON remains authoritative. SQLite holds the local index, policy and receipts. After sign-in, use the local CLI to search channels, select results by position and start downloads. Desktop users can choose a verified SMB destination.
 
+In Settings, choose **Service version → Check for updates**. The server checks GitHub for the latest stable release and compares it with the running service. This does not download or install the application.
+
 Use the Windows system menu to minimize to the tray. Portable binaries support [offline verification, upgrades and rollback](docs/portable-update.md). The [platform guide](docs/platforms.md) covers Linux DEB, a macOS client, Android phone, tablet and TV pairing, DSM SPK and fnOS FPK.
 
 In New Download, load thumbnails on demand, group matches and suspected duplicates independently, split or restore groups and choose the actual source. Filter and order results, preview names, then select a local folder or a verified Windows SMB3 connection.

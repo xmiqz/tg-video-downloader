@@ -959,6 +959,52 @@ function buildDom() {
     pathHint,
   ]));
 
+  const updateStatus = el("p", { class: "st-hint", role: "status" });
+  panelLocale(updateStatus, "stUpdateNote");
+  const checkUpdate = el("button", {
+    class: "u-btn u-btn--ghost", type: "button", text: t("stCheckUpdate"),
+    "data-i18n": "stCheckUpdate",
+    async onclick() {
+      if (checkUpdate.disabled) return;
+      checkUpdate.disabled = true;
+      panelLocale(updateStatus, "stUpdateBusy");
+      try {
+        const result = await window.pywebview.checkServiceUpdate();
+        if (result?.ok) {
+          versionLabel.textContent = result.current;
+          panelLocale(updateStatus, result.available ? "stUpdateNew" : "stUpdateNone",
+            result.latest);
+        } else {
+          panelLocale(updateStatus, result?.error === "unknown_version" ? "stUpdateUnknown" : "stUpdateError");
+        }
+      } catch {
+        panelLocale(updateStatus, "stUpdateError");
+      } finally {
+        checkUpdate.disabled = false;
+      }
+    },
+  });
+  const versionLabel = el("span", { class: "st-version-label" });
+  const versionCard = el("section", { class: "st-card st-version" }, [
+    el("div", { class: "st-version-row" }, [
+      el("div", {}, [
+        el("span", { class: "st-card-label", text: t("stServiceUpdate"), "data-i18n": "stServiceUpdate" }),
+        versionLabel,
+      ]),
+      checkUpdate,
+    ]),
+    updateStatus,
+  ]);
+  root.append(versionCard);
+  // This only reads the connected service, even on paired Android devices.
+  if (typeof window.fetch === "function") {
+    window.fetch("/healthz", { cache: "no-store", redirect: "error" })
+      .then(response => response.ok ? response.json() : null)
+      .then(info => {
+        if (info?.version && !versionLabel.textContent) versionLabel.textContent = info.version;
+      }).catch(() => {});
+  }
+
   const btnWebLogout = el("button", {
     class: "u-btn u-btn--ghost", type: "button", text: t("browserLogout", activeLanguage()),
     "data-i18n": "browserLogout",

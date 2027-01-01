@@ -1195,6 +1195,42 @@ def create_app(config, *, engine, api, token="", auth=None,
     async def busy(request: Request, error: Busy):
         return _json_error("service_busy", 503, 1)
 
+    # A manual check is informational only. Installation stays outside HTTP.
+    update_lock = asyncio.Lock()
+    update_cache = {}
+
+    @app.post("/updates/check")
+    async def check_update(request: Request):
+        import http.client
+        import tvd_update
+
+        if not _is_rpc_authorized(request, config, token, auth):
+            return _json_error("unauthorized", 401)
+        if request.headers.get("content-type") != "application/json":
+            return _json_error("invalid_argument", 400)
+        raw = await _read_limited_body(request, 16, app.state.body_read_semaphore,
+                                       too_large_message="invalid_argument")
+        if isinstance(raw, JSONResponse):
+            return raw
+        if raw.strip() != b"{}":
+            return _json_error("invalid_argument", 400)
+        clock = asyncio.get_running_loop().time
+        async with update_lock:
+            if clock() >= update_cache.get("until", 0):
+                try:
+                    tag = await asyncio.wait_for(asyncio.to_thread(tvd_update.latest_stable), 10)
+                except (OSError, http.client.HTTPException, ValueError, RecursionError,
+                        tvd_update.UpdateError):
+                    tag = None
+                update_cache.update(tag=tag, until=clock() + (300 if tag else 15))
+        if not update_cache["tag"]:
+            return _json_error("release_unavailable", 503, 15)
+        try:
+            result = tvd_update.compare_stable(service_build_info()["version"], update_cache["tag"])
+        except tvd_update.UpdateError:
+            return _json_error("unknown_version", 409)
+        return _JsonResponse({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+
     @app.post("/control/v1/{operation}")
     async def control_read(request: Request, operation: str):
         # Only local CLI calls can enqueue or mutate a policy. Web clients

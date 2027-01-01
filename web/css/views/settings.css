@@ -139,6 +139,13 @@
   border: var(--line-1) solid var(--glass-card-border);
   box-shadow: var(--glass-card-hi), var(--glass-card-shadow);
 }
+.st-card.st-version { padding-block: 18px; }
+.st-version-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.st-version-row .st-card-label { margin:0 0 3px; }
+.st-version-label { font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+.st-version .st-hint { margin:8px 0 0; line-height:1.5; }
+.st-version button { min-height:44px; }
+
 .st-card-label {
   /* 2.1 全局 label 逐值（style.css:219） */
   display: block;

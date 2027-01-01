@@ -348,6 +348,16 @@ function boot() {
       return response.json();
     };
   }
+  window.pywebview.checkServiceUpdate = async function () {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const response = await fetch(baseUrl + "/updates/check", {
+      method: "POST", headers, credentials: "same-origin", cache: "no-store",
+      redirect: "error", referrerPolicy: "no-referrer", body: "{}",
+      signal: globalThis.AbortSignal?.timeout?.(15000),
+    });
+    return response.json();
+  };
   window.pywebview.itemMedia = itemMedia;
   window.dispatchEvent(new Event("pywebviewready"));
 

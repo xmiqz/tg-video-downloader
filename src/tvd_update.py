@@ -39,6 +39,36 @@ def _version(value):
     return int(a), int(b), int(c), {"dev": 0, "rc": 1, None: 2}[phase], int(number or 0)
 
 
+def latest_stable():
+    """Read public release metadata only. No redirects, cookies or user input."""
+    import http.client
+
+    connection = http.client.HTTPSConnection("api.github.com", timeout=7)
+    try:
+        connection.request("GET", "/repos/xmiqz/tg-video-downloader/releases/latest",
+                           headers={"Accept": "application/vnd.github+json",
+                                    "User-Agent": "TVD-Update-Check"})
+        response = connection.getresponse()
+        _require(response.status == 200, "release_unavailable")
+        raw = response.read(524289)
+        _require(len(raw) <= 524288, "invalid_release")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        _require(isinstance(data, dict) and data.get("draft") is False
+                 and data.get("prerelease") is False, "invalid_release")
+        tag = data.get("tag_name")
+        _require(_version(tag)[3] == 2, "invalid_release")
+        return tag
+    finally:
+        connection.close()
+
+
+def compare_stable(current, latest):
+    installed = _version(current)
+    release = _version(latest)
+    _require(release[3] == 2, "invalid_release")
+    return {"current": current, "latest": latest, "available": release > installed}
+
+
 def target_name(kind):
     _require(kind in ("gui", "tui"), "unsupported_target")
     machine = platform.machine().lower()
