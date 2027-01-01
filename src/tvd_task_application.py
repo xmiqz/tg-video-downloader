@@ -548,6 +548,9 @@ def save_interpolation_option(t, fields, save_task):
     return True
 
 
+_RENAME_SAVE_FAILED = "任务清单保存失败，请检查写入权限和可用空间，并核对磁盘文件名后再重试。"
+
+
 def edit_task_fields(task_id, fields, t, *, deps):
     """批量修改任务属性：title/parallel/folder（+move_files）。
     T50：目录有变化且勾选搬文件 → 建 move_folder 作业异步搬运，
@@ -663,7 +666,8 @@ def edit_task_fields(task_id, fields, t, *, deps):
         finally:
             if is_smb:
                 status_changed = _restore_status_snapshot(statuses)
-        deps.save_task(t, force=True)
+        if deps.save_task(t, force=True) is False:
+            return {"ok": False, "error": _RENAME_SAVE_FAILED}
         deps.sync_live_items(task_id, t, touched_keys)
         if status_changed:
             return {"ok": False, "error": _SMB_STATUS_CHANGE_DENIED}
@@ -693,7 +697,8 @@ def edit_task_fields(task_id, fields, t, *, deps):
         if is_smb and out.get("errors"):
             out = dict(out)
             out["errors"] = ["还原命名失败"] * len(out["errors"])
-        deps.save_task(t, force=True)
+        if deps.save_task(t, force=True) is False:
+            return {"ok": False, "error": _RENAME_SAVE_FAILED}
         deps.sync_live_items(task_id, t, rkeys)
         if status_changed:
             return {"ok": False, "error": _SMB_STATUS_CHANGE_DENIED}

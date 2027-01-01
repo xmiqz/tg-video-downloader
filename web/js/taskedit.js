@@ -728,6 +728,10 @@ function edUpdateRenameStatus(row, ti, on, eff) {
   if (label && ti) label.textContent = edRenameStatus(ti, on, eff);
 }
 
+function edCanRestoreName(ti) {
+  return Boolean(ti.orig_name && ti.orig_name !== ti.name);
+}
+
 function edRenameRender() {
   const box = document.getElementById("ed2-rn-rows");
   if (!box) return;
@@ -735,7 +739,7 @@ function edRenameRender() {
   box.innerHTML = rows.length ? rows.map((ti, index) => {
     const k = keyOf(ti);
     const eff = rnEff(k, ti);
-    const on = !rnState.off.has(k) && eff !== "";
+    const on = !rnState.off.has(k) && (eff !== "" || edCanRestoreName(ti));
     const stDone = ti.status === "done" || ti.status === "exists";
     const stText = edRenameStatus(ti, on, eff);
     const id = "rn-choice-" + index;
@@ -746,7 +750,7 @@ function edRenameRender() {
       <label for="${id}" class="rn-before" title="${esc(ti.name)}">${esc(ti.name)}</label>
       <span class="rn-arrow">→</span>
       <input class="rn-input" aria-label="${esc(edTr("新文件名"))}" data-k="${esc(k)}"
-        value="${esc(on ? eff : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
+        value="${esc(on ? (eff || ti.name) : ti.name)}" placeholder="${esc(edTr("留空不改"))}"${on ? "" : " disabled"}
         oninput="edRenameInput('${esc(k)}', this)">
       <label for="${id}" class="rn-state${stDone ? " is-on" : ""}">${esc(stText)}</label>
     </div>`;
@@ -762,7 +766,7 @@ function edRenameRowToggle(k, el) {
     rnState.off.delete(k);
     if (inp) {
       inp.disabled = false;
-      inp.value = rnEff(k, ti);
+      inp.value = rnEff(k, ti) || (ti && ti.name) || "";
     }
   } else {
     rnState.off.add(k);
@@ -866,7 +870,7 @@ function edRenameApply(btn) {
     } catch (e) {
       return edNotice(edTr("改名失败：") + (e && e.message || e));
     }
-    if (!r || !r.ok) return edNotice(edTr("改名失败：") + ((r && r.error) || edTr("操作未生效")));
+    if (!r || !r.ok) return edNotice(edTr("改名失败：") + edTr((r && r.error) || "操作未生效"));
     await edNotice(`${edTr("已改名 {0} 条（文件已重命名，请刷新文件夹查看）；",r.renamed)}` +
       `${edTr("已登记 {0} 条（未下载条目，下载完成即按此命名）",r.recorded)}` +
       ((r.warnings && r.warnings.length) ? "\n" + r.warnings.join("\n") : ""));
@@ -883,7 +887,7 @@ function edRenameRestore(btn) {
     for (const ti of state.items || []) {
       const k = keyOf(ti);
       const eff = rnEff(k, ti);
-      if (!rnState.off.has(k) && eff !== "") keys.push(keyObj(k));  // 勾选条目
+      if (!rnState.off.has(k) && (eff !== "" || edCanRestoreName(ti))) keys.push(keyObj(k));  // 勾选条目
     }
     if (!keys.length) return edNotice(edTr("请先勾选要还原命名的条目"));
     const submitted = edSubmittedDrafts(keys);
@@ -895,7 +899,7 @@ function edRenameRestore(btn) {
     } catch (e) {
       return edNotice(edTr("还原命名失败：") + (e && e.message || e));
     }
-    if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + ((r && r.error) || edTr("操作未生效")));
+    if (!r || !r.ok) return edNotice(edTr("还原命名失败：") + edTr((r && r.error) || "操作未生效"));
     await edNotice(`${edTr("已还原 {0} 条",r.restored)}` +
       (r.skipped ? `${edTr("，跳过 {0} 条（未改名）",r.skipped)}` : "") +
       ((r.errors && r.errors.length) ? "\n" + r.errors.join("\n") : ""));

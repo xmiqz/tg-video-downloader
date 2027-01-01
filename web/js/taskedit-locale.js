@@ -397,6 +397,10 @@
     "Renaming…",
     "名前変更中…"
   ],
+  "任务清单保存失败，请检查写入权限和可用空间，并核对磁盘文件名后再重试。": [
+    "Could not save the task. Check write access, available space and file names on disk before retrying.",
+    "タスクを保存できません。書き込み権限、空き容量、ディスク上のファイル名を確認してから再試行してください。"
+  ],
   "改名失败：": [
     "Rename failed: ",
     "名前変更に失敗："
