@@ -101,6 +101,70 @@ class _Input:
         return self.file.tell()
 
 
+_automatic_copy = threading.Lock()
+
+
+def scheduled_copy(folder, name, reserved, cancel):
+    """Publish a completed local copy without ever replacing another file."""
+    import stat
+    import taskport
+    if cancel.is_set():
+        return "cancelled"
+    try:
+        import av
+        path = taskport.resolve_item_path(folder, name)
+        dest = taskport.resolve_item_path(folder, path.stem + ".2x.mp4")
+        if dest.name.casefold() in reserved or os.path.lexists(dest):
+            return "conflict"
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return "unavailable"
+        with _automatic_copy:
+            if cancel.is_set():
+                return "cancelled"
+            deadline = time.monotonic() + COPY_TIMEOUT
+            with path.open("rb") as file:
+                meta = os.fstat(file.fileno())
+                if not os.path.samestat(meta, path.lstat()):
+                    return "changed"
+                output = CopyFile()
+                try:
+                    with _container(av, file, meta.st_size, True, cancel, deadline) as source:
+                        video = _video(av, source)
+                        if _info(source, video, meta.st_size, "")["copy_error"]:
+                            return "unsupported"
+                        _interpolate(av, source, video, output, cancel, deadline)
+                    if output.too_large:
+                        return "limit"
+                    output.file.seek(0)
+                    with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".tvd-",
+                                                     suffix=".part", delete=False) as stage:
+                        temp = stage.name
+                        try:
+                            while block := output.file.read(1024 * 1024):
+                                _check_time(cancel, deadline)
+                                stage.write(block)
+                            stage.flush()
+                            os.fsync(stage.fileno())
+                            stage.close()
+                            current = path.lstat()
+                            if (not os.path.samestat(meta, current)
+                                    or current.st_mtime_ns != meta.st_mtime_ns
+                                    or current.st_size != meta.st_size):
+                                return "changed"
+                            _check_time(cancel, deadline)
+                            os.link(temp, dest)
+                            return "ready"
+                        finally:
+                            stage.close()
+                            os.unlink(temp)
+                finally:
+                    output.close()
+    except FileExistsError:
+        return "conflict"
+    except Exception:
+        return "cancelled" if cancel.is_set() else "failed"
+
+
 class CopyFile:
     """A private temporary result. No writes, renames or deletion in the task."""
     def __init__(self):

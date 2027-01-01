@@ -215,7 +215,7 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
 
     def persist(key, status, error=None):
         # A late worker result must not overwrite a newer manual skip.
-        persist_download_item(task, key, status, error, deps=deps)
+        return persist_download_item(task, key, status, error, deps=deps)
 
     # ---- b. TUI 按键/显示任务（照现状创建：keys.start() 延后到磁盘
     #      y/N 询问之后——msvcrt 与 input 同抢控制台输入会把用户的
@@ -493,7 +493,24 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
                 counters[COUNT_KEY[r]] += 1
                 if r == "ok":
                     sess.note_item_success()
-                persist(key, PERSIST_STATUS[r])
+                persisted = persist(key, PERSIST_STATUS[r])
+                if (persisted and r == "ok" and task.get("interpolate_downloads") is True
+                        and "smb_destination" not in task):
+                    from tvd_item_media import scheduled_copy
+                    source_item = deps.find_item(task, key)
+                    if source_item is not None and source_item.get("status") == "done":
+                        name = source_item["name"]
+                        reserved = {str(i.get("name", "")).casefold() for i in task["items"]}
+                        try:
+                            outcome = await asyncio.to_thread(
+                                scheduled_copy, folder, name, reserved, sess.abort)
+                        except asyncio.CancelledError:
+                            sess.abort.set()
+                            raise
+                        if (deps.find_item(task, key) is source_item
+                                and source_item.get("name") == name):
+                            source_item["interpolation"] = outcome
+                            deps.save_task(task, force=True)
                 await mon.finish(key, FINAL_LABEL[r])
             else:
                 if info is None:

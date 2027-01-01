@@ -90,6 +90,8 @@ const TEXT = Object.freeze({
   "另有 ": ["Plus ", "ほか "],
   "可再次执行，已存在文件自动跳过": ["You can try again. Existing files will be skipped automatically.", "再実行できます。既存のファイルは自動でスキップされます。"],
   "可切换筛选或清空搜索关键词": ["Change the filter or clear the search", "絞り込みを変更するか、検索語を消してください"],
+  "下载后生成补帧副本（保留原件）": ["Create a separate interpolated copy after download", "ダウンロード後に補間したコピーを作成（元の動画を保持）"],
+  "补帧副本（成功 / 未完成）": ["Interpolated copies (ready / incomplete)", "補間コピー（成功 / 未完了）"],
   "同时移动已下载文件": ["Also move downloaded files", "ダウンロード済みのファイルも移動"],
   "处理中…": ["Processing…", "処理しています…"],
   "大小": ["Size", "サイズ"],

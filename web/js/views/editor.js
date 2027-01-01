@@ -267,6 +267,8 @@ function buildDom() {
     class: "u-btn u-btn--ghost ev-sm", type: "button", text: local("浏览"),
     onclick: function () { chooseFolder(btnBrowse); },
   });
+  const interpolate = el("input", { type: "checkbox" });
+  const copyCount = el("span", {});
   const parallelInput = el("input", {
     class: "ev-parallel-input", type: "number", min: "1", max: "8",
     "aria-label": local("并发"), id: "ev-parallel",
@@ -305,7 +307,10 @@ function buildDom() {
         moveCheck,
         el("span", { text: local("同时移动已下载文件") }),
       ]),
-      btnAppendScan, btnSave,
+      el("label", { class: "ev-check-line" }, [
+        interpolate, el("span", { text: local("下载后生成补帧副本（保留原件）") }),
+      ]),
+      copyCount, btnAppendScan, btnSave,
     ]),
   ]);
 
@@ -396,7 +401,7 @@ function buildDom() {
     metaCreated: metaCreated,
     folderInput: folderInput,
     btnBrowse: btnBrowse,
-    parallelInput: parallelInput,
+    interpolate, copyCount, parallelInput: parallelInput,
     moveCheck: moveCheck,
     btnSave: btnSave,
     qInput: qInput,
@@ -479,6 +484,10 @@ function fillTask() {
   refs.metaChannel.textContent = local("频道：") + (t.channel || "");
   refs.metaCreated.textContent = local("创建：") + (t.created || "");
   refs.folderInput.value = t.folder || "";
+  refs.interpolate.checked = refs.interpolate.defaultChecked = t.interpolate_downloads === true;
+  refs.interpolate.disabled = t.interpolation_local !== true;
+  refs.copyCount.textContent = t.interpolation_ready || t.interpolation_incomplete
+    ? local("补帧副本（成功 / 未完成）") + " " + t.interpolation_ready + " / " + t.interpolation_incomplete : "";
   refs.parallelInput.value = t.parallel || 1;
   if (evXianApi) evXianApi.setState(xianStateFromItems(state.items));
   // move 勾选不回填（基线 edLoad 不设 #ed2-move，editor.js:61-91）
@@ -811,6 +820,8 @@ async function save(btn) {
   const fields = saveFields(
     refs.titleInput.value, refs.folderInput.value,
     refs.parallelInput.value, refs.moveCheck.checked);
+  if (!refs.interpolate.disabled && refs.interpolate.checked !== refs.interpolate.defaultChecked)
+    fields.interpolate_downloads = refs.interpolate.checked;
   try {
     const ready = await ensureApi();
     if (!ready) throw new Error("bridge not ready");
@@ -824,6 +835,8 @@ async function save(btn) {
       restore();
       return toast("error", local("保存失败：") + ((r && r.error) || ""));
     }
+    if (typeof fields.interpolate_downloads === "boolean")
+      refs.interpolate.defaultChecked = fields.interpolate_downloads;
     if (r.job_id) {
       watchMove(r.job_id,
         function () {                 // done：收层+刷新+"已保存"

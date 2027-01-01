@@ -59,6 +59,9 @@
           <label>重试次数 (0-8)</label>
           <input id="ed2-retries" type="number" min="0" max="8" placeholder="默认">
         </div>
+        <label class="check-line"><input id="ed2-interpolate" type="checkbox">
+          <span>下载后生成补帧副本（保留原件）</span></label>
+        <span id="ed2-copy-count"></span>
         <label class="check-line"><input id="ed2-move" type="checkbox">
           同时移动已下载文件</label>
         <button class="btn glass-btn sm" onclick="edAppendScan(this)">追加扫描</button>

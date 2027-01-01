@@ -2312,6 +2312,7 @@ class Api:
             return result
         folder = (fields.get("folder") or "").strip()
         if not folder:
+            task_application.save_interpolation_option(t, fields, core.save_task)
             return {"ok": True, "warnings": []}
         resolved_folder, folder_error = self._resolve_runtime_folder(
             folder, create=False
@@ -2324,6 +2325,7 @@ class Api:
             str(t.get("folder") or "")))
         if new_norm == cur_norm:
             # 路径未变化：不写 folder、不建作业
+            task_application.save_interpolation_option(t, fields, core.save_task)
             return {"ok": True, "warnings": []}
         # Folder changes are local file operations. They must stay available
         # while Telegram is offline (notably after copying a data directory
@@ -2343,6 +2345,7 @@ class Api:
                 plan, size_sum = core.plan_move_files(t, new_norm)
             except Exception as e:
                 return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            task_application.save_interpolation_option(t, fields, core.save_task)
             job_id, _ev = self.jobs.create("move_folder", cancelable=False)
             with self._move_lock:
                 self._move_tasks[task_id] = job_id
@@ -2363,6 +2366,7 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
         if r.get("ok"):
+            task_application.save_interpolation_option(t, fields, core.save_task)
             return {"ok": True, "warnings": []}
         return {"ok": False, "error": r.get("error") or "修改失败"}
 
@@ -2511,6 +2515,11 @@ class Api:
                 "parallel": t.get("params", {}).get("parallel", 1),
                 "created": t.get("created", ""),
                 "name_wide": "1" if wide else "",
+                "interpolate_downloads": t.get("interpolate_downloads") is True,
+                "interpolation_local": "smb_destination" not in t,
+                "interpolation_ready": sum(i.get("interpolation") == "ready" for i in items_out),
+                "interpolation_incomplete": sum(bool(i.get("interpolation")) and
+                                                i["interpolation"] != "ready" for i in items_out),
                 "retries": t.get("params", {}).get("retries", ""),
             },
             "items": items_out,
