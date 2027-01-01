@@ -279,22 +279,44 @@ def _info(source, video, size, revision):
     }
 
 
-def _thumbnail(source, video):
+def _thumbnail(source, video, cancel, deadline):
+    # Keep the first usable image. Only scan ahead on a near-black opening.
+    # Sample densely for short clips, then every eight frames through frame 48.
+    best, score = None, (-1, -1)
+    decoded = 0
     for index, packet in enumerate(source.demux(video)):
         if index > 160:
             break
+        _check_time(cancel, deadline)
         for frame in packet.decode():
+            _check_time(cancel, deadline)
+            number = decoded
+            decoded += 1
+            if number > 8 and number % 8:
+                continue
             ratio = min(320 / max(frame.width, frame.height), 1)
             image = frame.to_image(width=max(1, round(frame.width * ratio)),
                                    height=max(1, round(frame.height * ratio)))
             if frame.rotation:
                 image = image.rotate(frame.rotation, expand=True)
-            jpeg = io.BytesIO()
-            image.save(jpeg, format="JPEG", quality=82)
-            if 0 < jpeg.tell() <= 128 * 1024:
-                return jpeg.getvalue()
-            raise MediaError("media_limit")
-    raise MediaError("media_format")
+            histogram = image.convert("L").histogram()
+            visible = sum(histogram[40:])
+            # Retain a real frame even when the entire clip is dark.
+            rank = visible, sum(histogram[12:])
+            if rank > score:
+                best, score = image, rank
+            if 20 * visible >= image.width * image.height or number >= 48:
+                break
+        else:
+            continue
+        break
+    if best is None:
+        raise MediaError("media_format")
+    jpeg = io.BytesIO()
+    best.save(jpeg, format="JPEG", quality=82)
+    if 0 < jpeg.tell() <= 128 * 1024:
+        return jpeg.getvalue()
+    raise MediaError("media_limit")
 
 
 def _interpolate(av, source, video, output, cancel, deadline):
@@ -447,7 +469,7 @@ class ItemMedia:
                     video = _video(av, source)
                     result = _info(source, video, meta.st_size, revision)
                     if req.operation == "thumbnail":
-                        result = _thumbnail(source, video)
+                        result = _thumbnail(source, video, cancel, deadline)
                     elif copy:
                         if result["copy_error"]:
                             raise MediaError(result["copy_error"])
