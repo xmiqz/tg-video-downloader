@@ -2483,13 +2483,16 @@ function appendDedupGroup(view,g) {
       "恢复自动规则（"+loose.length+"）","Use auto rules ("+loose.length+")","自動判定に戻す（"+loose.length+"）"),"resume-auto",()=>{
       restoreDedupGroup(dedupState,loose);rerenderDedup(primary,"expand");
     }));
-    if(!dedupState.options.mergeExact&&!dedupState.options.mergeSuspected){
-      const keys=manualCandidateKeys(previewData.items,view,g);
-      if(keys.length>1)actions.append(dedupAction(dedupText(
-        "合并此组（"+keys.length+"）","Merge group ("+keys.length+")","このグループをまとめる（"+keys.length+"）"),"manual",()=>{
-        if(addManualDedupGroup(dedupState,previewData.items,view,g))rerenderDedup(primary,"expand");
-      }));
-    }
+  }
+  if(!dedupState.options.mergeExact||!dedupState.options.mergeSuspected){
+    const keys=manualCandidateKeys(previewData.items,view,g);
+    const split=dedupState.splits.get(primary);
+    const sameSplit=split&&dedupState.manualSplits.has(split[0])&&split.length===keys.length&&
+      keys.every(k=>dedupState.splits.get(k)===split);
+    if(keys.length>1&&!sameSplit)actions.append(dedupAction(dedupText(
+      "合并此组（"+keys.length+"）","Merge group ("+keys.length+")","このグループをまとめる（"+keys.length+"）"),"manual",()=>{
+      if(addManualDedupGroup(dedupState,previewData.items,view,g))rerenderDedup(primary,"expand");
+    }));
   }
   if(actions.childElementCount) {
     actions.addEventListener("click", ev => ev.stopPropagation());
@@ -2517,7 +2520,7 @@ function reconcilePreviewRows(before, view) {
   if (!before || searchJob?.streaming || dedupRenderScheduled ||
       !before.plan.ok || !view.plan.ok || !before.groups.length ||
       !view.groups.length || dedupState.options.separatedKeys.length ||
-      (!dedupState.options.mergeExact && !dedupState.options.mergeSuspected) ||
+      !dedupState.options.mergeExact || !dedupState.options.mergeSuspected ||
       refs.list.childElementCount!==before.groups.length) return false;
   const simple=g=>g.kind==="single" && g.selectable;
   if (!before.groups.every(simple) || !view.groups.every(simple)) return false;

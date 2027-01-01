@@ -31,11 +31,14 @@ export function buildDedupView(rows,state,selected,filtered=rows,locale="en",sub
   }
   const manualChoices=new Map();
   for(const group of groups){
-    if(group.kind!=="single"||group.reasons[0]!==null)continue;
-    const row=rows[group.first],key=previewIdentity(row);
-    if(!key||!visibility.has(row))continue;
-    if(!manualChoices.has(group.clusterId))manualChoices.set(group.clusterId,{first:group.id,keys:[]});
-    manualChoices.get(group.clusterId).keys.push(key);
+    // With one rule disabled, the other rule may already have folded
+    // several sources into one row. Never absorb a filtered-out member.
+    if(group.kind==="manual"||group.reasons.some(reason=>reason!==null))continue;
+    if(!group.memberIndices.every(i=>visibility.has(rows[i])))continue;
+    if(!manualChoices.has(group.clusterId))manualChoices.set(group.clusterId,{first:group.id,keys:[],count:0});
+    const choice=manualChoices.get(group.clusterId);
+    choice.count++;
+    for(const key of group.memberKeys)choice.keys.push(key);
   }
   // A saved split can lose its original group when a fresh search drops a
   // member, or a filtered manual merge supersedes that split. Keep the
@@ -119,10 +122,10 @@ export function restoreDedupGroup(state,members) {
 }
 export function manualCandidateKeys(rows,view,group) {
   const choice=view.manualChoices.get(group.clusterId);
-  return choice&&choice.first===group.id?choice.keys:[];
+  return choice&&choice.count>1&&choice.first===group.id?choice.keys:[];
 }
 export function addManualDedupGroup(state,rows,view,group) {
-  if(state.options.mergeExact||state.options.mergeSuspected)return false;
+  if(state.options.mergeExact&&state.options.mergeSuspected)return false;
   const keys=manualCandidateKeys(rows,view,group);
   if(keys.length<2)return false;
   const added=new Set(keys);
