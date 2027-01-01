@@ -976,8 +976,11 @@
   background:var(--nwp-fill); color:var(--nwp-ink); box-shadow:var(--tvg-glass-panel-shadow);
   flex:1 1 auto; min-height:0; overflow:auto;
 }
-/* Keep the glass gradient, with a theme-aware base behind fine metadata. */
+/* Dark wallpaper may contain bright patches directly behind a row. */
 :root[data-theme="wallpaper"] .nw-picker-page .nw-picker {
+  background-color:color-mix(in srgb,var(--raw-solid) 80%,transparent);
+}
+:root[data-theme="wallpaper"][data-lum="bright"] .nw-picker-page .nw-picker {
   background-color:color-mix(in srgb,var(--raw-solid) 62%,transparent);
 }
 .nw-picker > :not(.nw-list) { flex:none }
