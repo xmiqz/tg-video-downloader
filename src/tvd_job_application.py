@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from tvd_task_application import create_task_group, records_for_task
+from tvd_task_application import create_task_group, records_for_task, scan_content_key
 from tvd_search_filters import _document_duration, _duration_in_range, _parse_date, _date_in_range
 import taskport
 from tvd_preview_dedup import verify_selection, InvalidDedupSelection
@@ -347,7 +347,7 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
             return None
         key = (record.get("src", deps.default_source), record["msg"].id)
         return (key in scan_item_keys
-                or (record["name"], record["size"]) in scan_content_keys)
+                or scan_content_key(record) in scan_content_keys)
     # N-03：登记在途 Task，preview_cancel 可立即 cancel 打断网络等待。
     task = asyncio.current_task()
     if task is not None:
@@ -760,17 +760,19 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
                 return
             # 用 item_key + (name,size) 集合过滤本批真新增候选
             exist_keys = {deps.item_key(ti) for ti in t["items"]}
-            exist_content = {(ti["name"], ti["size"])
-                             for ti in t["items"]}
+            exist_content = {value for ti in t["items"]
+                             if (value := scan_content_key(ti)) is not None}
             fresh_recs = []
             for r in ev["items"]:
                 k = (r.get("src", deps.default_source), r["msg"].id)
-                if k in exist_keys or (r["name"], r["size"]) in exist_content:
+                value = scan_content_key(r)
+                if k in exist_keys or value in exist_content:
                     skipped_dup += 1
                     continue
                 fresh_recs.append(r)
                 exist_keys.add(k)
-                exist_content.add((r["name"], r["size"]))
+                if value is not None:
+                    exist_content.add(value)
             if fresh_recs:
                 before_n = len(t["items"])
                 added = deps.append_records(t, fresh_recs)

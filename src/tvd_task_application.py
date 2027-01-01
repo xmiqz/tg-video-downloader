@@ -516,6 +516,14 @@ def import_tasks(bundle: TaskBundle | dict[str, Any], *,
     }
 
 
+def scan_content_key(item):
+    """Unknown sizes and empty labels cannot establish a duplicate."""
+    name, size = item.get("name"), item.get("size")
+    if isinstance(name, str) and name.strip() and type(size) is int and size > 0:
+        return name, size
+    return None
+
+
 def save_interpolation_option(t, fields, save_task):
     """Commit only after the editor has accepted the destination."""
     if "interpolate_downloads" in fields:
