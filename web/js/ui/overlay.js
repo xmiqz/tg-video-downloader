@@ -23,6 +23,8 @@
 // ============================================================
 
 export const OVERLAY_FORM_BREAKPOINT = 768;
+// Only the uppermost live overlay handles user dismissal and keyboard focus.
+const OPEN_OVERLAYS=new WeakMap();
 
 export function resolveOverlayForm(width) {
   const w = typeof width === "number" ? width : Number(width);
@@ -38,6 +40,8 @@ export function createOverlay(opts) {
   let disposed = false;
   let opened = false;
   let closeTimer = 0;
+  let openFrame = 0;
+  let triggerEl = null;
   const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
   const root = doc.createElement("div");
@@ -105,6 +109,11 @@ export function createOverlay(opts) {
   root.append(panel);
 
   const lockTarget = o.lockScrollTarget || doc.documentElement;
+  function stack() {
+    if(!OPEN_OVERLAYS.has(lockTarget))OPEN_OVERLAYS.set(lockTarget,[]);
+    return OPEN_OVERLAYS.get(lockTarget);
+  }
+  function isTop(){const frames=stack();return frames[frames.length-1]===root;}
 
   const mqListeners = [];
 
@@ -122,7 +131,7 @@ export function createOverlay(opts) {
   }
 
   function onKeydown(e) {
-    if (disposed || !opened) return;
+    if (disposed || !opened || e.defaultPrevented || !isTop()) return;
     if (e.key === "Escape") {
       e.preventDefault();
       api.close("esc");
@@ -142,8 +151,68 @@ export function createOverlay(opts) {
 
   function onResize() { syncForm(); }
 
-  mask.addEventListener("click", function () { api.close("mask"); });
-  xBtn.addEventListener("click", function () { api.close("x"); });
+  function prefersReducedMotion() {
+    if (!win || typeof win.matchMedia !== "function") return false;
+    try {
+      return !!win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function cancelOpenFrame() {
+    if (!openFrame) return;
+    if (win && typeof win.cancelAnimationFrame === "function") {
+      try { win.cancelAnimationFrame(openFrame); } catch (e) { /* frame 已失效 */ }
+    }
+    openFrame = 0;
+  }
+
+  function setTriggerOrigin(trigger) {
+    panel.style.removeProperty("--u-overlay-origin-x");
+    panel.style.removeProperty("--u-overlay-origin-y");
+    root.removeAttribute("data-origin");
+    // Task details own their right-edge enter/exit transform. The trigger-origin
+    // modal selector has higher specificity, so it must never mark this overlay.
+    if (root.classList.contains("tk-sheet-ov")) return;
+    if (!trigger || typeof trigger.getBoundingClientRect !== "function") return;
+    let tr;
+    try { tr = trigger.getBoundingClientRect(); } catch (e) { return; }
+    if (!tr || !Number.isFinite(tr.left) || !Number.isFinite(tr.top)) return;
+    const rect = typeof panel.getBoundingClientRect === "function" ? panel.getBoundingClientRect() : null;
+    const panelLeft = Number.isFinite(panel.offsetLeft) ? panel.offsetLeft : rect && rect.left;
+    const panelTop = Number.isFinite(panel.offsetTop) ? panel.offsetTop : rect && rect.top;
+    if (!Number.isFinite(panelLeft) || !Number.isFinite(panelTop)) return;
+    const x = tr.left + (Number(tr.width) || 0) / 2 - panelLeft;
+    const y = tr.top + (Number(tr.height) || 0) / 2 - panelTop;
+    panel.style.setProperty("--u-overlay-origin-x", x + "px");
+    panel.style.setProperty("--u-overlay-origin-y", y + "px");
+    root.setAttribute("data-origin", "trigger");
+  }
+
+  function restoreTriggerFocus() {
+    const target = triggerEl;
+    if (!target || target.isConnected === false) return;
+    const active = doc.activeElement;
+    if (active && active !== doc.body && !root.contains(active)) return;
+    try { target.focus({ preventScroll: true }); }
+    catch (e) {
+      try { target.focus(); } catch (_ignored) { /* 触发控件已不可聚焦 */ }
+    }
+  }
+
+  function releaseOverlayState(restoreFocus) {
+    cancelOpenFrame();
+    root.classList.remove("is-open");
+    const frames=stack(), top=frames[frames.length-1]===root;
+    const at=frames.lastIndexOf(root);
+    if(at>=0)frames.splice(at,1);
+    if(!frames.length)lockTarget.classList.remove("u-scroll-lock");
+    if (top && restoreFocus !== false) restoreTriggerFocus();
+  }
+
+  mask.addEventListener("click", function () { if(isTop())api.close("mask"); });
+  xBtn.addEventListener("click", function () { if(isTop())api.close("x"); });
   doc.addEventListener("keydown", onKeydown);
   if (win && win.addEventListener) {
     win.addEventListener("resize", onResize);
@@ -167,17 +236,26 @@ export function createOverlay(opts) {
     body: body,
     get form() { return root.dataset.form; },
     isOpen: function () { return opened; },
-    open: function () {
+    open: function (trigger) {
       if (disposed || opened) return api;
       syncForm();
       if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
+      const active = doc.activeElement;
+      const candidate = trigger || active;
+      triggerEl = candidate && candidate !== doc.body && !root.contains(candidate) ? candidate : null;
       root.hidden = false;
-      // 双 rAF：等 hidden=false 后挂 .is-open 触发进入过渡（对齐旧壳
-      // closeSheet 的 rAF+show 类模式 app.js:1844-1845）
-      (win && win.requestAnimationFrame ? win.requestAnimationFrame(function () {
-        root.classList.add("is-open");
-      }) : root.classList.add("is-open"));
+      // 先按未变换的布局框定位触发控件，再进入展开态。确认面板用该原点
+      // 原位展开并在关闭时沿同一路径收回。
+      setTriggerOrigin(triggerEl);
       opened = true;
+      stack().push(root);
+      const reveal = function () {
+        openFrame = 0;
+        if (!disposed && opened) root.classList.add("is-open");
+      };
+      if (prefersReducedMotion()) reveal();
+      else if (win && win.requestAnimationFrame) openFrame = win.requestAnimationFrame(reveal);
+      else reveal();
       lockTarget.classList.add("u-scroll-lock");
       const f = focusables();
       if (f.length) { try { f[0].focus(); } catch (e) { /* focus 失败不阻塞打开 */ } }
@@ -187,13 +265,15 @@ export function createOverlay(opts) {
       if (disposed || !opened) return api;
       opened = false;
       const r = reason == null ? "x" : String(reason);
-      root.classList.remove("is-open");
-      lockTarget.classList.remove("u-scroll-lock");
-      // 退出过渡完成后再 hidden（对齐旧壳 closeSheet 延迟隐藏模式）
-      closeTimer = setTimeout(function () {
-        closeTimer = 0;
-        root.hidden = true;
-      }, 420);
+      releaseOverlayState();
+      if (prefersReducedMotion()) root.hidden = true;
+      else {
+        // 退出过渡完成后再 hidden（对齐旧壳 closeSheet 延迟隐藏模式）
+        closeTimer = setTimeout(function () {
+          closeTimer = 0;
+          root.hidden = true;
+        }, 420);
+      }
       if (typeof o.onClose === "function") {
         try { o.onClose(r); }
         catch (e) { console.debug("[v22ui] overlay onClose 异常：", e); }
@@ -204,8 +284,11 @@ export function createOverlay(opts) {
       if (disposed) return; // 幂等
       disposed = true;
       if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
-      root.classList.remove("is-open");
-      lockTarget.classList.remove("u-scroll-lock");
+      releaseOverlayState(false);
+      root.hidden = true;
+      panel.style.removeProperty("--u-overlay-origin-x");
+      panel.style.removeProperty("--u-overlay-origin-y");
+      root.removeAttribute("data-origin");
       doc.removeEventListener("keydown", onKeydown);
       if (win && win.removeEventListener) win.removeEventListener("resize", onResize);
       for (let i = 0; i < mqListeners.length; i++) {
@@ -218,6 +301,7 @@ export function createOverlay(opts) {
       mqListeners.length = 0;
       if (root.isConnected) root.remove();
       opened = false;
+      triggerEl = null;
     },
   };
 

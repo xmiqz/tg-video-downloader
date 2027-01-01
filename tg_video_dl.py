@@ -96,9 +96,10 @@ if getattr(sys, "frozen", False):
 else:
     APP_DIR = pathlib.Path(__file__).resolve().parent
 
-# 所有用户数据集中在程序平级的数据目录里（便携化）
-DATA_DIR_NAME = "TG视频下载器数据"
-DATA_DIR = APP_DIR / DATA_DIR_NAME
+# Existing portable directory wins on every start, regardless of current locale.
+# A new directory is localized exactly once, until it becomes an existing root.
+DATA_DIR, PORTABLE_DATA_AMBIGUOUS = config_service.portable_data_directory(APP_DIR)
+DATA_DIR_NAME = DATA_DIR.name
 CONFIG_PATH = DATA_DIR / "tg_config.json"
 SESSION_PATH = str(DATA_DIR / "tg_session")
 DEFAULT_DOWNLOAD_ROOT = DATA_DIR / "downloads"
@@ -350,10 +351,8 @@ def setup_credentials():
         cfg["api_hash"] = BUILTIN_API_HASH
         cfg["builtin_api"] = True
         print("（使用内置登录凭证，无需自行申请 API）")
-    if not cfg.get("phone"):
-        cfg["phone"] = input(
-            "手机号（含国家区号，不要加 +，例如 8613800000000）："
-        ).strip()
+    # A valid existing Telegram session does not require a stored phone number.
+    # The account service asks for login details only after authorization fails.
     save_config(cfg)
     return cfg
 
@@ -1333,6 +1332,12 @@ class Monitor:
             if m.date:
                 e["date"] = f"{m.date:%Y-%m-%d %H:%M}"
             e["text"] = getattr(m, "message", "") or ""
+            # Public Document metadata only; never infer the network endpoint.
+            dc = getattr(getattr(m, "document", None), "dc_id", None)
+            if type(dc) is int and 0 < dc <= 2**53 - 1:
+                e["file_dc"] = dc
+            else:
+                e.pop("file_dc", None)
 
     async def set_fetch(self, done, total, note="", fetching=True):
         async with self.lock:
@@ -1621,6 +1626,7 @@ class Monitor:
                     "retry_max": int(e.get("retry_max", 0) or 0),
                     # T51 纯增 1 键：本条下载账号（默认 main）
                     "acct": e.get("acct", ACCT_MAIN),
+                    **({"file_dc": e["file_dc"]} if "file_dc" in e else {}),
                     # text（消息原文）不随每秒轮询返回，前端展开时按需取
                 }
                 for e in self.entries
@@ -2124,6 +2130,34 @@ async def parallel_download(client, item, target, ctl, state=None):
 
 
 async def simple_download(client, item, target, ctl, state=None):
+    # Known small Telegram documents can use sequential, durable 512-KiB
+    # chunks. Unknown media/size stays on the original streaming path.
+    task = getattr((state or {}).get("session"), "task", None)
+    msg = item.get("msg")
+    document = getattr(getattr(msg, "media", None), "document", None)
+    media_id = getattr(document, "id", None)
+    media_size = getattr(document, "size", None)
+    size = item.get("size")
+    chunk = 512 * 1024
+    if (isinstance(task, dict) and task.get("id") and task.get("channel")
+            and type(media_id) is int and media_id > 0
+            and type(media_size) is int and type(size) is int
+            and media_size == size and chunk < size <= 4 * 1024 * 1024):
+        from dataclasses import replace
+        def identity(task, mid, source, target_name):
+            result = _resume_identity(task, mid, source, target_name)
+            result["document_id"] = media_id
+            result["method"] = "small-verified-v1"
+            return result
+
+        def prepare(work, ranges, key, file_size):
+            return prepare_resume_state(work, ranges, key, file_size, part_size=chunk)
+
+        return await transfer_engine.parallel_download(
+            client, item, target, ctl, state,
+            policy=replace(_transfer_policy(), part_size=chunk, concurrency=1),
+            hooks=replace(_transfer_hooks(), resume_identity=identity,
+                          prepare_resume=prepare), verify_parts=True)
     return await transfer_engine.simple_download(
         client, item, target, ctl, state, policy=_transfer_policy(),
         hooks=_transfer_hooks())
@@ -2260,7 +2294,7 @@ async def refresh_record(client, sess, item):
         src_comment=SRC_COMMENT, flood_error=FloodWaitError)
 
 
-async def download_one(client, item, target, ctl, state=None):
+async def download_one(client, item, target, ctl, state=None, *, deliver_verified=None):
     policy = download_orchestration.DownloadPolicy(
         default_source=SRC_CHANNEL,
         refresh_max=FILE_REFRESH_MAX,
@@ -2290,6 +2324,7 @@ async def download_one(client, item, target, ctl, state=None):
         skip_error=SkipFile,
         flood_error=FloodWaitError,
         reference_error=FileReferenceExpiredError,
+        deliver_verified=deliver_verified,
     )
     return await download_orchestration.download_one(
         client, item, target, ctl, state, policy=policy, hooks=hooks)
@@ -2461,6 +2496,32 @@ def scan_group_key(channel, base_title, folder):
             str(folder or "").strip())
 
 
+def scan_task_group_key(task, base_title):
+    """Logical task identity; SMB spools are per-task and are not destinations.
+
+    This grouping is informational only. The actual destination must still be
+    verified through the desktop profile store before any delivery is allowed.
+    """
+    channel = task.get("channel")
+    folder = task.get("folder")
+    key = scan_group_key(channel, base_title, folder)
+    if "smb_destination" not in task:
+        return key
+    destination = task.get("smb_destination")
+    if (type(destination) is not dict or set(destination) != {"kind", "id", "subdir"}
+            or destination.get("kind") != "smb"
+            or type(destination.get("id")) is not str
+            or re.fullmatch(r"smb-[a-f0-9]{64}", destination["id"]) is None):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    try:
+        subdir = model_types.normalize_smb_subdir(destination.get("subdir"))
+    except (TypeError, ValueError):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    if subdir != destination.get("subdir"):
+        return (*key[:2], "invalid-smb", str(task.get("id") or ""))
+    return (*key[:2], "smb", destination["id"], subdir)
+
+
 def scan_group_info(task, tasks=None):
     """读取任务所属逻辑库并汇总水位、日期、已存在键。
 
@@ -2474,15 +2535,14 @@ def scan_group_info(task, tasks=None):
     channel = str(task.get("channel") or "").strip()
     folder = str(task.get("folder") or "").strip()
     params = dict(params or {})
-    key = scan_group_key(channel, base_title, folder)
+    key = scan_task_group_key(task, base_title)
 
     group = []
     for candidate in tasks:
         cand_params = candidate.get("params") or {}
         cand_base = (str(cand_params.get("scan_base_title") or "").strip()
                      or scan_base_title(candidate.get("channel_title")))
-        if scan_group_key(candidate.get("channel"), cand_base,
-                          candidate.get("folder")) == key:
+        if scan_task_group_key(candidate, cand_base) == key:
             group.append(candidate)
 
     watermark_id = 0
@@ -2558,10 +2618,14 @@ def _reconcile_artifacts(folder, ti, *, finished_ok, task=None):
         marker_payload=_resume_marker_payload)
 
 
-def reconcile_task(task):
+def reconcile_task(task, *, promote_local=True):
+    # A local spool file is not proof of publication on the selected SMB share.
+    if task.get("smb_destination") is not None:
+        promote_local = False
     return reconcile_service.reconcile_task(
         task, part_size=PART, done_statuses=DONE_STATUSES,
-        active_statuses=RECONCILE_ACTIVE, promotable_statuses=RECONCILE_PROMOTABLE,
+        active_statuses=RECONCILE_ACTIVE,
+        promotable_statuses=RECONCILE_PROMOTABLE if promote_local else (),
         reconcile_artifacts=_reconcile_artifacts)
 
 
@@ -2831,6 +2895,8 @@ def apply_item_rename(task, ti, new_name=None):
 
 
 def apply_pending_rename(task, ti):
+    if isinstance(task, dict) and "smb_destination" in task:
+        return False
     return file_service.apply_pending_rename(
         task, ti, apply_item_rename=apply_item_rename)
 
@@ -3305,7 +3371,14 @@ SESSION_TOMBSTONES = {}
 SESSION_TOMBSTONE_TTL = 3.0
 
 
-def _application_dependencies():
+def _application_dependencies(*, deliver_verified=None):
+    # Bind one trusted session delivery without changing other application instances.
+    from functools import partial
+    download = (download_one if deliver_verified is None else
+                partial(download_one, deliver_verified=deliver_verified))
+    # A local spool is not proof of publication on its remote destination.
+    reconcile = (reconcile_task if deliver_verified is None else
+                 partial(reconcile_task, promote_local=False))
     return application_service.ApplicationDependencies(
         load_config=load_config,
         yield_config=_slow_yield_cfg,
@@ -3316,7 +3389,7 @@ def _application_dependencies():
         key_watch=KeyWatch,
         human=human,
         close_session=_close_session,
-        reconcile_task=reconcile_task,
+        reconcile_task=reconcile,
         record_key=_rec_key,
         pull_records=pull_records,
         describe_exception=describe_exception,
@@ -3324,7 +3397,7 @@ def _application_dependencies():
         item_control=ItemCtl,
         client_view=_ClientView,
         refresh_record=refresh_record,
-        download_one=download_one,
+        download_one=download,
         yield_manager=SlowYieldManager,
         task_counts=task_counts,
         paint=paint,
@@ -3346,6 +3419,7 @@ def _application_dependencies():
         moving_tasks=MOVING_TASKS,
         tombstones=SESSION_TOMBSTONES,
         tombstone_ttl=SESSION_TOMBSTONE_TTL,
+        requires_remote_delivery=deliver_verified is not None,
     )
 
 
@@ -3402,10 +3476,62 @@ async def _close_session(task_id, phase, detail, error=""):
 
 
 async def run_download_session(client, task, sess, *, gui=None,
-                               lazy_statuses=None):
+                               lazy_statuses=None, delivery_resolver=None):
+    deliver = None
+    try:
+        task_id = task["id"]
+        if not isinstance(task_id, str) or not task_id or task_id != sess.task_id:
+            raise ValueError("session/task mismatch")
+        if task.get("smb_destination") is not None:
+            if getattr(sess, "task", None) is not task:
+                raise ValueError("session/task mismatch")
+            from tvd_smb_task_delivery import is_local_folder
+            params = task.get("params")
+            if (any(key in task for key in (
+                    "scan_token", "scan_task_id", "scan_group_info"))
+                    or (isinstance(params, dict)
+                        and any(key in params for key in (
+                            "scan_token", "scan_task_id", "scan_base_title",
+                            "scan_date")))):
+                raise ValueError("scan_destination_not_allowed")
+            folder = pathlib.Path(task["folder"]).expanduser()
+            resolved = folder.resolve()
+            if (not folder.is_absolute() or resolved.name != task_id
+                    or resolved.parent.name != "smb-spool"
+                    or not is_local_folder(folder)):
+                raise ValueError("spool_identity_mismatch")
+            root = pathlib.Path(
+                get_download_root(load_config())
+            ).expanduser().resolve()
+            try:
+                folder.resolve().relative_to(root)
+                inside_download_root = True
+            except ValueError:
+                inside_download_root = False
+            if inside_download_root:
+                raise ValueError("spool_inside_download_root")
+            prebound = getattr(sess, "smb_delivery", None)
+            if prebound is not None:
+                if not callable(prebound):
+                    raise TypeError("invalid delivery")
+                deliver = prebound
+            elif delivery_resolver is not None:
+                deliver = delivery_resolver(task_id)
+            if not callable(deliver):
+                raise ValueError("missing verified delivery")
+        elif delivery_resolver is not None:
+            # This callable is injected at trusted startup, not supplied by RPC
+            # or imported tasks. Only enrolled tasks may resolve a delivery.
+            deliver = delivery_resolver(task_id)
+            if deliver is not None and not callable(deliver):
+                raise TypeError("invalid delivery")
+    except (KeyError, OSError, ValueError, TypeError, ImportError):
+        error = "Selected SMB destination is unavailable."
+        await _close_session(sess.task_id, "error", error, error)
+        return {"status": "error", "error": error, "counters": {}}
     return await application_service.run_download_session(
         client, task, sess, gui=gui, lazy_statuses=lazy_statuses,
-        deps=_application_dependencies())
+        deps=_application_dependencies(deliver_verified=deliver))
 
 
 def _tui_phase_cb():
@@ -4660,6 +4786,8 @@ async def new_task_flow(client, args=None, pool=None):
 async def run():
     args = sys.argv[1:]
     setup_console_utf8()
+    if PORTABLE_DATA_AMBIGUOUS:
+        print("发现多个已有数据目录；沿用原有优先目录，不自动合并。")
     ensure_dirs_and_migrate()
 
     # T51：账号池（唯一调度内核）；T55：登录入口回路——主菜单
@@ -4670,7 +4798,13 @@ async def run():
     try:
         while True:
             cfg = setup_credentials()
+            had_phone = bool(cfg.get("phone"))
             client = await pool.login_main_tui(cfg)
+            if not had_phone and cfg.get("phone"):
+                # Only retain the explicitly entered login phone after success.
+                latest = load_config()
+                latest["phone"] = cfg["phone"]
+                save_config(latest)
             if args:
                 # 命令行参数模式：直接新建任务（兼容旧用法，一次即退）
                 await new_task_flow(client, args, pool=pool)

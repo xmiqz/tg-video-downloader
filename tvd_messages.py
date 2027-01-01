@@ -2,12 +2,31 @@
 from tvd_models import Task, SessionSnapshot, transition_item
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Callable
 
 from telethon.errors import FloodPremiumWaitError
 
 from tvd_download_errors import DeterministicDownloadError
+
+
+_PUBLIC_MESSAGE_LINK = re.compile(
+    r"(?:https?://)?t\.me/([A-Za-z0-9_]{4,})/[0-9]+/?(?:[?#].*)?",
+    re.IGNORECASE,
+)
+
+
+def _saved_channel_peer(channel):
+    # Older tasks keep the input permalink as their channel identity. Resolve
+    # the peer by username, but never rewrite the persisted identity used by
+    # resumable downloads or infer a peer from private/invite links.
+    value = str(channel or "").strip()
+    match = _PUBLIC_MESSAGE_LINK.fullmatch(value)
+    if match and match.group(1).lower() not in {"joinchat", "share"}:
+        return match.group(1)
+    named = re.fullmatch(r"@?([A-Za-z0-9_]{4,})/[0-9]+", value)
+    return named.group(1) if named else channel
 
 
 @dataclass(frozen=True)
@@ -34,7 +53,7 @@ async def refresh_record(client, sess, item, *, hooks, src_channel, src_comment,
     ent_key = (id(raw_client), src)
 
     async def _resolve_entity():
-        chan = await client.get_entity(task["channel"])
+        chan = await client.get_entity(_saved_channel_peer(task["channel"]))
         if src == src_channel:
             return chan
         disc = await hooks.get_discuss_entity(client, chan)
@@ -82,7 +101,7 @@ async def refresh_record(client, sess, item, *, hooks, src_channel, src_comment,
 
 async def enrich_task_items(client, task, *, hooks, src_channel, src_comment, flood_error):
     """从 Telegram 拉取全部条目消息，补全旧任务缺失的 text/duration。"""
-    entity = await client.get_entity(task["channel"])
+    entity = await client.get_entity(_saved_channel_peer(task["channel"]))
     groups = {src_channel: [], src_comment: []}
     for ti in task["items"]:
         src = ti.get("src") or src_channel
@@ -162,7 +181,8 @@ async def pull_records(client, task, statuses, progress=None, mon=None, *, hooks
                     raise
                 await asyncio.sleep(2 * transient_attempt)
 
-    entity = await pull_with_wait(lambda: client.get_entity(task["channel"]))
+    peer = _saved_channel_peer(task["channel"])
+    entity = await pull_with_wait(lambda: client.get_entity(peer))
 
     groups = {src_channel: [], src_comment: []}
     rejected = 0

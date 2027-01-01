@@ -1,12 +1,12 @@
 # 桌面构建与 CI 依赖锁
 
-桌面构建和 CI 使用 CPython 3.12。锁文件分开，避免把测试工具或 GUI 依赖装入不需要它们的打包环境：
+3.1 Windows GUI/TUI 正式构建使用 CPython 3.14.11，并要求 OpenSSL 3.5.10 或更新版本；Linux/macOS CLI 和仓库 CI 测试使用 CPython 3.12。现有 Windows 通用依赖锁仍以 CPython 3.12 为解析基线，实际 Windows 构建须按锁校验安装。锁文件分开，避免把测试工具或 GUI 依赖装入不需要它们的打包环境：
 
 - Windows GUI/TUI（x64、ARM64）：`requirements-desktop-windows.txt`，复用服务依赖，再加 PyInstaller。
 - Linux/macOS CLI（各 x64、ARM64）：`requirements-desktop-cli.txt`。
 - 仓库测试（Ubuntu/Windows x64）：`requirements-dev.txt`，供生成 `requirements-ci-lock.txt`。
 
-用 uv 0.13.9 重新生成对应锁。下例以 Windows 构建为例；其他锁将输入和输出文件名换成上面对应的文件：
+用 uv 0.13.9 重新生成对应锁。下例复现现有 Windows 锁的 Python 3.12 解析基线，不代表 Windows 打包时的 Python 版本；其他锁使用对应输入和输出文件：
 
 ```bash
 uv pip compile requirements-desktop-windows.txt --python-version 3.12 \

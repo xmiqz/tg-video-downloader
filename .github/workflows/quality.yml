@@ -4,18 +4,19 @@ on:
   pull_request:
     paths:
       - '*.py'
-      - 'tests/**'
+      - 'web/**'
+      - '.github/workflows/ci.yml'
       - 'tools/**'
       - 'requirements-*.txt'
       - '.github/workflows/quality.yml'
   push:
-    branches: [main, release/3.0]
+    branches: [main, "release/**"]
   workflow_dispatch:
     inputs:
       enforce_release_coverage:
-        description: 'Fail the check if TVD 3.0 coverage is below either release target'
+        description: 'Both coverage floors are mandatory on all runs'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -51,21 +52,5 @@ jobs:
           python -m mypy --check-untyped-defs --follow-imports=silent --ignore-missing-imports
           --python-version 3.12 tvd_models.py tvd_integrity.py tvd_download_errors.py
           tvd_io.py tvd_storage.py tvd_retry.py
-      - name: Measure branch and statement coverage
-        run: |
-          python -m coverage run --branch --source=. -m pytest -q
-          python -m coverage json -q -o "$RUNNER_TEMP/tvd-coverage.json"
-      - name: Compare with unchanged release targets
-        shell: bash
-        env:
-          ENFORCE_COVERAGE: ${{ inputs.enforce_release_coverage }}
-          ENFORCE_CORE: ${{ github.event_name == 'pull_request' && github.head_ref == 'release/3.0' && github.base_ref == 'main' }}
-        run: |
-          set -euo pipefail
-          options=()
-          if [[ "$ENFORCE_COVERAGE" == true ]]; then
-            options+=(--enforce)
-          elif [[ "$ENFORCE_CORE" == true ]]; then
-            options+=(--enforce-core)
-          fi
-          python -m tools.coverage_gate "$RUNNER_TEMP/tvd-coverage.json" "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify both coverage floors and the complete private test matrix
+        run: python -I tools/verify_qa.py "$GITHUB_SHA"

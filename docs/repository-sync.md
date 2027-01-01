@@ -1,0 +1,53 @@
+# 仓库结构与同步规则
+
+## 分支
+
+| 分支 | 用途 |
+| --- | --- |
+| `main` | 稳定正式版，只经评审合入 |
+| `release/3.1` | 3.1 候选与修复 |
+| `develop/3.1.1` | 下载、媒体与兼容性 |
+| `develop/3.2` | 独立的控制、桌面与平台能力 |
+
+每条开发线使用独立工作树。临时工作通过评审合入，核对完成后清理。
+按模块提交，每次只同步明确授权的里程碑。推送前核对目标、完整提交范围、
+暂存内容、私有信息、正式文档、构建和同一提交的验收记录。
+独立评审通过后只允许快进。不得直接推送主线或改写已公开历史。
+
+## 目录
+
+- `web/` 放浏览器客户端，`web/js/views/` 管理各视图，`web/css/` 管理样式。
+- `server_*.py` 负责浏览器服务，`gui.py` 和 `wv2_*.py` 提供桌面宿主。
+- `tg_video_dl.py` 是命令行入口。`tvd_*.py` 是共用业务模块，按下载、任务、媒体和存储命名。保留这些导入路径以兼容现有入口与打包器。
+- `build.py`、`build/tvg.ico`、`Dockerfile`、`compose.yaml` 是桌面和容器的构建、部署入口。
+- `tools/` 与 `.github/workflows/` 保留构建、覆盖率、依赖安全和发布校验。
+- `docs/` 保留现行手册。`release-notes/` 保留当前候选的正式说明。[历史版本](screenshot-archive.md)可由固定标签追溯。
+
+## 独立验收
+
+维护者在隔离的 Windows 和 Linux 工作区检出同一提交，校验私有套件清单，
+运行完整 Python 与 Node 测试、[质量检查](quality-checks.md)和依赖安全门禁。
+核对每个用例和跨平台跳过原因。空集、丢失用例、失败、覆盖不足或证据过期均阻止签发。
+中间文件、测试源码、报告和录屏只留在私有验收环境。
+
+公开仓库通过 `refs/notes/tvd-qa-v1` 保存最小签名结果。它不创建分支或标签。
+签名覆盖门禁版本、通过状态、完整提交号、私有清单的 SHA-256 和签发时间。
+验证密钥固定在 `tools/verify_qa.py` 中。私有签发密钥只由授权环境保管。
+密钥轮换和门禁变更均需独立审查并重跑私有回归。
+
+在对应提交的干净检出目录中运行 `python -I tools/verify_qa.py <完整提交号>`。
+检查需要可读取 `origin` 的 Git 和支持签名验证的 OpenSSH。
+签名最长有效七天。缺失、取回失败、密钥不符、未来时间或提交变化都会阻止放行。
+PR 校验实际检出的合并提交，变基或重新合并后需要重新验收。
+提交与验收记录一并同步，随后核对远端分支和签名。
+正式发布还需独立通过版本、构建、镜像、实机和发布门禁。
+
+## Verification · 検証
+
+Run `python -I tools/verify_qa.py <commit>` at the exact checkout with Git and OpenSSH.
+The signed Windows and Linux result expires after seven days.
+[Quality checks](quality-checks.en.md) apply to both platforms.
+
+Git と OpenSSH を使い、対象コミットで `python -I tools/verify_qa.py <commit>` を実行します。
+Windows と Linux の署名付き結果の有効期間は最長 7 日です。
+両環境に[品質基準](quality-checks.ja.md)を適用します。

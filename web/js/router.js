@@ -1,4 +1,5 @@
-import { installWallpaperMaterial } from "./wallpaper-material.js";
+import { installWallpaperMaterial, createWallpaperTone, wallpaperTone } from "./wallpaper-material.js";
+import { createOverlay } from "./ui/overlay.js";
 // ============================================================
 // router.js — T8 v2.2 新壳路由与响应式应用外壳（全版地基）
 //
@@ -34,7 +35,7 @@ import { createScrollGuard } from "./motion/scroll-guard.js";
 import { markStill } from "./motion/calm.js";
 import { mountXian } from "./motion/xian.js";
 
-import { activeLanguage, applyTranslations, subscribeLanguage, t, tr } from "./i18n.js";
+import { activeLanguage, applyTranslations, subscribeLanguage, t } from "./i18n.js";
 
 const views = {
   login: loginView,
@@ -134,6 +135,12 @@ export function matchRoute(routes, path) {
 
 function resolve(routes, path) {
   const m = matchRoute(routes, path);
+  // Keep accepting the in-shell editor URL shipped in earlier releases, but
+  // send it to the task library. Its onEnter calls the one supported editor
+  // entry and the address is normalized back to /tasks.
+  if (m && m.name === "editor") {
+    return { name: "tasks", params: { legacyEditorId: m.params.id }, path: DEFAULT_ROUTE };
+  }
   if (m) return { name: m.name, params: m.params, path: path };
   // 根路径与未匹配（404）一律回默认路由；由调用方以 replace 语义写入，
   // 不产生垃圾历史条目。
@@ -237,6 +244,7 @@ export function createRouter(deps) {
   //    版面上、底层视图保持挂载可见；/login 不参与视图切换，进入只叠卡、
   //    离开只收卡，不触发底层视图 onLeave/重入）——
   let loginOpen = false;
+  let loginOverlay = null;
   // T19f-G：叠卡前底层视图路径（点弹窗外收卡后回原版面；深链直进兜默认）
   let loginReturnPath = DEFAULT_ROUTE;
 
@@ -278,12 +286,17 @@ export function createRouter(deps) {
       nodes.set("login", node);
       mounts.delete("login");
     }
-    // 弹层节点直挂 body（fixed 遮罩；视图宿主之外不占版面流）
-    if (node && node.parentNode !== doc.body) doc.body.appendChild(node);
-    // T19f-G：记底层路径（仅非重入时覆盖）+遮罩点击收卡（重复 add 幂等）
+    // The browser uses the exact same overlay lifecycle as directory browsing.
+    // Injected router-only test hosts retain the original direct mount seam.
     if (state.current && state.current !== path) loginReturnPath = state.current;
-    if (node) node.addEventListener("click", onLoginMaskClick);
     loginOpen = true;
+    if(node && d.makeLoginOverlay) {
+      if(!loginOverlay) loginOverlay=d.makeLoginOverlay(node,()=>{if(loginOpen)dismissLoginOverlay();});
+      if(!loginOverlay.isOpen())loginOverlay.open(params?.trigger);
+    } else {
+      if (node && node.parentNode !== doc.body) doc.body.appendChild(node);
+      if (node) node.addEventListener("click", onLoginMaskClick);
+    }
     if (typeof lv.onEnter === "function") lv.onEnter(params || {});
     if (typeof lv.title === "string" && lv.title) doc.title = lv.title;
     state.current = path;
@@ -297,7 +310,13 @@ export function createRouter(deps) {
     const lv = viewSet.login;
     if (lv && typeof lv.onLeave === "function") lv.onLeave();
     const ln = nodes.get("login");
-    if (ln) {
+    if (loginOverlay) {
+      const previous=loginOverlay;
+      loginOverlay=null;
+      previous.close("route");
+      const delay=win.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:440;
+      setTimeout(()=>previous.destroy(),delay);
+    } else if (ln) {
       ln.removeEventListener("click", onLoginMaskClick); // T19f-G 对称回收
       if (ln.parentNode) ln.parentNode.removeChild(ln);
     }
@@ -346,6 +365,7 @@ export function createRouter(deps) {
     const swapView = function () {
       if (pn && pn.parentNode) pn.parentNode.removeChild(pn);
       if (host && node && node.parentNode !== host) host.appendChild(node);
+      if (node?.querySelectorAll) applyTranslations(node);
     };
     const allowVT = allowsViewTransition(doc.documentElement);
     const vt = allowVT
@@ -384,7 +404,10 @@ export function createRouter(deps) {
     applyAddress(r, path, !!(opts && opts.replace));
     // /login 携受控提示（2.1 showLoginCard(notice)）：opts.notice 直达 onEnter
     if (r.name === "login") {
-      await renderLogin({ notice: (opts && opts.notice) || "" }, r.path);
+      const params={notice:(opts && opts.notice)||""};
+      if(opts?.accountId)params.accountId=opts.accountId;
+      if(opts?.trigger)params.trigger=opts.trigger;
+      await renderLogin(params, r.path);
       return;
     }
     await render(r.name, r.params, r.path);
@@ -486,11 +509,16 @@ function navLineIcon(name) {
     NAV_LINE_ICONS[name] + '</svg>';
 }
 
-function navLinkHtml(name, label, ico) {
-  return '<a class="sh-nav-item" data-nav="' + name + '" href="#" ' +
-    'data-i18n-aria="' + name + '" aria-label="' + label +
+export function navLinkHtml(name, label, ico, shortLabel = name, variant = "") {
+  const create = name === "new";
+  const ariaKey = create ? "newTaskShort" : name;
+  const textKey = create ? "newTaskShort" : shortLabel;
+  const text = create ? t(textKey, "zh-CN") : label;
+  const classes = "sh-nav-item" + (create ? " sh-new-task" : "") + (variant ? " " + variant : "");
+  return '<a class="' + classes + '" data-nav="' + name + '" href="#" ' +
+    'data-i18n-aria="' + ariaKey + '" aria-label="' + text +
     '"><span class="sh-nav-ico" aria-hidden="true">' + ico + '</span><span class="sh-nav-label" ' +
-    'data-i18n="' + name + '">' + label + "</span></a>";
+    'data-i18n="' + textKey + '">' + text + "</span></a>";
 }
 
 function drawerLink(it) {
@@ -498,20 +526,21 @@ function drawerLink(it) {
 }
 
 // 侧底/抽屉脚 me-box（T19a 布局对标：2.1 index.html:91-111）：me 主体
-// data-nav=login（委托开登录弹层），power 钮独立登出（boot 内监听，
-// stopPropagation）。T19b：双实例共用类钩子（抽屉脚同款承接，
-// id 会撞重复故一律类选择器）。
+// data-nav=login（委托开登录弹层）。Telegram 账号断开只放在设置页各自
+// 账号行；壳层不再提供重复的登出动作。T19b：双实例共用类钩子（抽屉脚
+// 同款承接，id 会撞重复故一律类选择器）。
+// Account-list is the authoritative cached account snapshot, not the primary
+// me() profile. Do not expose a full phone in navigation or invent online state.
+export function navAccountRows(reply) {
+  return loginView.accountOverviewRows(reply);
+}
+
 function meBoxHtml() {
-  return '<div class="sh-me" data-nav="login" role="button" tabindex="0" ' +
+  return  '<div class="sh-me" data-nav="login" data-account-id="main" role="button" tabindex="0" ' +
     'aria-label="账号与登录" data-i18n-aria="account">' +
     '<div class="sh-me-avatar" aria-hidden="true"></div>' +
     '<div class="sh-me-meta"><div class="sh-me-name" data-i18n="signedOut">未登录</div>' +
-    '<div class="sh-me-user"></div></div>' +
-    '<button class="sh-me-logout" type="button" ' +
-    'title="退出登录" data-i18n-title="logout" aria-label="退出登录" data-i18n-aria="logout">' +
-    '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">' +
-    '<path fill="currentColor" d="M13 3h-2v10h2V3zm4.83 2.17-1.42 1.42C17.99 7.86 19 9.81 19 12c0 3.87-3.13 7-7 7s-7-3.13-7-7c0-2.19 1.01-4.14 2.58-5.42L6.17 5.17C4.23 6.82 3 9.26 3 12c0 4.97 4.03 9 9 9s9-4.03 9-9c0-2.74-1.23-5.18-3.17-6.83z"/>' +
-    "</svg></button></div>";
+    '<div class="sh-me-user"></div></div></div>';
 }
 
 function recentTaskSection() {
@@ -532,10 +561,9 @@ function buildShellDom() {
   const barItems =
     '<button class="sh-bar-menu" id="sh-burger" type="button" aria-label="打开导航菜单" data-i18n-aria="openNav" ' +
     'aria-haspopup="dialog" aria-controls="sh-side" aria-expanded="false">' + navLineIcon("menu") + "</button>" +
-    navLinkHtml("tasks", "任务库", navLineIcon("tasks")) +
-    '<a class="sh-bar-fab" data-nav="new" href="#" aria-label="新建下载" data-i18n-aria="new">' +
-    '<span class="sh-nav-ico" aria-hidden="true">' + navLineIcon("new") + "</span></a>" +
-    navLinkHtml("active", "下载中", navLineIcon("active")) +
+    navLinkHtml("tasks", "任务库", navLineIcon("tasks"), "phoneTasks") +
+    navLinkHtml("new", "", navLineIcon("new"), "newTaskShort", "sh-bar-fab") +
+    navLinkHtml("active", "下载中", navLineIcon("active"), "phoneActive") +
     navLinkHtml("settings", "设置", navLineIcon("settings"));
   root.innerHTML =
     // 液态玻璃折射滤镜 defs：仅新壳 DOM 存在；旧壳（开关关）零出现。
@@ -563,7 +591,7 @@ function buildShellDom() {
     '<nav class="sh-side-nav sh-drawer-nav" aria-label="下载导航" data-i18n-aria="downloadNav">' + sideNav + "</nav>" +
     recentTaskSection() +
     '<section class="sh-side-foot sh-drawer-account" aria-label="Telegram 账号" data-i18n-aria="telegramAccount">' +
-    '<p class="sh-drawer-caption" data-i18n="telegramAccount">Telegram 账号</p>' + meBoxHtml() + '</section></div>' +
+    '<p class="sh-drawer-caption" data-i18n="telegramAccount">Telegram 账号</p>' + meBoxHtml() + '<div class="sh-me-alternates" aria-live="polite" hidden></div></section></div>' +
     '<nav class="sh-side-actions sh-drawer-foot" aria-label="快捷操作" data-i18n-aria="shortNav">' + actions + '</nav>' +
     "</aside>" +
     // 主内容（视图宿主）；guest-bar/boot-err 置顶（对齐 2.1 .main 首子：
@@ -644,7 +672,7 @@ export async function boot() {
   lumCv.height = 8;
   const lumCtx = lumCv.getContext("2d", { willReadFrequently: true });
   let lumLast = 0;
-  function lumSample(url) {
+  function lumSample(url, complete) {
     try {
       const img = new Image();
       img.onload = function () {
@@ -655,14 +683,12 @@ export async function boot() {
           for (let i = 0; i < d.length; i += 4) {
             sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
           }
-          const lum = sum / (d.length / 4);
-          const de = doc.documentElement;
-          if (lum >= 140) de.setAttribute("data-lum", "bright");
-          else de.setAttribute("data-lum", "dark");
-        } catch (e) { /* canvas 读取失败维持现状 */ }
+          complete(sum / (d.length / 4));
+        } catch (e) { complete(null); }
       };
+      img.onerror = function () { complete(null); };
       img.src = url;
-    } catch (e) { /* 解码失败维持现状 */ }
+    } catch (e) { complete(null); }
   }
   // Both liquid and the daily-wallpaper theme put an arbitrary image behind
   // the text, so both need the same brightness switch. Liquid re-samples on a
@@ -674,14 +700,20 @@ export async function boot() {
     return de.classList.contains("liquid")
       || de.getAttribute("data-theme") === "wallpaper";
   }
-  function setLum(value) {
-    const lum = Number(value);
-    if (!Number.isFinite(lum)) return false;
+  function paintLum(tone) {
     const de = doc.documentElement;
-    if (lum >= 140) de.setAttribute("data-lum", "bright");
-    else de.setAttribute("data-lum", "dark");
+    if (!tone) { de.removeAttribute("data-lum"); return; }
+    if (de.getAttribute("data-lum") !== tone) de.setAttribute("data-lum", tone);
+  }
+  function setLum(value) {
+    const tone = wallpaperTone(value);
+    if (!tone) return false;
+    paintLum(tone);
     return true;
   }
+  const staticTone = createWallpaperTone({paint: paintLum, decode: lumSample});
+  let liquidGeneration = 0;
+  let lastWallpaperUrl = "";
   // 壁纸换图后卡片材质会留下「第一帧」的合成接缝：backdrop-filter 的模糊面
   // 仍按旧背景栅格化，卡片左缘会多出一条 10px 亮带，直到下一次重绘才消失
   // （用户实测：刷新一下就没、重启又有）。这里在壁纸图解码完成后，用两帧
@@ -721,40 +753,49 @@ export async function boot() {
         && !isWallpaperAsset) {
       return;
     }
-    backdropEl.style.backgroundImage = url ? 'url("' + url + '")' : "";
+    if (isWallpaperAsset && doc.documentElement.getAttribute("data-theme") !== "wallpaper") return;
+    const nextImage = url ? 'url("' + url + '")' : "";
+    if (backdropEl.style.backgroundImage !== nextImage) backdropEl.style.backgroundImage = nextImage;
     // The optical rim samples only the backdrop, never a snapshot of page text.
     // Use the same CSS-parsed image so it cannot drift after a wallpaper swap.
     const opticsImage = backdropEl.style.backgroundImage;
     if (opticsImage) root.style.setProperty("--sh-optical-source", opticsImage);
     else root.style.removeProperty("--sh-optical-source");
     if (isWallpaperAsset) {
-      repaintAfterImage(url);
+      ++liquidGeneration;
+      if (url !== lastWallpaperUrl) {
+        lastWallpaperUrl = url;
+        repaintAfterImage(url);
+      }
+      staticTone.select(url, backendLum);
       if (wallpaperMaterial) wallpaperMaterial(url);
-    } else if (wallpaperMaterial) {
-      wallpaperMaterial("");
-    }
-    if (!url || !themeNeedsLum()) {
-      doc.documentElement.removeAttribute("data-lum");
-      lumLastUrl = "";
       return;
     }
-    // The server can measure the final encoded image (including gamma and
-    // glass tint). Prefer that value; only older plain-string events fall
-    // back to canvas decoding in the page.
+    lastWallpaperUrl = "";
+    staticTone.reset();
+    if (wallpaperMaterial) wallpaperMaterial("");
+    if (!url || !themeNeedsLum()) {
+      ++liquidGeneration;
+      paintLum(null);
+      lumLastUrl = "";
+      lumLast = 0;
+      return;
+    }
+    // Liquid capture retains the previous valid color during throttling.
     if (setLum(backendLum)) {
+      ++liquidGeneration;
       lumLastUrl = url;
       lumLast = Date.now();
       return;
     }
-    // Never let a previous wallpaper's brightness classify a new image while
-    // its replacement is still being decoded.
-    doc.documentElement.removeAttribute("data-lum");
-    if (url === lumLastUrl) return;   // 壁纸是静态图，同一张不必重采
-    lumLastUrl = url;
     const now = Date.now();
-    if (now - lumLast < 1500) return;
+    if (url === lumLastUrl || now - lumLast < 1500) return;
+    lumLastUrl = url;
     lumLast = now;
-    lumSample(url);
+    const ticket = ++liquidGeneration;
+    lumSample(url, value => {
+      if (ticket === liquidGeneration && doc.documentElement.classList.contains("liquid")) setLum(value);
+    });
   };
 
   // 主题镜像（对齐 2.1 app.js:2551-2562 applyAppearance）：localStorage.appearance
@@ -772,7 +813,7 @@ export async function boot() {
     // Drop the previous image and luminance class before selecting the next
     // material. Bing -> liquid otherwise leaves the old wallpaper visible
     // until capture succeeds (and forever if capture never arrives).
-    doc.documentElement.removeAttribute("data-lum");
+    if (!sameMaterial) doc.documentElement.removeAttribute("data-lum");
     if (!sameMaterial) win._setBackdrop("");
     // wallpaper 主题沿用暗色令牌，data-theme 只用来选中壁纸图层
     doc.documentElement.setAttribute(
@@ -790,14 +831,22 @@ export async function boot() {
     const language = activeLanguage();
     doc.documentElement.lang = language;
     applyTranslations(root, language);
+    doc.querySelectorAll(".u-toaster").forEach(host => applyTranslations(host, language));
     doc.title = routeTitle ? t(routeTitle, language) + " - " + t("app", language) : t("app", language);
   }
   doc.body.appendChild(root);
+  // The trusted native SMB panel still owns its own form, credentials and
+  // dismissal. Mirror its open/close visually without adding a web RPC.
+  const smbScrim=doc.createElement("div");
+  smbScrim.className="u-overlay-mask sh-native-smb-scrim";
+  smbScrim.setAttribute("aria-hidden","true");
+  doc.body.appendChild(smbScrim);
+  win.addEventListener("tg:smb_panel_opened",()=>smbScrim.classList.add("is-open"));
+  win.addEventListener("tg:smb_profiles_changed",()=>smbScrim.classList.remove("is-open"));
   updateShellLanguage();
   function refreshLocale() {
     updateShellLanguage();
-    // Optional view hooks update labels in place: never tear down forms or
-    // background treatments just because the local language changed.
+    if (win.__t8me?.renderAlternates) win.__t8me.renderAlternates();
     for (const view of Object.values(views)) {
       if (typeof view.onLanguageChange === "function") {
         try { view.onLanguageChange(); } catch (e) { console.warn("Could not update view labels", e); }
@@ -937,10 +986,16 @@ export async function boot() {
   const railMenu = doc.getElementById("sh-rail-menu");
   const drawerClose = doc.getElementById("sh-drawer-close");
   let recentSelection = 0;
-  async function showRecentTask(taskId) {
+  async function showRecentTask(taskId, active = false) {
     const selection = ++recentSelection;
     closeDrawer();
     closeRail();
+    if (active) {
+      await router.navigate("/active");
+      const isCurrent = () => selection === recentSelection && router.current === "/active";
+      if (isCurrent()) activeView.requestRecentTaskJump(taskId, isCurrent);
+      return;
+    }
     await router.navigate("/tasks");
     const isCurrent = () => selection === recentSelection && router.current === "/tasks";
     if (isCurrent()) await tasksView.openSheet(taskId, isCurrent);
@@ -954,16 +1009,34 @@ export async function boot() {
   });
   let sideRecentVisible = false;
   let lastSideRead = -Infinity;
-  // Do not poll the task store from persistent chrome; refresh on navigation
-  // or returning to a wide viewport, and share in-flight library reads.
-  function refreshSideRecent() {
+  // The task library already reads summaries; reuse them instead of polling chrome.
+  win.addEventListener("tg:task_summaries", ev => {
+    if (!Array.isArray(ev.detail)) return;
+    sideRecent.acceptSummaries(ev.detail);
+    lastSideRead = Date.now();
+  });
+  let sideRecentDirty = false;
+  let sideRecentRefreshTimer = null;
+  // Refresh visible chrome after real job changes without polling task summaries.
+  function refreshSideRecent(reopened = false) {
     if (root.getAttribute("data-shell-form") !== "side" && !railIsOpen() && !drawerEl.classList.contains("open")) return;
     const now = Date.now();
-    if (sideRecentVisible && now - lastSideRead < 5000) return;
+    if (!sideRecentDirty && sideRecentVisible && (!reopened || now - lastSideRead < 5000)) return;
+    const preserve = sideRecentDirty || Number.isFinite(lastSideRead);
+    sideRecentDirty = false;
     sideRecentVisible = true;
     lastSideRead = now;
-    sideRecent.open();
+    sideRecent.open({ preserve });
   }
+  win.addEventListener("tg:job_update", function (ev) {
+    if (activeView.classifyDownloadJob(ev.detail).kind !== "refresh") return;
+    sideRecentDirty = true;
+    if (sideRecentRefreshTimer !== null) return;
+    sideRecentRefreshTimer = win.setTimeout(function () {
+      sideRecentRefreshTimer = null;
+      refreshSideRecent();
+    }, 120);
+  });
   function syncSideForm(form) {
     const phone = form === "bar";
     railEl.classList.toggle("sh-drawer", phone);
@@ -985,7 +1058,7 @@ export async function boot() {
     maskEl.classList.add("open");
     phoneMenu.setAttribute("aria-expanded", "true");
     drawerClose.focus({ preventScroll: true });
-    refreshSideRecent();
+    refreshSideRecent(true);
   }
   function closeDrawer() {
     if (!drawerEl.classList.contains("open")) return;
@@ -1011,7 +1084,7 @@ export async function boot() {
     railMenu.setAttribute("data-i18n-aria", "collapseNav");
     railMenu.setAttribute("aria-label", t("collapseNav"));
     maskEl.classList.add("open");
-    refreshSideRecent();
+    refreshSideRecent(true);
   }
   function closeRail({ breakpoint = false } = {}) {
     if (!railIsOpen()) return;
@@ -1126,6 +1199,12 @@ export async function boot() {
     scroll: scrollEl,
     host: doc.getElementById("sh-viewhost"),
     views: views,
+    makeLoginOverlay(node,onClose) {
+      const overlay=createOverlay({content:node,ariaLabel:t("account"),onClose});
+      overlay.el.classList.add("lg-shared-overlay");
+      doc.body.appendChild(overlay.el);
+      return overlay;
+    },
     onNav: function (name, path) {
       routeTitle = path === "/login" ? "login" : name;
       updateShellLanguage();
@@ -1148,7 +1227,8 @@ export async function boot() {
     e.preventDefault();
     const nm = t.getAttribute("data-nav");
     recentSelection++;
-    router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
+    if(t.dataset.accountId) router.navigate("/login",{force:true,accountId:t.dataset.accountId,trigger:t});
+    else router.navigate(nm === "editor" ? "/task/-/edit" : "/" + nm);
   });
 
   await router.start();
@@ -1163,21 +1243,27 @@ export async function boot() {
   let booting = false;
   let guestPollId = null;
   let guestPollBusy = false;
+  let guestRecoveryOnly = false;
 
   function guestBarShow(text) {
     if (!guestBar) return;
-    guestBar.textContent = text || tr("未登录 · 点此登录", "Not signed in · Sign in", "未ログイン · ログイン");
+    const label = text === "未登录 · 点此重试" ? "skydiveUi70" : "skydiveUi69";
+    guestBar.setAttribute("data-i18n", label);
+    guestBar.textContent = t(label);
     guestBar.hidden = false;
   }
   function guestBarHide() {
     if (guestBar) guestBar.hidden = true;
     guestBarBootOff();
     guestPollStop();
+    guestRecoveryOnly = false;
+    bootErrShow("");
   }
   function guestBarBootOn() {
     if (!guestBar) return;
     booting = true;
-    guestBar.textContent = tr("正在连接 Telegram…", "Connecting to Telegram…", "Telegram に接続中…");
+    guestBar.setAttribute("data-i18n", "skydiveUi71");
+    guestBar.textContent = t("skydiveUi71");
     guestBar.hidden = false;
     guestBar.classList.add("sh-guestbar--booting");
   }
@@ -1212,9 +1298,9 @@ export async function boot() {
     try {
       const st = await api.login_state();
       if (st && st.logged_in && st.guest !== true) {
-        guestPollStop();
         guestBarHide();
-      } else if (st && st.guest !== true && st.logged_in !== true) {
+        meSync();
+      } else if (!guestRecoveryOnly && st && st.guest !== true && st.logged_in !== true) {
         guestPollStop();
         guestBarHide();
         if (win.__t8router.current !== "/login") {
@@ -1230,6 +1316,7 @@ export async function boot() {
   //（afterLogin → hideGuestBar）。sync 为保底同步（按 login_state 裁决）。
   win.__t8guest = {
     show: function (text) {
+      guestRecoveryOnly = false;
       guestBarBootOff();
       guestBarShow(text);
       bootErrShow("");
@@ -1245,8 +1332,8 @@ export async function boot() {
       try {
         const st = await api.login_state();
         if (st && st.logged_in && st.guest !== true) guestBarHide();
-        else {
-          guestBarShow(tr("未登录 · 点此登录", "Not signed in · Sign in", "未ログイン · ログイン"));
+        else if (!guestRecoveryOnly) {
+          guestBarShow("未登录 · 点此登录");
           guestPollStart();
         }
       } catch (e) { /* 保底同步静默容错 */ }
@@ -1269,111 +1356,123 @@ export async function boot() {
   }
 
   // —— 侧底/抽屉脚 me-box（T19a 布局对标：2.1 index.html:91-111 /
-  //    app.js:535-540、632-693）——__t8me 镜像钩子（login.js renderMeCard/
-  //    showMeError 调 set 三串、doGuest 调 reset）+ power 钮 compact 登出：
-  //    is_active 守卫 → 小号探底（有小号=logout 提升语义，gui.py:475-481，
-  //    必经确认）→ confirm → logout() → 清光（me 三串重置+收 guest 条+
-  //    开登录弹层手机步）。T19b：侧栏+抽屉双实例统一类钩子同刷。
+  //    app.js:535-540）——__t8me 镜像钩子（login.js renderMeCard/
+  //    showMeError 调 set 三串、doGuest 调 reset）。壳层只负责账号入口，
+  //    不承载 Telegram 登出；断开动作在设置页主号/小号各自行内完成。
+  //    T19b：侧栏+抽屉双实例统一类钩子同刷。
+  let meGeneration=0;
+  let alternateRows=[];
+  let mainState="",mainIdentifier="";
+  function renderPrimaryStatus() {
+    const node=root.querySelector('.sh-me[data-account-id="main"] .sh-me-user');
+    if(!node)return;
+    node.replaceChildren();
+    if(mainState) {
+      const state=doc.createElement("span");
+      const key=mainState==="online"?"navAccountOnline":"navAccountStandby";
+      state.textContent=t(key);state.dataset.i18n=key;
+      node.append(state);
+      if(mainIdentifier)node.append(" · "+mainIdentifier);
+    } else node.textContent=mainIdentifier;
+  }
   function meSet(name, user, avatar) {
-    root.querySelectorAll(".sh-me-name").forEach(el => el.removeAttribute("data-i18n"));
-    doc.querySelectorAll(".sh-me-name").forEach(function (n) {
-      n.textContent = name || tr("已登录", "Signed in", "ログイン済み");
-    });
-    doc.querySelectorAll(".sh-me-user").forEach(function (n) {
-      n.textContent = user || "";
-    });
-    doc.querySelectorAll(".sh-me-avatar").forEach(function (n) {
-      n.textContent = avatar && avatar !== "·" ? avatar : "";
-    });
+    const primary=root.querySelector('.sh-me[data-account-id="main"]');
+    if(!primary)return;
+    const n=primary.querySelector(".sh-me-name");
+    n.removeAttribute("data-i18n");
+    n.textContent=name || t("qaUi2_23");
+    mainIdentifier=user || "";
+    renderPrimaryStatus();
+    primary.querySelector(".sh-me-avatar").textContent=avatar && avatar!=="·"?avatar:"";
   }
-  function meReset() {
-    meSet(t("signedOut"), "", "");
-    root.querySelectorAll(".sh-me-name").forEach(el => el.setAttribute("data-i18n", "signedOut"));
-  }
-  // 启动已登录路径补拉资料镜像（bootAuth 就绪两支/登录弹层关闭时调用；
-  // 失败静默保默认形态；同步异常兜住不外抛）
-  function meSync() {
-    try {
-      const api = win.pywebview && win.pywebview.api;
-      if (!api) return;
-      Promise.resolve(api.me()).then(function (m) {
-        if (m && m.ok) {
-          meSet(m.name || tr("已登录", "Signed in", "ログイン済み"),
-                m.username ? "@" + m.username : (m.phone || ""),
-                (m.name || "?").slice(0, 1));
-        }
-      }).catch(function () { /* 静默：保持「未登录」默认形态 */ });
-    } catch (e) { /* api.me 同步抛（代理缺失等）静默 */ }
-  }
-  win.__t8me = { set: meSet, reset: meReset, sync: meSync };
-
-  // power 钮 compact 登出（两实例共用；T56 在途防重复 app.js:634-635）
-  async function onMeLogout(btn) {
-    if (btn.disabled) return;
-    btn.disabled = true;
-    try {
-      const api = win.pywebview && win.pywebview.api;
-      if (!api) return;
-      try {
-        if (await api.is_active()) {
-          win.alert(tr("有下载任务正在进行，请先到「下载中」中止下载后再退出。", "Stop active tasks in Downloads before signing out.", "「ダウンロード中」でタスクを停止してからログアウトしてください。"));
-          return;
-        }
-      } catch (err) { /* is_active 异常不拦退出（app.js:640） */ }
-      // 小号探底（app.js:641-650）：有小号时 logout=提升主号语义
-      //（gui.py:475-481），必须先经确认（askLogoutPromote 文案
-      // app.js:593-594，compact 以 confirm 承接同语义）
-      let hasAlt = false;
-      try {
-        const al = await api.account_list();
-        if (al && al.ok && Array.isArray(al.accounts))
-          hasAlt = al.accounts.some(function (x) { return x.id && x.id !== "main"; });
-      } catch (err) { /* 探底失败按无小号走 confirm */ }
-      const ask = hasAlt
-        ? tr("退出当前主号？\n\n登录中的小号将自动成为主号；本地任务与已下载文件不受影响", "Sign out of the primary account?\n\nThe signed-in secondary account will become primary. Tasks and downloads are unchanged.", "メインアカウントからログアウトしますか？\n\nログイン中のサブアカウントがメインになります。タスクとダウンロードには影響しません。")
-        : tr("退出当前账号？\n\n· 本地登录信息将被删除，重新登录需输入手机号与验证码\n· 任务清单与已下载视频不受影响", "Sign out of this account?\n\nThe local session will be removed. Your tasks and downloads are kept.", "このアカウントからログアウトしますか？\n\nローカルセッションは削除されます。タスクとダウンロードは保持されます。");
-      if (!win.confirm(ask)) return;
-      const r = await api.logout();
-      if (!r || !r.ok) {
-        win.alert((r && r.error) || tr("退出登录失败", "Could not sign out", "ログアウトできませんでした"));
-        return;
-      }
-      if (r.stage === "promoted") {
-        // 小号提升为主号（app.js:653-654 afterPromote）：不重置 me、
-        // 不开登录弹层，仅补拉资料镜像三串
-        meSync();
-        return;
-      }
-      // 清光（app.js:671-686）：me 三串重置 + 收 guest 条 + 登录弹层
-      //（onEnter 按 login_state 复位手机步，app.js:681-686 口径）
-      meReset();
-      if (win.__t8guest && typeof win.__t8guest.hide === "function") win.__t8guest.hide();
-      if (win.__t8router && typeof win.__t8router.navigate === "function") {
-        win.__t8router.navigate("/login", { force: true });
-      }
-    } catch (e2) {
-      win.alert(tr("退出登录失败：", "Could not sign out: ", "ログアウトできませんでした：") + (e2 && e2.message ? e2.message : String(e2)));
-    } finally {
-      btn.disabled = false;
+  function renderAlternates() {
+    renderPrimaryStatus();
+    const host=root.querySelector(".sh-me-alternates");
+    if(!host)return;
+    host.replaceChildren();
+    host.hidden=!alternateRows.length;
+    for(const a of alternateRows) {
+      const button=doc.createElement("button");
+      button.type="button";
+      button.className="sh-me sh-me-alt";
+      button.dataset.nav="login";
+      button.dataset.accountId=a.id;
+      button.setAttribute("aria-label",a.name+" · "+t(a.state==="online"?"navAccountOnline":"navAccountStandby"));
+      const avatar=doc.createElement("div");
+      avatar.className="sh-me-avatar";
+      avatar.setAttribute("aria-hidden","true");
+      avatar.textContent=a.avatar;
+      const meta=doc.createElement("div");
+      meta.className="sh-me-meta";
+      const label=doc.createElement("div");
+      label.className="sh-me-name";
+      label.textContent=a.name;
+      const sub=doc.createElement("div");
+      sub.className="sh-me-user";
+      const state=doc.createElement("span");
+      state.textContent=t(a.state==="online"?"navAccountOnline":"navAccountStandby");
+      state.dataset.i18n=a.state==="online"?"navAccountOnline":"navAccountStandby";
+      sub.append(state);
+      if(a.identifier)sub.append(" · "+a.identifier);
+      meta.append(label,sub);
+      button.append(avatar,meta);
+      host.append(button);
     }
   }
+  function meReset() {
+    ++meGeneration;
+    alternateRows=[];
+    mainState="";
+    mainIdentifier="";
+    renderAlternates();
+    meSet(t("signedOut"), "", "");
+    const n=root.querySelector('.sh-me[data-account-id="main"] .sh-me-name');
+    if(n)n.setAttribute("data-i18n","signedOut");
+  }
+  function applyAccountSnapshot(reply) {
+    const rows=navAccountRows(reply);
+    if(rows===null)return false;
+    if(reply.guest){meReset();return true;}
+    const main=rows.find(a=>a.id==="main");
+    mainState=main?.state||"";
+    alternateRows=rows.filter(a=>a.id!=="main");
+    renderAlternates();
+    if(main)meSet(main.name,main.identifier,main.avatar);
+    return !!main;
+  }
+  function updateAccounts(reply) {
+    if(navAccountRows(reply)===null)return;
+    ++meGeneration;
+    applyAccountSnapshot(reply);
+  }
+  async function meSync() {
+    const ticket=++meGeneration;
+    const api=win.pywebview && win.pywebview.api;
+    if(!api)return;
+    try {
+      const reply=await api.account_list();
+      if(ticket!==meGeneration)return;
+      if(applyAccountSnapshot(reply))return;
+    } catch(e) { /* cached snapshot not available; primary fallback below */ }
+    if(ticket!==meGeneration)return;
+    try {
+      const m=await api.me();
+      if(ticket!==meGeneration || !m || !m.ok)return;
+      const safe=loginView.accountIdentity(m);
+      meSet(safe.name,safe.identifier,safe.avatar);
+    } catch(e) { /* retain existing display */ }
+  }
+  win.__t8me={set:meSet,reset:meReset,sync:meSync,updateAccounts,renderAlternates};
+
   doc.querySelectorAll(".sh-me").forEach(function (meBoxEl) {
     // role=button 键盘可达（Enter/Space 等价点击开登录弹层）
     meBoxEl.addEventListener("keydown", function (e) {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        router.navigate("/login");
+        router.navigate("/login",{force:true,accountId:meBoxEl.dataset.accountId||"main",trigger:meBoxEl});
       }
     });
   });
-  doc.querySelectorAll(".sh-me-logout").forEach(function (btn) {
-    btn.addEventListener("click", function (e) {
-      e.preventDefault();
-      e.stopPropagation(); // 不冒泡到 .sh-me 的 data-nav 登录委托
-      onMeLogout(btn);
-    });
-  });
-
   // bridge 就绪等待（同 login.js bridgeReady 口径；桩宿主立即就绪）。
   // 只 resolve 布尔、不 resolve api 代理本身——Promise 吸收 thenable 会
   // 取 .then 值，被同形桥桩记成假 RPC（tr15 K1「then」误报教训）。
@@ -1401,7 +1500,7 @@ export async function boot() {
     const api = win.pywebview && win.pywebview.api;
     let r = null;
     try {
-      r = api ? await api.connect() : { ok: false, error: tr("应用服务未就绪，请稍后重试", "The application service is not ready. Try again shortly.", "サービスの準備中です。しばらくしてから再試行してください。") };
+      r = api ? await api.connect() : { ok: false, error: "应用服务未就绪，请稍后重试" };
     } catch (e) {
       r = { ok: false, error: (e && e.message) || String(e) };
     }
@@ -1437,8 +1536,11 @@ export async function boot() {
       return;
     }
     // 网络错/超时/busy：留在壳内，条转可点重试（错误仅非阻断小字）
-    guestBarShow(tr("未登录 · 点此重试", "Not signed in · Try again", "未ログイン · 再試行"));
-    bootErrShow((r && (r.warning || r.error)) || tr("连接 Telegram 失败", "Could not connect to Telegram", "Telegram に接続できませんでした"));
+    guestBarBootOff();
+    guestRecoveryOnly = true;
+    guestBarShow("未登录 · 点此重试");
+    bootErrShow((r && (r.warning || r.error)) || "连接 Telegram 失败");
+    guestPollStart();
   }
   bootAuth();
 }

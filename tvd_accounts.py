@@ -266,6 +266,18 @@ class AccountPool:
                 "name": me.first_name or "", "username": me.username or "",
                 "phone": me.phone or ""}
             return client
+        # The authenticated-session branch above always wins, even if the
+        # companion GUI omitted the phone from its portable config.
+        if not cfg.get("phone"):
+            try:
+                phone = self._deps.ask("手机号（含国家区号）").strip()
+                reason = self._deps.validate_phone(phone)
+                if reason:
+                    raise ValueError("手机号不合法，请核对国家区号和号码")
+                cfg["phone"] = phone
+            except BaseException:
+                await client.disconnect()
+                raise
         try:
             await send_code(client)
             await client.start(phone=lambda: cfg["phone"],
@@ -1062,7 +1074,7 @@ class AccountPool:
                 "flag": self._flag_of(ACCT_MAIN, now),
                 "flood_remain": _flood_rem(ACCT_MAIN),
             }
-            out = [self._t59_marks(ACCT_MAIN, main_row)]
+            out = [self._snapshot_account_row(ACCT_MAIN, main_row)]
             alt_on = (self._alt_lazy_ok()
                       or self._adding.get(ACCT_ALT) is not None)
             if alt_on:
@@ -1075,8 +1087,17 @@ class AccountPool:
                     "flag": self._flag_of(ACCT_ALT, now),
                     "flood_remain": _flood_rem(ACCT_ALT),
                 }
-                out.append(self._t59_marks(ACCT_ALT, alt_row))
+                out.append(self._snapshot_account_row(ACCT_ALT, alt_row))
             return out
+
+    def _snapshot_account_row(self, acct, row):
+        # This is the ready client's session DC, not the file DC or actual endpoint.
+        if row["state"] == "ready":
+            session = getattr(self.clients.get(acct), "session", None)
+            dc = getattr(session, "dc_id", None)
+            if type(dc) is int and dc > 0:
+                row["session_dc"] = dc
+        return self._t59_marks(acct, row)
 
     def _t59_marks(self, acct, row):
         """T59 §2.3 snapshot 可选键（就地加；仅异常时出现）。

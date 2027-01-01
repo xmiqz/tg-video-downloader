@@ -41,7 +41,11 @@ import server_auth
 import taskport
 import tg_video_dl as core
 import wallpaper
-from server_config import RuntimeConfig, build_info
+from server_config import RuntimeConfig, build_info, is_loopback_host
+from tvd_smb import SmbProbeStatus
+from tvd_smb_registry import SmbConnector, SmbDestinationRegistry
+from tvd_smb_task_selection import SelectionConflict, SmbTaskSelections
+import sqlite3
 
 
 log = logging.getLogger("server_app")
@@ -121,6 +125,7 @@ RPC_METHODS = frozenset({
     "tasks_exportable", "export_tasks", "import_tasks",
 })
 
+_DESKTOP_SMB_METHODS = frozenset({"browse_smb_folders"})
 _T45_TEST_METHODS = frozenset({"t45_demo_job"})
 
 AUTH_TIMEOUT_SECS = 10.0
@@ -630,6 +635,24 @@ def _is_rpc_authorized(request, config, token, auth):
     return False
 
 
+def _smb_desktop_authorized(request, config, token):
+    """Use the existing desktop bearer, without RPC's headless or cookie fallback."""
+    if (
+        not config.desktop_mode
+        or not config.loopback
+        or request.client is None
+        or not is_loopback_host(request.client.host)
+        or not is_loopback_host(request.url.hostname)
+        or not server_auth.tokens_equal(_request_bearer(request), token)
+    ):
+        return False
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    expected = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    return origin.lower() == expected.lower() and server_auth.same_origin(request)
+
+
 def _asset_authorized(request, config, token, auth):
     """Authorize a GET that a browser cannot attach headers to.
 
@@ -670,7 +693,9 @@ def _set_session_cookie(response, auth, session_token, *, max_age=None,
     return response
 
 
-def create_app(config, *, engine, api, token="", auth=None):
+def create_app(config, *, engine, api, token="", auth=None,
+               smb_registry: SmbDestinationRegistry | None = None,
+               smb_connector: SmbConnector | None = None):
     """Build the ASGI app without taking ownership of the process lifecycle."""
     config = config.normalized()
     core.configure_data_dir(config.data_dir)
@@ -681,6 +706,9 @@ def create_app(config, *, engine, api, token="", auth=None):
         effective_methods = RPC_METHODS | _T45_TEST_METHODS
     else:
         effective_methods = RPC_METHODS
+
+    if config.desktop_mode and config.loopback:
+        effective_methods = effective_methods | _DESKTOP_SMB_METHODS
 
     shared = {"hub": None}
 
@@ -749,7 +777,8 @@ def create_app(config, *, engine, api, token="", auth=None):
             "base-uri 'none'; frame-ancestors 'none'",
         )
         if request.url.path in ("/rpc", "/auth/status", "/auth/setup",
-                                "/auth/login", "/auth/logout", "/", "/setup", "/login"):
+                             "/auth/login", "/auth/logout", "/", "/setup", "/login",
+                             "/storage/smb/destinations", "/storage/smb/probe") or request.url.path.startswith("/storage/smb/task-target/"):
             response.headers["Cache-Control"] = "no-store"
         # Legacy URLs remain readable by already-open pages and raw previews,
         # but must never be cached as though they referred to a fixed release.
@@ -884,6 +913,81 @@ def create_app(config, *, engine, api, token="", auth=None):
     async def direct_web_document(request: Request):
         return web_document(request.url.path.lstrip("/"))
 
+    @app.get("/storage/smb/destinations")
+    async def smb_destinations(request: Request):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb", 401)
+        if smb_registry is None:
+            return _json_error("smb_not_configured", 404)
+        return _JsonResponse({
+            "ok": True,
+            "can_probe": smb_connector is not None,
+            "destinations": [
+                {"id": option.id, "label": option.label}
+                for option in smb_registry.options()
+            ],
+        })
+
+    @app.post("/storage/smb/probe")
+    async def smb_probe(request: Request):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb", 401)
+        if smb_registry is None or smb_connector is None:
+            return _json_error("smb_not_configured", 404)
+        raw = await _read_limited_body(
+            request, 512, app.state.body_read_semaphore,
+            too_large_message="invalid_smb_request",
+        )
+        if isinstance(raw, JSONResponse):
+            return raw
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            return _json_error("invalid_smb_request", 400)
+        if (
+            not isinstance(body, dict)
+            or body.keys() != {"id"}
+            or not isinstance(body["id"], str)
+        ):
+            return _json_error("invalid_smb_request", 400)
+        try:
+            status = await asyncio.to_thread(smb_registry.probe, body["id"], smb_connector)
+        except ValueError:
+            return _json_error("unknown_smb_destination", 400)
+        except Exception:
+            # A connector exception may contain an endpoint or credential.
+            return _json_error("smb_probe_failed", 500)
+        return _JsonResponse({"ok": status is SmbProbeStatus.WRITABLE, "status": status.value})
+
+    @app.api_route("/storage/smb/task-target/{task_id}", methods=["GET","POST"])
+    async def smb_task_target(request: Request, task_id: str):
+        if not _smb_desktop_authorized(request, config, token):
+            return _json_error("unauthorized_smb",401)
+        choices = getattr(api, "_smb_selections", None)
+        if not isinstance(choices, SmbTaskSelections):
+            return _json_error("smb_not_configured",404)
+        try:
+            if request.method == "GET":
+                return _JsonResponse(await asyncio.to_thread(choices.describe,task_id))
+            if request.headers.get("origin") is None or not server_auth.same_origin(request):
+                return _json_error("unauthorized_smb",401)
+            raw = await _read_limited_body(request, 512, app.state.body_read_semaphore,
+                                           too_large_message="invalid_smb_request")
+            if isinstance(raw, JSONResponse):
+                return raw
+            body = json.loads(raw.decode("utf-8"))
+            if not isinstance(body,dict) or body.keys() != {"id"}:
+                return _json_error("invalid_smb_request",400)
+            return _JsonResponse(await asyncio.to_thread(choices.assign,task_id,body["id"]))
+        except SelectionConflict:
+            return _json_error("smb_task_not_assignable",409)
+        except LookupError:
+            return _json_error("task_not_found",404)
+        except (ValueError, RecursionError):
+            return _json_error("invalid_smb_request",400)
+        except (OSError,sqlite3.Error):
+            return _json_error("smb_settings_unavailable",503)
+
     @app.post("/rpc")
     async def rpc(request: Request):
         if not _is_rpc_authorized(request, config, token, auth):
@@ -901,6 +1005,11 @@ def create_app(config, *, engine, api, token="", auth=None):
         if method.startswith("_") or method not in effective_methods:
             return _json_error(f"未知方法：{method}", 400)
 
+        if method in _DESKTOP_SMB_METHODS:
+            if not _smb_desktop_authorized(request, config, token):
+                return _json_error("SMB directory browser unavailable", 401)
+            if len(params) != 2 or any(type(value) is not str for value in params):
+                return _json_error("Invalid SMB directory request", 400)
         handler = getattr(api, method)
         try:
             result = await asyncio.to_thread(handler, *params)
@@ -1305,6 +1414,11 @@ def start_in_thread(config):
         raise
     actual_port = listener.getsockname()[1]
     base_url = config.base_url.rsplit(":", 1)[0] + f":{actual_port}"
+    # The desktop-compatible service is also used without a native window.
+    # Bind navigation to the same local credential before any editor RPC runs.
+    if config.desktop_mode:
+        api.base_url = base_url
+        api.token = token
 
     uv_config = uvicorn.Config(
         app,

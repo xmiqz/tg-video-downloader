@@ -15,6 +15,8 @@ def release_tags(version: str) -> tuple[str, ...]:
         r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", version
     ):
         raise ValueError("version is not a supported OCI release tag")
+    if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+", version):
+        return (version, "rc")
     return (version,) if "-" in version else (version, "stable", "latest")
 
 

@@ -90,6 +90,14 @@ export function createSelectionController(opts) {
       emit();
       return api;
     },
+    replaceSelected: function (list) {
+      if (disposed || !active) return api;
+      selected.clear();
+      const allowed = new Set(keys);
+      for (const value of list) { const key = String(value); if (allowed.has(key)) selected.add(key); }
+      emit();
+      return api;
+    },
     selectAll: function () {
       if (disposed) return api;
       selected.clear();

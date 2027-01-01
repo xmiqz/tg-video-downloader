@@ -6,6 +6,48 @@ const smooth = (v, a, b) => Math.min(b, Math.max(a, v));
 const level = rgb => weights.reduce((sum, w, i) => sum + rgb[i] * w, 0);
 const quantile = (samples, p) => samples[Math.round((samples.length - 1) * p)];
 
+// A static picture has one foreground palette for its lifetime. Missing
+// metadata is not black; late image decodes cannot replace a newer picture.
+export function wallpaperTone(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 255
+    ? (value >= 140 ? "bright" : "dark") : null;
+}
+
+export function createWallpaperTone({paint, decode}) {
+  let current = "", resolved = null, pending = false, generation = 0;
+  function reset() {
+    ++generation;
+    current = "";
+    resolved = null;
+    pending = false;
+  }
+  function select(url, hint) {
+    const changed = current !== url;
+    if (changed) { reset(); current = url; }
+    if (!url) { paint(null); return; }
+    if (resolved) { paint(resolved); return; }
+    const candidate = wallpaperTone(hint);
+    if (candidate) {
+      ++generation;
+      resolved = candidate;
+      pending = false;
+      paint(candidate);
+      return;
+    }
+    if (pending) return;
+    if (changed) paint(null);
+    pending = true;
+    const ticket = ++generation;
+    decode(url, value => {
+      if (ticket !== generation || current !== url) return;
+      pending = false;
+      const sampled = wallpaperTone(value);
+      if (sampled) { resolved = sampled; paint(sampled); }
+    });
+  }
+  return {select, reset};
+}
+
 export function wallpaperGlass(samples, light, kind = "panel") {
   if (!samples.length) return null;
   const points = samples.map(level).sort((a, b) => a - b);
@@ -67,11 +109,11 @@ export function installWallpaperMaterial(win, doc, backdrop) {
   const canvas = doc.createElement("canvas");
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  let pixels, iw, ih, url = "", pending = false, version = 0;
+  let pixels, iw, ih, url = "", pending = false, version = 0, scrollSettles = 0;
   const active = () => doc.documentElement.dataset.theme === "wallpaper";
   const update = () => {
     pending = false;
-    if (!active() || !pixels) return;
+    if (!active() || !pixels || scrollSettles) return;
     const frame = backdrop.getBoundingClientRect();
     if (!frame.width || !frame.height) return;
     const light = doc.documentElement.dataset.lum === "bright";
@@ -108,14 +150,23 @@ export function installWallpaperMaterial(win, doc, backdrop) {
     doc.documentElement.classList.add("wp-adaptive");
   };
   const schedule = () => {
-    if (!active() || !pixels || pending) return;
+    if (!active() || !pixels || pending || scrollSettles) return;
     pending = true;
     win.setTimeout(update, 70);
   };
   const shell = doc.getElementById("sh-root");
   if (shell) {
     new win.MutationObserver(schedule).observe(shell, { childList: true, subtree: true });
-    doc.getElementById("sh-scroll")?.addEventListener("scroll", schedule, { passive: true });
+    doc.getElementById("sh-scroll")?.addEventListener("scroll", () => {
+      if (!active() || !pixels) return;
+      // Stick with the previous tint during momentum scrolling. Partial
+      // viewport samples can change abruptly as a card crosses the edge.
+      if (scrollSettles) win.clearTimeout(scrollSettles);
+      scrollSettles = win.setTimeout(() => {
+        scrollSettles = 0;
+        schedule();
+      }, 160);
+    }, { passive: true });
   }
   new win.MutationObserver(schedule).observe(doc.documentElement,
     { attributes: true, attributeFilter: ["data-lum"] });
@@ -123,6 +174,8 @@ export function installWallpaperMaterial(win, doc, backdrop) {
   return function load(next) {
     if (!ctx || (next && next === url)) return;
     url = next;
+    if (scrollSettles) win.clearTimeout(scrollSettles);
+    scrollSettles = 0;
     const generation = ++version;
     pixels = null;
     doc.documentElement.classList.remove("wp-adaptive", "wp-scroll-frost");

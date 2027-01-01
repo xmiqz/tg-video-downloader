@@ -7,6 +7,23 @@ import xml.etree.ElementTree as ET
 from PyInstaller.archive.readers import CArchiveReader
 
 
+_SMB_DIALOG_MODULES = frozenset({
+    "wv2_app",
+    "tvd_smb_native_handoff",
+    "tvd_smb_native_add",
+    "tvd_smb_add_panel",
+    "tvd_smb_window_qa",
+    "tvd_smb_prompt_permits",
+    "tvd_smb_wv2_actions",
+})
+
+
+def check_smb_dialog_modules(modules):
+    missing = _SMB_DIALOG_MODULES - modules.keys()
+    if missing:
+        raise SystemExit(f"GUI bundle missing SMB dialog modules: {', '.join(sorted(missing))}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=Path("dist"))
@@ -32,6 +49,7 @@ def main():
     missing = {"telegram_login", "segno", "segno.encoder", "segno.writers"} - modules.keys()
     if missing:
         raise SystemExit(f"GUI bundle missing QR modules: {', '.join(sorted(missing))}")
+    check_smb_dialog_modules(modules)
     # Exercise the same source function with synthetic input; never request a Telegram token.
     from telegram_login import qr_svg
     svg = ET.fromstring(qr_svg("tg://login?token=tvd-build-synthetic-token"))

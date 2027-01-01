@@ -1,6 +1,7 @@
 """Asynchronous shard and small-file transfer; independent of engine globals."""
 import asyncio
 import glob
+import hashlib
 import os
 from dataclasses import dataclass
 from typing import Callable
@@ -45,7 +46,18 @@ class TransferHooks:
     new_temp: Callable
 
 
-def _load_completed_parts(work, ranges, manifest, hooks):
+def _part_digest(work, offset, length):
+    if taskport.is_reparse_point(work):
+        raise DeterministicDownloadError("Unsafe temporary download file")
+    with open(work, "rb") as stream:
+        stream.seek(offset)
+        data = stream.read(length)
+    if len(data) != length:
+        raise IOError("Incomplete temporary download block")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _load_completed_parts(work, ranges, manifest, hooks, verify_parts=False):
     """Inspect and clean resume markers as one off-loop filesystem operation."""
     completed = set()
     marker_prefix = work + ".part"
@@ -61,7 +73,10 @@ def _load_completed_parts(work, ranges, manifest, hooks):
         index = int(token)
         offset, length = ranges[index]
         expected = hooks.marker_payload(manifest, index, offset, length)
-        if hooks.read_resume_json(mark) == expected:
+        actual = hooks.read_resume_json(mark)
+        if verify_parts and isinstance(actual, dict):
+            expected["sha256"] = _part_digest(work, offset, length)
+        if actual == expected:
             completed.add(index)
         else:
             hooks.remove_resume_file(mark)
@@ -75,7 +90,8 @@ def _remove_resume_artifacts(work, part_count, hooks):
 
 
 async def parallel_download(client, item, target, ctl, state=None, *,
-                            policy: TransferPolicy, hooks: TransferHooks):
+                            policy: TransferPolicy, hooks: TransferHooks,
+                            verify_parts=False):
     """断点续传：完成的分片写带代次与身份的 .partN.done 标记；重试时只下
     当前 manifest 中尚未完成的分片（未完成分片从头覆盖重下）。
     ctl：ItemCtl（skip/pause/cancel），在每个断点检查。
@@ -101,7 +117,7 @@ async def parallel_download(client, item, target, ctl, state=None, *,
     # Manifest creation/allocation and marker inspection/cleanup may block on
     # slow disks or NAS, so keep the entire filesystem phase off the loop.
     completed_parts = await run_blocking(
-        _load_completed_parts, work, ranges, manifest, hooks)
+        _load_completed_parts, work, ranges, manifest, hooks, verify_parts)
     part_sizes = [length for _, length in ranges]
     progress_generation = object()
     if mon:
@@ -164,8 +180,9 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                         if tripped:
                             raise tripped
                         try:
-                            chunk = await hooks.shard_wait_for(
-                                it.__anext__(), timeout=policy.stall_seconds
+                            chunk = await _await_shard_read(
+                                it, policy.stall_seconds, hooks.shard_wait_for,
+                                lambda: hooks.control(ctl, state),
                             )
                         except StopAsyncIteration:
                             if got < ln:
@@ -217,19 +234,23 @@ async def parallel_download(client, item, target, ctl, state=None, *,
                         # A completion marker must never outrun durable data.
                         await run_blocking(flush_and_fsync, stream)
                 finally:
-                    await run_blocking(stream.close)
+                    try:
+                        await _close_shard_iterator(it)
+                    finally:
+                        await run_blocking(stream.close)
                 if net_down:
                     continue            # 外层 while 头：断网轮询等待
                 if complete:
                     break               # 分片取满，收尾
                 # 停滞重置分支：got < ln 且非断网 → 外层循环重新取迭代器
-        if got < ln:
-            raise IOError(f"分片 {idx} 不完整")
-        # 只有分片数据 flush+fsync 成功后才持久化带代次的完成记录。
-        await run_blocking(
-            hooks.write_resume_json, mark,
-            hooks.marker_payload(manifest, idx, off, ln))
-        completed_parts.add(idx)
+            if got < ln:
+                raise IOError(f"分片 {idx} 不完整")
+            # Commit the durable marker before the next worker takes the slot.
+            marker = hooks.marker_payload(manifest, idx, off, ln)
+            if verify_parts:
+                marker["sha256"] = await run_blocking(_part_digest, work, off, ln)
+            await run_blocking(hooks.write_resume_json, mark, marker)
+            completed_parts.add(idx)
 
     # Keep explicit ownership of every shard task. asyncio.gather() propagates
     # the first child exception but does not cancel its siblings; without this
@@ -266,8 +287,12 @@ async def parallel_download(client, item, target, ctl, state=None, *,
             if cleanup_cancel is not None:
                 raise cleanup_cancel
         raise
-    if await run_blocking(os.path.getsize, work) != size:
-        raise IOError("最终文件大小不符")
+    await run_blocking(_validate_temp_file, work, size)
+    if verify_parts:
+        tripped = hooks.control(ctl, state)
+        if tripped:
+            raise tripped
+        await run_blocking(hooks.validate_target, target, item, state)
     # Post-process the private staging file before the no-replace publish.
     # Never rewrite the final target after it becomes visible to other actors.
     try:
@@ -283,6 +308,41 @@ async def parallel_download(client, item, target, ctl, state=None, *,
     await run_blocking(
         _remove_resume_artifacts, work, len(ranges), hooks,
         return_on_cancel_if=lambda _result: published)
+
+
+async def _await_shard_read(iterator, timeout, wait_for, control):
+    """Observe controls while a Telegram read is stalled, without resetting its timeout."""
+    async def read():
+        return await iterator.__anext__()
+
+    async def bounded_read():
+        return await wait_for(read(), timeout=timeout)
+
+    pending = asyncio.create_task(bounded_read())
+    try:
+        while not pending.done():
+            tripped = control()
+            if tripped:
+                raise tripped
+            await asyncio.wait((pending,), timeout=0.2)
+        tripped = control()
+        if tripped:
+            raise tripped
+        return pending.result()
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def _close_shard_iterator(iterator):
+    close = getattr(iterator, "aclose", None) or getattr(iterator, "close", None)
+    if close is not None:
+        try:
+            await close()
+        except Exception:
+            # Close must not turn a completed read or a user pause into a retry.
+            pass
 
 
 def _remove_temp_file(path):
