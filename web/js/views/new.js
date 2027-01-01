@@ -2438,6 +2438,14 @@ function appendDedupGroup(view,g) {
       if(open)dedupState.open.delete(g.id);else dedupState.open.add(g.id);
       rerenderDedup(primary,"expand");
     });
+    const count=g.memberKeys.length;
+    const shortLabel=g.similarity==="suspected"
+      ? dedupText("疑似·"+count+"来源","Possible · "+count,"候補 · "+count+"件")
+      : dedupText("合并·"+count+"来源","Merged · "+count,"統合 · "+count+"件");
+    badge.setAttribute("aria-label",label);
+    badge.title=label;
+    badge.classList.remove("u-btn","u-btn--ghost");
+    badge.replaceChildren(el("span",{class:"nw-long",text:label}),el("span",{class:"nw-short",text:shortLabel}));
     badge.setAttribute("aria-expanded",String(open));
     actions.append(badge);
     if(open)host.append(dedupAction(dedupText("取消合并","Split group","まとめを解除"),"split",()=>{

@@ -169,7 +169,12 @@ export function runViewTransition(doc, update) {
   const fn = typeof update === "function" ? update : function () {};
   if (!canViewTransition(doc)) { fn(); return null; }
   try {
-    return doc.startViewTransition(function () { fn(); });
+    const transition = doc.startViewTransition(function () { fn(); });
+    // A rapid second navigation skips the animation but still runs the update.
+    transition?.ready?.catch?.(error => {
+      if (error?.name !== "AbortError") console.debug("[router] transition skipped", error);
+    });
+    return transition;
   } catch (e) {
     console.debug("[router] startViewTransition 不可用，直切：", e);
     fn();
@@ -235,6 +240,7 @@ export function createRouter(deps) {
   const nodes = new Map(); // viewName -> mounted node（keep-alive 缓存）
   const mounts = new Map(); // viewName -> in-flight mount Promise（fix1 R2：异步防重入）
   let navToken = 0;
+  let pendingSwap = null;
 
   function currentExtra() {
     return parseHash(location.hash).extra;
@@ -329,6 +335,9 @@ export function createRouter(deps) {
   async function render(name, params, path) {
     if (name === "login") return renderLogin(params, path);
     closeLoginOverlay();
+    // Finish attaching the outgoing view before capturing its scroll state.
+    // Otherwise a delayed transition can detach a page after it has re-entered.
+    if (pendingSwap) pendingSwap();
     const token = ++navToken;
     const prev = state.currentView;
     let pn = null;
@@ -363,10 +372,13 @@ export function createRouter(deps) {
     // T64：视图替换走 startViewTransition（壳三段已命名，不参与交叉淡出）；
     // 无引擎时 runViewTransition 同步直切，再补一次 CSS 淡入（fill:backwards）。
     const swapView = function () {
+      if (pendingSwap !== swapView) return;
+      pendingSwap = null;
       if (pn && pn.parentNode) pn.parentNode.removeChild(pn);
       if (host && node && node.parentNode !== host) host.appendChild(node);
       if (node?.querySelectorAll) applyTranslations(node);
     };
+    pendingSwap = swapView;
     const allowVT = allowsViewTransition(doc.documentElement);
     const vt = allowVT
       ? runViewTransition(doc, swapView)
