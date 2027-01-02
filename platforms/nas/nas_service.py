@@ -153,12 +153,9 @@ class DesktopGateway:
                 valid = (proto in ("http", "https") and
                          (not origins or origin == proto + "://" + authority))
                 cookie = "tvd_dsm"
-                client = headers.get("x-real-ip", "")
-                from ipaddress import ip_address
-                try:
-                    client = str(ip_address(client))
-                except ValueError:
-                    valid = False
+                # A local socket connection cannot prove who supplied the
+                # forwarding headers. Use one conservative desktop rate limit.
+                client = "dsm-gateway"
             else:
                 valid = (uid.isascii() and uid.isdecimal() and len(uid) <= 20
                          and headers.getlist("x-trim-userid") == [uid]
