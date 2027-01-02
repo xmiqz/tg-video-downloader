@@ -407,7 +407,7 @@ function edRender() {
         <td class="c-dur" data-label="${esc(edTr("时长"))}">${fmtDur(ti.duration)}</td>
         <td class="c-date" data-label="${esc(edTr("日期"))}">${esc(ti.date || "—")}</td>
         <td class="c-size" data-label="${esc(edTr("大小"))}">${humanSize(ti.size)}</td>
-        <td class="c-st"><span class="st-badge ${stCls}">${esc(stText)}</span></td>
+        <td class="c-st"><span class="st-badge ${stCls}">${esc(ti.history_only === true && (ti.status === "done" || ti.status === "exists") ? edTr("仅记录") : stText)}</span></td>
         <td class="c-act">
           <button type="button" class="ed-more" aria-expanded="${showTools}"
             aria-label="${esc(edTr("更多操作"))} · ${esc(ti.name || k)}">${showTools ? "×" : "•••"}</button>

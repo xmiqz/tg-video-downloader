@@ -44,6 +44,7 @@ class _TaskItemRequired(TypedDict):
 
 
 class TaskItem(_TaskItemRequired, total=False):
+    history_only: bool
     src: str
     date: str
     text: str
@@ -61,6 +62,7 @@ class _TaskRequired(TypedDict):
 
 
 class Task(_TaskRequired, total=False):
+    preserve_folder: bool
     schema_version: int
     created: str
     channel: str | int
@@ -237,6 +239,8 @@ def transition_item(item: TaskItem, target: str, *, cause: TransitionCause) -> N
     edges = _TRANSITION_EDGES.get(cause)
     if edges is None or value not in edges.get(old, frozenset()):
         raise ValueError(f"invalid item transition: {cause}: {old} -> {value}")
+    if cause == "manual":
+        item.pop("history_only", None)
     item["status"] = value
 
 

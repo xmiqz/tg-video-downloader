@@ -15,6 +15,7 @@ def text(message, *args):
 
 # Chinese source text → English, Japanese. Keep numbered arguments in sync.
 _MESSAGES = {
+    "仅记录": ("History", "履歴のみ"),
     "SMB 保存位置已锁定": ("SMB destination locked", "SMB 保存先は変更できません"),
     "任务设置（改名/并行）": ("Task settings (name, concurrency)", "タスク設定（名前・同時実行数）"),
     "打开 SMB 本地暂存目录": ("Open local SMB staging folder", "SMB のローカル一時保存先を開く"),

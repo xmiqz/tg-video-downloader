@@ -3911,7 +3911,8 @@ FILTER_GROUPS = [
 
 def _detail_row(ti, width):
     color = STATUS_COLOR.get(ti["status"], None)
-    mark = paint(STATUS_MARK.get(ti["status"], "?"), color)
+    mark = paint(_tr("仅记录") if ti.get("history_only") is True and ti["status"] in DONE_STATUSES
+                 else STATUS_MARK.get(ti["status"], "?"), color)
     src = paint(_tr(ti["src"]), MAGENTA) if ti.get("src") == SRC_COMMENT else "  "
     dur = ti.get("duration") or 0
     dur_s = f"{dur // 60}:{dur % 60:02d}" if dur else "  -- "

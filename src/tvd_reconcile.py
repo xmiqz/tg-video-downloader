@@ -177,6 +177,11 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
                 ti["error"] = f"文件名不安全，已拒绝访问：{exc}"
                 _ev("reject_name", ti, detail=type(exc).__name__)
             continue
+        # Explicitly retired media is a historical completion, not an
+        # interrupted transfer. Do not queue it or purge related artifacts.
+        if (ti.get("history_only") is True and ti.get("status") in done_statuses
+                and "smb_destination" not in task):
+            continue
         raw_target = folder / name
         target_unsafe = False
         try:

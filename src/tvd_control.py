@@ -336,7 +336,10 @@ class ControlPlane:
                 next_after = result[-1]["position"]
                 break
             # Never project the original item, name, source, IDs or diagnostics.
-            result.append({"position": index + 1, "status": item["status"], "size": item["size"]})
+            entry = {"position": index + 1, "status": item["status"], "size": item["size"]}
+            if item.get("history_only") is True and item["status"] in ("done", "exists"):
+                entry["history_only"] = True
+            result.append(entry)
         return {"id": task_id, "revision": expected, "status": status,
                 "items": result, "after": next_after}
 

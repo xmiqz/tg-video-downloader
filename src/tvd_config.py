@@ -177,7 +177,9 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root,
                     pass
             continue
         old = pathlib.Path(raw).expanduser()
-        if old.exists():
+        # Keep a migrated channel's full path even if its directory was
+        # intentionally removed. Never flatten it into a same-name sibling.
+        if task.get("preserve_folder") is True or old.exists():
             continue
         # Keep the last path component (usually the channel folder) when it
         # is safe; otherwise use the current root. Parse both separators so a

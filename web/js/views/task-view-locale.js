@@ -120,6 +120,7 @@ const TEXT = Object.freeze({
   "已保存": ["Saved", "保存しました"],
   "已在下载": ["Already downloading", "ダウンロード中です"],
   "已存在": ["Already exists", "保存済み"],
+  "仅记录": ["History", "履歴のみ"],
   "已完成": ["Completed", "完了済み"],
   "已完成 0": ["Completed 0", "完了済み 0"],
   "已开始后台追加扫描": ["Background scan started", "バックグラウンドで追加検索を開始しました"],

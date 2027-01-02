@@ -566,7 +566,7 @@ function render() {
       el("div", { class: "ev-cell ev-c-date", role: "cell", text: String(ti.date || "—") }),
       el("div", { class: "ev-cell ev-c-size", role: "cell", text: humanSize(ti.size) }),
       el("div", { class: "ev-cell ev-c-st", role: "cell" }, [
-        el("span", { class: "ev-badge ev-badge--" + st[1], text: taskStatusText(st[0]) }),
+        el("span", { class: "ev-badge ev-badge--" + st[1], text: ti.history_only === true && (ti.status === "done" || ti.status === "exists") ? local("仅记录") : taskStatusText(st[0]) }),
       ]),
       el("div", { class: "ev-cell ev-c-act", role: "cell" }, [
         el("button", {

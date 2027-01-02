@@ -1572,7 +1572,7 @@ function buildDetailItem(ti) {
       }, [
         el("div", { class: "tk-dname", text: String(ti.name || "") }),
         el("div", { class: "tk-dsub" }, [
-          el("span", { class: "tk-badge tk-badge--" + stCls, text: statusLabel(ti.status) }),
+          el("span", { class: "tk-badge tk-badge--" + stCls, text: ti.history_only === true && (ti.status === "done" || ti.status === "exists") ? local("仅记录") : statusLabel(ti.status) }),
           el("span", { text: String(ti.date || "") }),
           el("span", { text: human(ti.size) }),
           el("span", { class: "tk-srctag", text: taskStatusText(src) }),
