@@ -34,14 +34,19 @@ class Source:
     sequence: int
     epoch: int
     files: dict
+    version: str = VERSION + "-dev"
 
     @classmethod
-    def current(cls):
+    def current(cls, release_tag=None):
         commit = git("rev-parse", "HEAD").decode().strip()
         if git("status", "--porcelain", "--", "platforms",
                ":(exclude)platforms/android/**").strip() or (
                 git("rev-parse", "HEAD").decode().strip() != commit):
             raise ValueError("Commit platform inputs before building")
+        version = VERSION + "-dev"
+        if release_tag is not None:
+            from release_version import checked_version
+            version = checked_version(git, commit, release_tag)
         paths = ["platforms", "web", "LICENSE", "build/tvg.ico",
                  "requirements/server-lock.txt", "src/gui.py", "src/host.py",
                  "src/tg_video_dl.py", "src/taskport.py", "src/telegram_login.py",
@@ -51,10 +56,10 @@ class Source:
         with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
             files = {i.name: tree.extractfile(i).read() for i in tree if i.isfile()}
         return cls(commit, int(git("rev-list", "--count", commit)),
-                   int(git("show", "-s", "--format=%ct", commit)), files)
+                   int(git("show", "-s", "--format=%ct", commit)), files, version)
 
     def stamp(self, target, arch):
-        return dict(version=f"v{VERSION}-dev", commit=self.commit,
+        return dict(version="v" + self.version, commit=self.commit,
                     build=self.commit[:7], sequence=self.sequence,
                     target=target, arch=arch)
 
@@ -126,7 +131,8 @@ def icon(source, size, fmt="PNG"):
 
 def deb(source, files, arch):
     machine = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
-    version = f"{VERSION}~dev+git{source.sequence}.{source.commit[:7]}-1"
+    upstream = source.version.replace("-", "~", 1)
+    version = f"{upstream}+git{source.sequence}.{source.commit[:7]}-1"
     install = {"usr/lib/tvd/" + k: v for k, v in files.items()}
     put(install, "usr/bin/tvd", '#!/bin/sh\nexec /usr/bin/python3 -I -B /usr/lib/tvd/gtk.py\n', EXEC)
     put(install, "usr/bin/tvd-agent", '#!/bin/sh\nexec /usr/lib/tvd/python/bin/python3.12 '
@@ -308,10 +314,11 @@ def main():
     parser.add_argument("--fetch", action="store_true", help="Download missing, hash-pinned inputs")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--fnpack", type=Path, help="Official fnpack executable for FPK validation")
+    parser.add_argument("--release-tag", help="Existing 3.2 tag at HEAD, unsigned output only")
     args = parser.parse_args()
     if args.target == "fpk" and not args.fnpack:
         parser.error("Pass --fnpack for FPK builds")
-    source = Source.current()
+    source = Source.current(args.release_tag)
     files = payload(source, args.target, args.arch, args.cache, args.fetch)
     if args.target == "deb":
         data = deb(source, files, args.arch)
@@ -322,7 +329,7 @@ def main():
                    args.fnpack.resolve() if args.fnpack else None)
     ext = "zip" if args.target == "macos" else args.target
     args.out.mkdir(parents=True, exist_ok=True)
-    dest = args.out / f"TVD-{VERSION}-dev-{source.commit[:7]}-{args.target}-{args.arch}.{ext}"
+    dest = args.out / f"TVD-{source.version}-{source.commit[:7]}-{args.target}-{args.arch}.{ext}"
     dest.write_bytes(data)
     metadata = source.stamp(args.target, args.arch)
     metadata.update(name=dest.name, size=len(data), sha256=hashlib.sha256(data).hexdigest(),

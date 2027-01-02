@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -57,7 +58,7 @@ def stage(head, root):
     banner.save(drawable / "banner.png")
 
 
-def build(args, head, sequence, temp):
+def build(args, head, sequence, temp, version=VERSION):
     tools, platform, jdk = args.tools, args.platform, args.jdk
     suffix = ".exe" if os.name == "nt" else ""
     java = jdk / "bin" / ("java" + suffix)
@@ -71,7 +72,7 @@ def build(args, head, sequence, temp):
     command(aapt, "compile", "--dir", temp / "res", "-o", compiled)
     command(aapt, "link", "-I", android, "--manifest", temp / "AndroidManifest.xml",
             "--min-sdk-version", "26", "--target-sdk-version", "35",
-            "--version-code", sequence, "--version-name", f"{VERSION}+{head[:7]}",
+            "--version-code", sequence, "--version-name", f"{version}+{head[:7]}",
             "--java", temp / "gen", "-o", base, compiled)
     boot = os.pathsep.join([str(tools / "core-lambda-stubs.jar"), str(android)])
     command(jdk / "bin" / ("javac" + suffix), "-encoding", "UTF-8", "-g:none",
@@ -82,7 +83,7 @@ def build(args, head, sequence, temp):
     with zipfile.ZipFile(base, "a") as bundle:
         bundle.write(temp / "classes.dex", "classes.dex")
         bundle.writestr("assets/version.json", json.dumps({
-            "commit": head, "build": head[:7], "version": "v" + VERSION,
+            "commit": head, "build": head[:7], "version": "v" + version,
             "target": "android", "sequence": sequence}))
     aligned = temp / "aligned.apk"
     command(tools / ("zipalign" + suffix), "-f", "-P", "16", "4", base, aligned)
@@ -109,20 +110,28 @@ def main():
     parser.add_argument("--platform", type=Path, required=True, help="SDK platforms/android-35 directory")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--debug-sign", action="store_true")
+    parser.add_argument("--release-tag", help="Existing 3.2 tag at HEAD, unsigned output only")
     args = parser.parse_args()
+    if args.debug_sign and args.release_tag is not None:
+        parser.error("Tagged APKs cannot use a temporary debug signature")
     head = git("rev-parse", "HEAD").decode().strip()
     sequence = int(git("rev-list", "--count", head))
     if git("status", "--porcelain", "--", TARGET).strip() or (
             git("rev-parse", "HEAD").decode().strip() != head):
         parser.error("Commit Android inputs before building")
+    version = VERSION
+    if args.release_tag is not None:
+        sys.path.insert(0, str(ROOT / "platforms"))
+        from release_version import checked_version
+        version = checked_version(git, head, args.release_tag)
     with tempfile.TemporaryDirectory() as tmp:
-        result = build(args, head, sequence, Path(tmp))
+        result = build(args, head, sequence, Path(tmp), version)
         data = result.read_bytes()
     kind = "debug" if args.debug_sign else "unsigned"
     args.out.mkdir(parents=True, exist_ok=True)
-    apk = args.out / f"TVD-{VERSION}-{head[:7]}-android-{kind}.apk"
+    apk = args.out / f"TVD-{version}-{head[:7]}-android-{kind}.apk"
     apk.write_bytes(data)
-    info = dict(name=apk.name, target="android", version="v" + VERSION,
+    info = dict(name=apk.name, target="android", version="v" + version,
                 commit=head, build=head[:7], sequence=sequence, signing=kind,
                 sha256=hashlib.sha256(data).hexdigest(), size=len(data))
     apk.with_suffix(".apk.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
