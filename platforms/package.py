@@ -256,6 +256,23 @@ def nas(source, files, arch, target, fnpack):
         for event in ("init", "callback"):
             put(wrapper, f"cmd/{stage}_{event}", stub, EXEC)
 
+    # fnOS supplies saved configuration fields on subsequent starts.
+    origin_rule = {
+        "pattern": (r"^(?:https?://[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*"
+                    r"(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|"
+                    r"65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?/?|)$"),
+        "message": "请填写飞牛桌面的协议、域名或 IPv4 和端口，不含路径、账号或密码。",
+    }
+    fields = [
+        {"type": "text", "field": "tvd_desktop_" + key, "label": label,
+         "initValue": "", "rules": [origin_rule]}
+        for key, label in (("primary", "飞牛桌面地址（可选）"), ("alternate", "备用桌面地址（可选）"))
+    ]
+    hint = {"type": "tips", "helpText": (
+        "仅在桌面窗口加载不完整时填写你信任的飞牛桌面地址，例如 https://nas.example.org。"
+        "请列出所有常用入口，留空使用默认同源检查。保存后重启 TVD。")}
+    put(wrapper, "wizard/config", json_bytes([{"stepTitle": "TVD 桌面连接", "items": [hint, *fields]}]))
+
     # fnpack on Windows assigns 0666 to every regular file. Keep executable
     # bits in a Unix tarball inside the official package; never rewrite the
     # vendor's manifest or checksum after packing.

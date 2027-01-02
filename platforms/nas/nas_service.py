@@ -68,25 +68,40 @@ def _status(path):
     return result
 
 
+def _desktop_origins():
+    """Package pins take precedence over the optional fnOS config wizard."""
+    pins = ROOT / "fnos-origins.json"
+    if pins.exists():
+        origins = json.loads(pins.read_bytes())
+        if not isinstance(origins, list):
+            raise ValueError("Expected a list of fnOS desktop origins")
+        return origins
+    return [os.environ[key].removesuffix("/").lower()
+            for key in ("tvd_desktop_primary", "tvd_desktop_alternate") if os.environ.get(key)]
+
+
 class FnGateway:
     """The dedicated Unix listener is the only trusted fnOS ingress."""
 
     prefix = "/app/TVD"
 
     def __init__(self, path, desktop_origins=()):
+        import re
         from urllib.parse import urlsplit
 
         self.path = path
         self.desktop_origins = {}
         for value in desktop_origins:
             parsed = urlsplit(value)
-            if (parsed.scheme not in ("http", "https") or not parsed.hostname
-                    or parsed.username is not None or not value.isascii()
-                    or any(ord(c) <= 32 or ord(c) >= 127 or c in "\\,;*%" for c in value)
-                    or value != parsed.scheme + "://" + parsed.netloc
-                    or parsed.netloc.endswith(":") or parsed.port == 0):
+            if (not re.fullmatch(r"https?://[a-z0-9_-]+(?:\.[a-z0-9_-]+)*(?::[1-9][0-9]{0,4})?", value)
+                    or not parsed.hostname):
                 raise ValueError("Invalid fnOS desktop origin")
-            self.desktop_origins[value.lower()] = parsed.netloc.lower()
+            # urlsplit validates the port range on access. Browsers omit
+            # default ports in the Origin header even if entered explicitly.
+            authority = parsed.netloc
+            if (parsed.scheme, parsed.port) in (("https", 443), ("http", 80)):
+                authority = parsed.hostname
+            self.desktop_origins[parsed.scheme + "://" + authority] = authority
 
     def __enter__(self):
         # Called under the service lock. Never replace a regular file or link.
@@ -128,7 +143,7 @@ class FnGateway:
             authority = hosts[0].lower() if len(hosts) == 1 else ""
             origin = origins[0].lower() if len(origins) == 1 else ""
             # Some fnOS gateways replace Host on the private socket. Only
-            # restore authorities pinned by the package, never forwarded input.
+            # restore explicitly configured authorities, never forwarded input.
             if authority and origin in self.desktop_origins:
                 pinned = self.desktop_origins[origin]
                 sites = headers.getlist("sec-fetch-site")
@@ -221,11 +236,8 @@ def _serve(directory, path):
             fnos = stamp["target"] == "fpk"
             gateway = None
             if fnos:
-                pins = ROOT / "fnos-origins.json"
-                origins = json.loads(pins.read_bytes()) if pins.exists() else []
-                if not isinstance(origins, list):
-                    raise ValueError("Expected a list of fnOS desktop origins")
-                gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock", origins)
+                gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock",
+                                    _desktop_origins())
             with gateway if gateway else contextlib.nullcontext():
                 handle = server_app.start_in_thread(config, fnos_desktop=fnos, gateway=gateway)
                 try:
