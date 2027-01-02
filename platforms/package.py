@@ -255,7 +255,7 @@ def nas(source, files, arch, target, fnpack):
                     maintainer="TVD contributors", os_min_ver="7.0-40000",
                     arch="x86_64" if arch == "x86_64" else "armv8",
                     dsmuidir="ui", dsmappname=entry, dsmapplaunchname=entry,
-                    install_dep_packages="WebStation>=3.0.0-0214",
+                    install_dep_packages="WebStation>=3.1.0",
                     adminport=str(port), adminprotocol="http", checkport="yes")
         # Web Station owns the TLS listener and removes it with the package.
         headers = {"Host": "$http_host", "Upgrade": "$http_upgrade",
