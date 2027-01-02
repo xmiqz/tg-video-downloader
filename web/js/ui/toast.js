@@ -27,6 +27,12 @@
 
 // T65 弦：完成 Toast 与壳/登录徽章同源（构造失败回退 ✓）
 import { mountXian } from "../motion/xian.js";
+import { t } from "../i18n.js";
+
+function toastLabel(node, key) {
+  node.setAttribute("data-i18n", key);
+  node.textContent = t(key);
+}
 
 export function resolveToastTiming(type, duration) {
   const t = type === "error" || type === "warn" ? type : "ok";
@@ -99,6 +105,16 @@ export function createToaster(opts) {
     const s = spec || {};
     const type = s.type === "error" || s.type === "warn" || s.type === "ok" ? s.type : "ok";
     const h = ensureHost();
+    // A persistent identical error is already visible; do not stack copies.
+    // Distinct detail or text remains a distinct warning.
+    const errorKey = type === "error" ? JSON.stringify([
+      s.textKey || "", String(s.text ?? ""), s.detailKey || "", String(s.detail ?? "")
+    ]) : null;
+    if (errorKey !== null) {
+      const duplicate = currentIds().find(r => r.type === "error"
+        && r.el.dataset.tErrorKey === errorKey && !r.el.classList.contains("is-out"));
+      if (duplicate) return duplicate.id;
+    }
     // 队列策略（planToastStack）：满员 + 非本条 error → 淘汰插入序最旧非 error
     const stack = currentIds().map(function (r) { return { id: r.id, type: r.type }; });
     const plan = planToastStack(stack, { type: type }, { max: max });
@@ -112,6 +128,7 @@ export function createToaster(opts) {
     card.className = "u-toast u-toast--" + type;
     card.dataset.tId = id;
     card.dataset.tType = type;
+    if (errorKey !== null) card.dataset.tErrorKey = errorKey;
 
     const mark = doc.createElement("span");
     mark.className = "u-toast-mark";
@@ -126,12 +143,13 @@ export function createToaster(opts) {
 
     const text = doc.createElement("span");
     text.className = "u-toast-text";
-    text.textContent = String(s.text == null ? "" : s.text);
+    if (s.textKey) toastLabel(text, s.textKey);
+    else text.textContent = String(s.text == null ? "" : s.text);
 
     const closeBtn = doc.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "u-toast-pill";
-    closeBtn.textContent = "关闭";
+    toastLabel(closeBtn, "toastClose");
     const head = doc.createElement("div");
     head.className = "u-toast-head";
     head.append(mark, text, closeBtn);
@@ -146,23 +164,27 @@ export function createToaster(opts) {
         detailToggle = doc.createElement("button");
         detailToggle.type = "button";
         detailToggle.className = "u-toast-pill";
-        detailToggle.textContent = "详情";
+        toastLabel(detailToggle, "toastDetails");
+        detailToggle.setAttribute("aria-expanded", "false");
         head.insertBefore(detailToggle, closeBtn);
         const body = doc.createElement("div");
         body.className = "u-toast-detail";
         body.hidden = true;
-        body.textContent = String(s.detail);
+        if (s.detailKey) toastLabel(body, s.detailKey);
+        else body.textContent = String(s.detail);
         card.append(body);
         detailToggle.addEventListener("click", function () {
           // 翻转展开态：当前展开→点后收起（文案回「详情」）；当前收起→点后展开（文案「收起」）
           const open = body.hidden !== true;
           body.hidden = open;
-          detailToggle.textContent = open ? "详情" : "收起";
+          toastLabel(detailToggle, open ? "toastDetails" : "toastCollapse");
+          detailToggle.setAttribute("aria-expanded", String(!open));
         });
       } else {
         const body = doc.createElement("div");
         body.className = "u-toast-detail is-open";
-        body.textContent = String(s.detail);
+        if (s.detailKey) toastLabel(body, s.detailKey);
+        else body.textContent = String(s.detail);
         card.append(body);
       }
     }

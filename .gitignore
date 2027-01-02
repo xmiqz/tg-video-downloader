@@ -89,3 +89,10 @@ venv/
 .coverage
 .coverage.*
 htmlcov/
+
+# 独立验收和历史采集工具
+/tests/
+/tools/v252/
+/.agent-run/
+/qa-evidence/
+/private-qa/

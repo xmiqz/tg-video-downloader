@@ -204,13 +204,15 @@ html.liquid .u-toast {
   padding: var(--space-5) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
   border-radius: var(--sheet-radius) var(--sheet-radius) 0 0; /* sheet 贴底：仅上圆角 */
   background: var(--sheet-bg);
+  color: var(--color-text);
   border: 1px solid var(--sheet-border);
   box-shadow: var(--sheet-shadow);
   /* translate3d keeps the slide on the compositor; translateY() alone lets
      the browser fall back to main-thread repaints on large panels, which is
      what made open/close feel uneven regardless of display refresh rate. */
   transform: translate3d(0, 100%, 0); /* sheet 全高滑入（自身高度位移语义；时长经 --sheet-transition 归零于 reduce） */
-  transition: var(--sheet-transition);
+  opacity: 0;
+  transition: var(--sheet-transition), opacity var(--dur-sm) var(--ease-standard);
   will-change: transform;
   backface-visibility: hidden;
   contain: paint;
@@ -221,8 +223,13 @@ html.liquid .u-toast {
   border-radius: var(--sheet-radius);
   transform: translate3d(0, 16px, 0) scale(.97); /* modal pop 进入（对齐旧壳 .modal pop 语义 style.css:715；16px=4px 栅格 4 倍，.97 缩放比视觉常量） */
 }
+.u-overlay[data-origin="trigger"][data-form="modal"] .u-overlay-panel {
+  /* JS 以未变换的面板布局框计算触发控件中心，关闭时沿同一点收回。 */
+  transform-origin: var(--u-overlay-origin-x, 50%) var(--u-overlay-origin-y, 50%);
+  transform: translate3d(0, 12px, 0) scale(.84);
+}
 .u-overlay.is-open .u-overlay-mask { opacity: 1; }
-.u-overlay.is-open .u-overlay-panel { transform: translate3d(0, 0, 0); }
+.u-overlay.is-open .u-overlay-panel { opacity: 1; transform: translate3d(0, 0, 0); }
 .u-overlay[data-form="modal"].is-open .u-overlay-panel {
   transform: translate3d(0, 0, 0) scale(1);
 }
@@ -270,6 +277,12 @@ html.liquid .u-toast {
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+}
+/* Disabled confirmation is visibly inactive, not a highlighted action. */
+.u-overlay-actions button:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+  box-shadow: none;
 }
 .u-overlay-actions {
   display: flex;
@@ -330,7 +343,8 @@ html.liquid .u-toast {
   min-width: 0;
   font-weight: 600;
   line-height: 1.45;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .u-toast-pill {
   flex: none;
@@ -494,9 +508,9 @@ html.liquid .u-toast {
   box-shadow: var(--shadow-1), var(--glass-card-hi);
   pointer-events: none;
   opacity: 0;
-  transition: transform var(--dur-md) var(--ease-spring-li),
-    width var(--dur-md) var(--ease-spring-li),
-    height var(--dur-md) var(--ease-spring-li),
+  transition: transform var(--dur-md) var(--ease-standard),
+    width var(--dur-md) var(--ease-standard),
+    height var(--dur-md) var(--ease-standard),
     opacity var(--dur-sm) var(--ease-standard);
 }
 .u-seg-thumb.is-on { opacity: 1; }
@@ -580,4 +594,5 @@ html.liquid .u-toast {
   .u-progress[data-determinate="false"] .u-progress-fill { animation: none; }
   .u-progress-fill { transition: none; }
   .u-toast.is-out { transition: none; }
+  .u-overlay-panel { transition: none; }
 }

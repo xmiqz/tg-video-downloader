@@ -61,6 +61,7 @@ class ApplicationDependencies:
     moving_tasks: set
     tombstones: dict
     tombstone_ttl: float
+    requires_remote_delivery: bool = False
 
 
 def active_states(*, deps) -> list[SessionSnapshot]:
@@ -185,7 +186,8 @@ def persist_download_item(task: Task, key, status: str, error=None, *, deps) -> 
         ti["error"] = error
     else:
         ti.pop("error", None)
-    if status in ("done", "exists"):
+    if (status in ("done", "exists")
+            and "smb_destination" not in task):
         deps.apply_pending_rename(task, ti)
     deps.save_task(task, force=(status in deps.force_statuses))
     return True
@@ -595,6 +597,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         status, detail = "aborted", "未完成视频可随时继续"
     elif sess.fatal_error:
         status, detail = "error", sess.fatal_error
+    elif deps.requires_remote_delivery and counters["fail"]:
+        status, detail = "error", "One or more files did not reach the selected SMB destination."
     else:
         status, detail = "done", ""
     await deps.close_session(task["id"], status, detail)
@@ -605,11 +609,11 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         print(f"[GUI] 下载结束：{c['finished']}/{c['total']}，"
               f"status={status} aborted={sess.abort.is_set()}")
         return {"status": status,
-                "error": (sess.fatal_error if status == "error" else ""),
+                "error": (detail if status == "error" else ""),
                 "counters": counters}
 
     deps.show_summary(sess, task, folder, counters, status, vt,
                       task_counts=deps.task_counts, paint=deps.paint, red=deps.red)
     return {"status": status,
-            "error": (sess.fatal_error if status == "error" else ""),
+            "error": (detail if status == "error" else ""),
             "counters": counters}

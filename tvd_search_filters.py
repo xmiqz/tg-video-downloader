@@ -1,5 +1,6 @@
-"""Pure text and date matching for Telegram search, independent of I/O."""
+"""Pure text, date, and duration matching for Telegram search."""
 import difflib
+import math
 import re
 
 
@@ -109,5 +110,54 @@ def _date_in_range(dt, dfrom, dto):
     if dfrom and dt < dfrom:
         return False
     if dto and dt > dto:
+        return False
+    return True
+
+
+def _document_duration(document):
+    """Keep fractional Telegram durations for accurate comparisons."""
+    for attribute in getattr(document, "attributes", None) or ():
+        if type(attribute).__name__ == "DocumentAttributeVideo":
+            try:
+                raw = getattr(attribute, "duration", None)
+                if isinstance(raw, bool):
+                    return None
+                seconds = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return seconds if math.isfinite(seconds) and seconds >= 0 else None
+    return None
+
+
+def _duration_in_range(seconds, minimum, maximum):
+    """Check an inclusive duration range expressed in seconds.
+
+    Unknown duration is rejected only when a bound is requested, because the
+    caller cannot prove that the video satisfies that constraint.
+    """
+    try:
+        minimum = float(minimum or 0)
+        maximum = float(maximum or 0)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(minimum) or not math.isfinite(maximum):
+        return False
+    if minimum < 0 or maximum < 0:
+        return False
+    if minimum and maximum and minimum > maximum:
+        return False
+    if seconds is None:
+        return not minimum and not maximum
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return False
+    if not math.isfinite(seconds):
+        return False
+    if seconds < 0:
+        return False
+    if minimum and seconds < minimum:
+        return False
+    if maximum and seconds > maximum:
         return False
     return True

@@ -135,6 +135,7 @@
    The field gets its own meaningful width instead of sharing the 200px
    volume slot; phones stack the two dates rather than clipping the year. */
 .nw-advrow .nw-field.nw-field--date { flex: 1 1 340px; }
+.nw-advrow .nw-field.nw-field--duration { flex: 1 1 280px; }
 .nw-dual--date {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -145,10 +146,13 @@
 }
 @media (max-width: 767.98px) {
   .nw-advrow .nw-field.nw-field--date { flex-basis: 100%; }
+  .nw-advrow .nw-field.nw-field--duration { flex-basis: 100%; }
 }
 @media (max-width: 520px) {
   .nw-dual--date { grid-template-columns: 1fr; gap: 6px; }
   .nw-dual--date > span[aria-hidden] { display: none; }
+  .nw-dual--duration { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .nw-dual--duration > span[aria-hidden] { display: none; }
 }
 
 .nw-check-hit {
@@ -456,6 +460,11 @@
   overflow: hidden;
   text-overflow: ellipsis;      /* 单行截断（style.css:589-590） */
 }
+
+.nw-duration {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
 .nw-refinline {                 /* 引用文本行内截断（style.css:1120-1124） */
   display: inline-block;
   max-width: 340px;             /* 旧壳 340px（style.css:1121） */
@@ -720,3 +729,129 @@
 @media (max-width: 767.98px) {
   .nw-det-btn { min-height: 44px; }
 }
+
+/* ---------- 11. 本批自定义保存目标 ---------- */
+.nw-save-actions {
+  justify-content: flex-end;
+  min-width: 0;
+}
+.nw-custom-save {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.nw-save-card { min-width: 0; }
+.nw-custom-save[hidden],
+.nw-custom-save [hidden] {
+  display: none !important;
+}
+.nw-save-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nw-save-title {
+  color: var(--color-text-strong);
+}
+.nw-save-types {
+  align-self: flex-start;
+  max-inline-size: 100%;
+}
+.nw-save-types .u-seg-item { flex: 1 0 auto; }
+.nw-save-footer { margin-top: var(--space-2); }
+.nw-save-footer .u-btn--primary { margin-inline-start: auto; }
+.nw-custom-save-local,
+.nw-save-smb-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nw-custom-save-local label,
+.nw-save-smb-list label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.nw-save-path-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nw-save-path-row input {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+.nw-custom-save small {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.nw-custom-save .u-btn--primary {
+  justify-self: start;
+}
+.nw-save-note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.nw-save-note:empty {
+  display: none;
+}
+.vw-new .u-btn[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  flex: none;
+  margin-inline-end: var(--space-1);
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: nw-start-spin 0.9s linear infinite;
+}
+@keyframes nw-start-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .vw-new .u-btn[aria-busy="true"]::before { animation: none; }
+}
+.nw-folder-browser, .nw-folder-list { display: grid; gap: var(--space-2); min-width: 0; }
+.nw-folder-roots { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.nw-folder-list { max-block-size: min(40vh, 24rem); overflow: auto; padding: var(--space-1); }
+.nw-folder-row { justify-content: flex-start; min-block-size: 44px; overflow-wrap: anywhere; text-align: start; }
+.nw-folder-list[aria-busy="true"] { min-block-size: 3rem; }
+
+@media (max-width: 767.98px) {
+  .nw-save-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+  .nw-save-actions .u-btn {
+    flex: 1 1 10rem;
+    min-block-size: 44px;
+  }
+  .nw-save-head {
+    align-items: stretch;
+  }
+  .nw-save-types { inline-size: 100%; }
+  .nw-save-types .u-seg-scroll { width: 100%; }
+  .nw-save-footer .u-btn { flex: 1 1 0; min-inline-size: 0; }
+  .nw-save-footer .u-btn--primary { margin-inline-start: 0; }
+  .nw-custom-save .u-btn {
+    min-block-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .nw-save-types .u-seg-item[aria-selected="true"] {
+    outline: 2px solid currentColor;
+  }
+}
+
+.nw-custom-folder-row > .nw-input { min-width: 0; flex: 1; }
+.nw-custom-folder-check { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; min-height: 44px; cursor: pointer; }
+.nw-custom-folder-check input { flex: 0 0 auto; }
+.nw-custom-folder-row .nw-input:disabled { opacity: .5; }

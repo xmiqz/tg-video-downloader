@@ -481,3 +481,78 @@
     linear-gradient(180deg, rgba(8,10,18,.68), rgba(8,10,18,.54)),
     linear-gradient(155deg,var(--gl-g-a) 0%,var(--gl-g-b) 42%,var(--gl-g-c) 100%);
 }
+
+:root {
+  --nav-wipe-in: 370ms cubic-bezier(.19, .66, .24, 1);
+  --nav-wipe-out: 310ms cubic-bezier(.25, .62, .24, 1);
+  --nav-content-focus: 240ms ease;
+  --nav-content-slide: 310ms cubic-bezier(.19, .66, .24, 1);
+}
+
+/* All app-controlled popup surfaces follow the navigation reveal clock. */
+@property --tvd-pop-reveal {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: -16%;
+}
+.u-overlay { --tvd-pop-direction: to top; }
+.u-overlay[data-form="modal"] { --tvd-pop-direction: to right; }
+.u-overlay.tk-sheet-ov { --tvd-pop-direction: to left; }
+#ed2-folder-modal { --tvd-pop-direction: to right; }
+@supports (mask-image:linear-gradient(black,transparent)) {
+  html body .u-overlay:not([data-origin="trigger"][data-form="modal"]) .u-overlay-panel,
+  #ed2-folder-modal > .ed-folder-modal {
+    --tvd-pop-reveal:-16%;
+    transform:none;
+    mask-image:linear-gradient(var(--tvd-pop-direction),
+      #000 calc(var(--tvd-pop-reveal) - 15%), transparent calc(var(--tvd-pop-reveal) + 15%));
+    transition:--tvd-pop-reveal var(--nav-wipe-out), opacity 150ms ease;
+  }
+  html body .u-overlay.is-open:not([data-origin="trigger"][data-form="modal"]) .u-overlay-panel,
+  #ed2-folder-modal:not(.hidden) > .ed-folder-modal {
+    --tvd-pop-reveal:116%;
+    transition:--tvd-pop-reveal var(--nav-wipe-in), opacity 140ms ease;
+  }
+  .u-overlay :is(.u-overlay-head,.u-overlay-sub,.u-overlay-actions),
+  .u-overlay:not(.tk-sheet-ov) .u-overlay-body,
+  #ed2-folder-modal > .ed-folder-modal > :is(.modal-head,.modal-sub,.ed-folder-actions) {
+    filter:blur(4px);
+    transition:filter var(--nav-content-focus);
+  }
+  .u-overlay.is-open :is(.u-overlay-head,.u-overlay-sub,.u-overlay-actions),
+  .u-overlay.is-open:not(.tk-sheet-ov) .u-overlay-body,
+  #ed2-folder-modal:not(.hidden) > .ed-folder-modal > :is(.modal-head,.modal-sub,.ed-folder-actions) {
+    filter:none;
+  }
+  @starting-style {
+    html body .u-overlay.is-open:not([data-origin="trigger"][data-form="modal"]) .u-overlay-panel,
+    #ed2-folder-modal:not(.hidden) > .ed-folder-modal { --tvd-pop-reveal:-16%; }
+    .u-overlay.is-open :is(.u-overlay-head,.u-overlay-sub,.u-overlay-actions),
+    .u-overlay.is-open:not(.tk-sheet-ov) .u-overlay-body,
+    #ed2-folder-modal:not(.hidden) > .ed-folder-modal > :is(.modal-head,.modal-sub,.ed-folder-actions) { filter:blur(4px); }
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .u-overlay .u-overlay-mask,
+  .u-overlay .u-overlay-panel,
+  .u-overlay .u-overlay-panel > *,
+  #ed2-folder-modal, #ed2-folder-modal > .ed-folder-modal,
+  #ed2-folder-modal > .ed-folder-modal > * {
+    mask-image:none !important;
+    filter:none !important;
+    transition:none !important;
+    animation:none !important;
+  }
+}
+body:has(#sh-root[data-v22-rm="on"]) .u-overlay :is(.u-overlay-mask,.u-overlay-panel,.u-overlay-panel > *) {
+  mask-image:none !important;
+  filter:none !important;
+  transition:none !important;
+}
+
+#ed2-folder-modal { animation:none; }
+@supports (transition-behavior:allow-discrete) {
+  #ed2-folder-modal { opacity:1; transition:opacity var(--nav-wipe-in), display var(--nav-wipe-in) allow-discrete; }
+  #ed2-folder-modal.hidden { opacity:0; pointer-events:none; transition:opacity var(--nav-wipe-out), display var(--nav-wipe-out) allow-discrete; }
+  @starting-style { #ed2-folder-modal:not(.hidden) { opacity:0; } }
+}

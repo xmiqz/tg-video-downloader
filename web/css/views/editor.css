@@ -595,3 +595,5 @@
 @media (max-width: 767.98px) {
   .ev-title-input, .ev-q-input { min-height: 44px; }
 }
+
+#ev-order{background:var(--raw-solid);color:var(--color-text);min-height:40px;border:1px solid var(--color-border);border-radius:14px;} #ev-order option{background:var(--raw-solid);color:var(--color-text);}

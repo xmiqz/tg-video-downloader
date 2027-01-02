@@ -1,12 +1,12 @@
 # デスクトップビルドと CI の依存関係ロック
 
-デスクトップビルドと CI には CPython 3.12 を使用します。ロックファイルを分け、不要な環境にテストツールや GUI の依存関係を持ち込まないようにしています。
+3.1 の正式な Windows GUI・TUI ビルドは CPython 3.14.11 を使用し、OpenSSL 3.5.10 以降を必要とします。Linux・macOS の CLI ビルドとリポジトリの CI テストでは CPython 3.12 を使用します。既存の Windows 汎用ロックの依存関係解決基準は CPython 3.12 のままであり、実際の Windows ビルドではロックに従って依存関係を検証してインストールします。ロックファイルを分け、不要な環境にテストツールや GUI の依存関係を持ち込まないようにしています。
 
 - Windows の GUI・TUI（x64／ARM64）：`requirements-desktop-windows.txt`。サーバーの依存関係を再利用し、PyInstaller を追加します。
 - Linux・macOS の CLI（各 x64／ARM64）：`requirements-desktop-cli.txt`。
 - リポジトリのテスト（Ubuntu／Windows x64）：`requirements-dev.txt` から `requirements-ci-lock.txt` を生成します。
 
-対応するロックファイルは uv 0.13.9 で再生成してください。以下は Windows ビルドの例です。他のロックファイルでは、入力・出力のファイル名を対応するものに置き換えます。
+対応するロックファイルは uv 0.13.9 で再生成してください。以下は既存の Windows ロックの Python 3.12 解決基準を再現する例であり、パッケージのビルド時に使う Python のバージョンとは異なります。他のロックファイルでは対応する入出力ファイル名を使用します。
 
 ```bash
 uv pip compile requirements-desktop-windows.txt --python-version 3.12 \

@@ -56,7 +56,7 @@ export function createSegmented(items, opts) {
   if (!doc) throw new Error("[v22ui] createSegmented 需要可用的 document（host 环境）");
   const list = (Array.isArray(items) ? items : []).map(function (it, i) {
     const x = it || {};
-    return { value: String(x.value != null ? x.value : String(i)), label: String(x.label != null ? x.label : x.value), title: x.title != null ? String(x.title) : null };
+    return { value: String(x.value != null ? x.value : String(i)), label: String(x.label != null ? x.label : x.value), title: x.title != null ? String(x.title) : null, labelKey: x.labelKey || null };
   });
   let current = null;
   let disposed = false;
@@ -69,6 +69,7 @@ export function createSegmented(items, opts) {
   root.className = "u-seg";
   root.setAttribute("role", "tablist");
   if (o.ariaLabel) root.setAttribute("aria-label", String(o.ariaLabel));
+  if (o.ariaKey) root.setAttribute("data-i18n-aria", o.ariaKey);
 
   const scroll = doc.createElement("div");
   scroll.className = "u-seg-scroll";
@@ -91,6 +92,7 @@ export function createSegmented(items, opts) {
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", "false");
       b.textContent = item.label;
+      if (item.labelKey) b.setAttribute("data-i18n", item.labelKey);
       if (item.title) b.title = item.title;
       b.addEventListener("click", function () {
         api.set(item.value, { byUser: true });
@@ -127,6 +129,15 @@ export function createSegmented(items, opts) {
     thumb.style.top = y + "px";
     thumb.style.transform = "translateX(" + x + "px)";
     thumb.classList.add("is-on");
+
+    // At a narrow breakpoint keep the selected label and lens in view.
+    // Do not handle scroll events: users can still swipe to any other option.
+    const from = scroll.scrollLeft;
+    const visible = scroll.clientWidth;
+    if (visible > 0 && w <= visible) {
+      const left = x < from ? x : x + w > from + visible ? x + w - visible : from;
+      if (left !== from) scroll.scrollLeft = clampScrollLeft(left, scroll.scrollWidth, visible);
+    }
   }
 
   function scheduleSync() {
@@ -162,6 +173,7 @@ export function createSegmented(items, opts) {
       });
       resizeObserver = ro;
       ro.observe(root);
+      for (const button of btns) ro.observe(button);
     }
     if (win && typeof win.addEventListener === "function") {
       resizeHandler = function () { scheduleSync(); };
@@ -223,7 +235,7 @@ export function createSegmented(items, opts) {
     },
     scrollToIndex: function (i) {
       if (disposed || !scroll || !list.length) return api;
-      const target = scroll.children[Math.max(0, Math.min(list.length - 1, i))];
+      const target = btns[Math.max(0, Math.min(list.length - 1, i))];
       if (!target) return api;
       scroll.scrollLeft = clampScrollLeft(target.offsetLeft - 4 /* 4px 栅格（--space-1 等值；滚动边距组件固有常量） */, scroll.scrollWidth, scroll.clientWidth);
       return api;

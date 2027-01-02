@@ -6,7 +6,7 @@ on:
     tags:
       - "v*"
   pull_request:
-    branches: [main, release/3.0]
+    branches: [main, "release/**"]
     paths:
       - ".github/workflows/build.yml"
       - "build.py"
@@ -19,9 +19,10 @@ on:
       - "requirements-server.txt"
       - "requirements-desktop-*.txt"
       - "requirements-build-tools-lock.txt"
-      - "tests/test_desktop_build_locks.py"
       - "tools/check_windows_gui_package.py"
       - "tools/release_preflight.py"
+      - "tools/verify_qa.py"
+      - "tools/dependency_security_gate.py"
   workflow_dispatch:
     inputs:
       publish_dev:
@@ -89,6 +90,35 @@ jobs:
             --sha "$GITHUB_SHA" \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Audit exact release source dependencies before publishing
+        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.plan.outputs.source_sha }}
+          path: audit-source
+          persist-credentials: false
+      - name: Enforce dependency security gate on locked commit
+        if: steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true)
+        timeout-minutes: 8
+        working-directory: audit-source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.plan.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          python3 -I "$GITHUB_WORKSPACE/tools/verify_qa.py" "$SOURCE"
+          python3 tools/dependency_security_gate.py --root . --source-sha "$SOURCE" --report "$RUNNER_TEMP/dependency-details.json" --receipt "$RUNNER_TEMP/dependency-security.json"
+      - name: Keep release dependency scan evidence
+        if: success() && (steps.plan.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.publish_dev == true))
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dependency-security-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dependency-security.json
+          if-no-files-found: error
+          retention-days: 30
+
   build:
     needs: preflight
     strategy:
@@ -124,7 +154,23 @@ jobs:
           test "$sha" = "${{ needs.preflight.outputs.source_sha }}"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Setup Python
+      - name: Setup Python (Windows secure runtime)
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.11"
+          architecture: ${{ matrix.target == 'windows-arm64' && 'arm64' || 'x64' }}
+
+      - name: Verify Windows interpreter architecture and OpenSSL
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          EXPECTED_TARGET: ${{ matrix.target }}
+        run: |
+          python -c "import os, platform, ssl, sys; from tools.release_preflight import verify_windows_release_runtime; verify_windows_release_runtime(os.environ['EXPECTED_TARGET'], sys.version_info, platform.machine(), ssl.OPENSSL_VERSION, ssl.OPENSSL_VERSION_NUMBER); print(platform.machine(), ssl.OPENSSL_VERSION, hex(ssl.OPENSSL_VERSION_NUMBER))"
+
+      - name: Setup Python (non-Windows)
+        if: runner.os != 'Windows'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -227,10 +273,12 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.source_sha }}
 
-      - name: Download all artifacts
+      - name: Download release binary artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
+          # The separate security audit artifact stays in Actions.
+          pattern: '{windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64}'
 
       - name: List assets
         run: find artifacts -type f -print

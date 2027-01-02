@@ -19,7 +19,7 @@ import stat
 import time
 
 from tvd_models import (
-    Task, TaskBundle, TaskBundleTask, validate_task,
+    Task, TaskBundle, TaskBundleItem, TaskBundleTask, validate_task,
 )
 
 BUNDLE_VERSION = 1
@@ -190,7 +190,7 @@ def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask
         raise ValueError(f"任务数据无效：{issue}")
     items = []
     for ti in task["items"]:
-        items.append({
+        item: TaskBundleItem = {
             "msg": ti["msg"],
             "src": normalize_source(ti.get("src")),
             "name": ti["name"],
@@ -205,7 +205,10 @@ def export_task(task: Task, root, *, keep_status: bool = True) -> TaskBundleTask
             # meaningless after import, so it is reset to pending.
             "status": ("pending" if ti["status"] == "done" else ti["status"])
             if keep_status else "pending",
-        })
+        }
+        if ti.get("rename") not in (None, ""):
+            item["rename"] = validate_media_name(ti["rename"])
+        items.append(item)
     return {
         "id": task.get("id", ""),
         "created": task.get("created", ""),
@@ -294,7 +297,7 @@ def parse_bundle(payload: object) -> list[TaskBundleTask]:
                 raise ValueError(
                     f"任务包 tasks[{task_index}].items[{item_index}].duration 无效")
             name = validate_media_name(ti.get("name"))
-            items.append({
+            item: TaskBundleItem = {
                 "msg": msg,
                 "size": size,
                 "name": name,
@@ -304,7 +307,10 @@ def parse_bundle(payload: object) -> list[TaskBundleTask]:
                 "text": text_field(ti.get("text"), "text"),
                 "ref_text": text_field(ti.get("ref_text"), "ref_text"),
                 "duration": duration,
-            })
+            }
+            if ti.get("rename") not in (None, ""):
+                item["rename"] = validate_media_name(ti["rename"])
+            items.append(item)
         params = raw.get("params")
         if params is None:
             params = {}
@@ -394,6 +400,11 @@ def materialize(parsed: list[TaskBundleTask], root, *,
             item["name"] = validate_media_name(item.get("name"))
             item["src"] = normalize_source(item.get("src"))
             resolve_item_path(folder, item["name"])
+            if item.get("rename") in (None, ""):
+                item.pop("rename", None)
+            else:
+                item["rename"] = validate_media_name(item["rename"])
+                resolve_item_path(folder, item["rename"])
             for field in ("date", "text", "ref_text"):
                 value = item.get(field, "")
                 if value is None:

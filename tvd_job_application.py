@@ -1,12 +1,15 @@
 """UI-independent job coordination for desktop and headless RPC adapters."""
 import asyncio
 import concurrent.futures
+import pathlib
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from tvd_task_application import create_task_group
+from tvd_search_filters import _document_duration, _duration_in_range, _parse_date, _date_in_range
+import taskport
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,197 @@ class JobDependencies:
     open_download_session: Callable
     is_task_active: Callable
     reconcile_task: Callable
+    validate_smb_destination: Callable | None = None
+    smb_store: Any = None
+    data_dir: Any = None
+    validate_custom_folder: Callable | None = None
+    runtime_mode: str = ""
+    ensure_smb_folder: Callable | None = None
+
+
+_SMB_DESTINATION_ERROR = "Selected SMB destination is unavailable."
+_SPOOL_ERROR_CODES = frozenset({
+    "missing_task_spool", "spool_identity_mismatch",
+    "spool_inside_download_root", "private_spool_unavailable",
+    "spool_root_unavailable",
+})
+_SCAN_DESTINATION_KEYS = frozenset({
+    "smb_destination", "smb_destinations", "destination", "destinations",
+    "unc", "share", "subdir", "remote_path",
+})
+
+
+def _scan_destination_present(scan):
+    if not isinstance(scan, dict):
+        return False
+    params = scan.get("params")
+    return (any(key in scan for key in _SCAN_DESTINATION_KEYS)
+            or (isinstance(params, dict)
+                and any(key in params for key in _SCAN_DESTINATION_KEYS)))
+
+
+def _smb_preflight_error(exc):
+    if str(exc) in _SPOOL_ERROR_CODES:
+        return "Could not verify the download destination."
+    return _SMB_DESTINATION_ERROR
+
+
+def _smb_store(deps):
+    """Use the desktop profile store without adding a second source of truth."""
+    store = getattr(deps, "smb_store", None)
+    if store is not None:
+        return store
+    validator = getattr(deps, "validate_smb_destination", None)
+    owner = getattr(validator, "__self__", None)
+    return getattr(owner, "_desktop_smb_profiles", None)
+
+
+def _is_local_folder(path):
+    from tvd_smb_task_delivery import is_local_folder
+    return is_local_folder(path)
+
+
+def _smb_spool_root(deps):
+    data_dir = getattr(deps, "data_dir", None)
+    if data_dir is None:
+        validator = getattr(deps, "validate_smb_destination", None)
+        owner = getattr(validator, "__self__", None)
+        data_dir = getattr(owner, "data_dir", None)
+    if data_dir is None:
+        from tg_video_dl import DATA_DIR
+        data_dir = DATA_DIR
+    raw = pathlib.Path(data_dir).expanduser().resolve() / "smb-spool"
+    root, error = deps.resolve_runtime_folder(str(raw), create=True)
+    if error:
+        raise ValueError(error)
+    if not _is_local_folder(root):
+        raise ValueError("private_spool_unavailable")
+    return pathlib.Path(root)
+
+
+def _download_root(deps):
+    raw = (deps.config() or {}).get("download_root") or deps.default_download_root
+    return pathlib.Path(str(raw)).expanduser().resolve()
+
+
+def _inside(path, root):
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _task_spool(task, deps):
+    raw = task.get("folder")
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("missing_task_spool")
+    folder = pathlib.Path(raw).expanduser().resolve()
+    expected = (_smb_spool_root(deps) / str(task.get("id"))).resolve()
+    if folder != expected or not _is_local_folder(folder):
+        raise ValueError("spool_identity_mismatch")
+    if _inside(folder, _download_root(deps)):
+        raise ValueError("spool_inside_download_root")
+    return folder
+
+
+def _prepare_task_spool(root, task_id, deps):
+    expected = (pathlib.Path(root) / task_id).resolve()
+    folder, error = deps.resolve_runtime_folder(str(expected),
+                                               create=True)
+    if error:
+        raise ValueError(error)
+    if pathlib.Path(folder).resolve() != expected or not _is_local_folder(folder):
+        raise ValueError("spool_identity_mismatch")
+    return pathlib.Path(folder)
+
+
+def _smb_item_renames(keys, default_source):
+    renames = {}
+    for key in keys:
+        if not isinstance(key, dict):
+            continue
+        raw = key.get("rename")
+        if raw in (None, ""):
+            continue
+        if type(raw) is not str:
+            raise ValueError("invalid_rename")
+        name = taskport.validate_media_name(raw.strip())
+        item_key = (key.get("src", default_source), int(key["mid"]))
+        if item_key in renames:
+            raise ValueError("duplicate_rename")
+        renames[item_key] = name
+    return renames
+
+
+def _apply_smb_item_renames(task, renames, default_source):
+    for item in task.get("items", ()):
+        key = (item.get("src", default_source), item.get("msg"))
+        name = renames.get(key)
+        if name is None or name == item.get("name"):
+            continue
+        item["rename"] = name
+
+
+def _validate_desktop_custom_folder(folder, deps):
+    if getattr(deps, "runtime_mode", "") != "desktop":
+        return str(folder)
+    validator = getattr(deps, "validate_custom_folder", None)
+    if not callable(validator):
+        raise ValueError("custom_folder_unavailable")
+    validated = validator(str(folder))
+    if not isinstance(validated, (str, pathlib.Path)):
+        raise ValueError("custom_folder_unavailable")
+    return str(validated)
+
+
+def _validate_smb_task(task, deps):
+    destination = task.get("smb_destination")
+    if destination is None:
+        return None
+    validator = getattr(deps, "validate_smb_destination", None)
+    if not callable(validator):
+        raise ValueError(_SMB_DESTINATION_ERROR)
+    normalized = validator(destination)
+    if not isinstance(normalized, dict) or normalized != destination:
+        raise ValueError(_SMB_DESTINATION_ERROR)
+    _task_spool(task, deps)
+    store = _smb_store(deps)
+    from tvd_smb_task_delivery import _scan_origin, resolve_delivery
+    if _scan_origin(task) and store is None:
+        raise ValueError("scan_destination_not_allowed")
+    if store is not None:
+        deliver = resolve_delivery(store, task, source_loader=getattr(deps, "load_task", None))
+        if not callable(deliver):
+            raise ValueError(_SMB_DESTINATION_ERROR)
+    return normalized
+
+
+def _preflight_smb_task(task, deps, sess=None):
+    destination = _validate_smb_task(task, deps)
+    if destination is None:
+        return None
+    if sess is not None:
+        if (getattr(sess, "task_id", None) != task.get("id")
+                or getattr(sess, "task", None) is not task):
+            raise ValueError("session/task mismatch")
+    return destination
+
+
+def _attach_smb_delivery(task, deps, sess):
+    """Best-effort prebinding; the run wrapper remains the final fail-closed gate."""
+    if task.get("smb_destination") is None or sess is None:
+        return
+    store = _smb_store(deps)
+    if store is None:
+        return
+    try:
+        from tvd_smb_task_delivery import resolve_delivery
+        deliver = resolve_delivery(store, task, source_loader=getattr(deps, "load_task", None))
+    except (OSError, ValueError, TypeError, ImportError):
+        return
+    if callable(deliver):
+        sess.smb_delivery = deliver
 
 
 def search_worker(job_id, cancel_event, channel_name, ref_mid, params, *, deps):
@@ -218,9 +412,33 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
     entity = None
     stream = deps.scan_search_stream(job_id, p, cancel_event)
     if stream is None:
-        entity = await deps.client().get_entity(channel_name)
-        stream = deps.search_videos_stream(deps.client(), entity, p,
-                                           cancel=cancel_event)
+        client = deps.client()
+        entity = await client.get_entity(channel_name)
+        if ref_mid is not None and not scan_info:
+            # A message link is one lookup, not a channel history query.
+            async def permalink_stream():
+                records = []
+                if not cancel_event.is_set():
+                    msg = await client.get_messages(entity, ids=ref_mid)
+                    if (getattr(msg, "id", None) == ref_mid
+                            and not cancel_event.is_set()
+                            and deps.is_video_message(msg)):
+                        start = _parse_date(p.get("date_from"))
+                        end = _parse_date(p.get("date_to"))
+                        if end is not None:
+                            end = end.replace(hour=23, minute=59, second=59, microsecond=999999)
+                        if (_date_in_range(getattr(msg, "date", None), start, end)
+                                and _duration_in_range(
+                                    _document_duration(getattr(msg, "document", None)),
+                                    p.get("min_duration"), p.get("max_duration"))):
+                            records.append(deps.make_record(msg, deps.default_source))
+                yield {"kind": "done", "records": records,
+                       "meta": {"permalink": True}}
+
+            stream = permalink_stream()
+        else:
+            stream = deps.search_videos_stream(client, entity, p,
+                                               cancel=cancel_event)
     async for ev in stream:
         kind = ev["kind"]
         if kind == "progress":
@@ -253,22 +471,6 @@ async def search_coro(job_id, cancel_event, channel_name, ref_mid, params, *, de
             # gui 层附加键（与 permalink 同性质，内核 meta 不产）：
             # 旧 preview 响应承载的 title 改经终帧 meta 下发
             meta["title"] = title
-            # permalink（T47 原样保留）：链接里带具体消息 id 时精准
-            # 补抓并插入首行，不受扫描上限与体积/日期筛选限制
-            if ref_mid is not None and entity is not None:
-                have = {(r.get("src", deps.default_source), r["msg"].id)
-                        for r in records}
-                if (deps.default_source, ref_mid) not in have:
-                    try:
-                        pm = await deps.client().get_messages(
-                            entity, ids=ref_mid)
-                    except Exception:
-                        pm = None
-                    if pm is not None and deps.is_video_message(pm):
-                        records.insert(
-                            0, deps.make_record(pm, deps.default_source))
-                        meta["permalink"] = True
-            # 终态存储：final 全量（含 permalink 首行）替换两个映射
             final_store = {
                 (r.get("src", deps.default_source), r["msg"].id): r
                 for r in records}
@@ -309,6 +511,7 @@ def dl_worker(job_id, cancel_event, task_id, task, sess, lazy_statuses, *, deps)
     error（type+msg 透传，禁裸 print 吞错）；finally 清双向映射
     （取消 watcher 据此退出）。registry 对已 cancelled 终态的
     update 静默拒绝——取消竞态由 request_cancel 原子置位兜底。"""
+    _attach_smb_delivery(task, deps, sess)
     try:
         fut = asyncio.run_coroutine_threadsafe(
             deps.run_download_session(
@@ -597,7 +800,70 @@ async def scan_coro(job_id, cancel_event, task_id, params, *, deps):
 
 
 
-def start_download_impl(channel, title, keys, parallel, folder="", job_id="", query="", name_wide="", scan=None, *, deps):
+def start_download_impl(channel, title, keys, parallel, folder="", job_id="",
+                        query="", name_wide="", scan=None, destination=None,
+                        renames=None, folder_name=None,
+                        *, deps):
+    if folder_name is not None:
+        if scan is not None or (destination is None and not folder):
+            return {"ok": False, "error": "Invalid custom folder name."}
+        if type(folder_name) is not str or len(folder_name) > 80 or folder_name != folder_name.strip():
+            return {"ok": False, "error": "Invalid custom folder name."}
+        try:
+            if folder_name:
+                taskport.validate_media_name(folder_name)
+        except (TypeError, ValueError):
+            return {"ok":False,"error":"Invalid custom folder name."}
+    if destination is not None and str(folder or "").strip():
+        return {
+            "ok": False,
+            "error": "Local folder and SMB destination cannot be combined.",
+        }
+    smb_renames = None
+    if destination is not None and renames is None:
+        try:
+            smb_renames = _smb_item_renames(keys, deps.default_source)
+        except (KeyError, TypeError, ValueError):
+            return {"ok": False, "error": "Invalid SMB file name."}
+    elif destination is not None:
+        if not isinstance(renames, dict):
+            return {"ok": False, "error": "Invalid SMB file name."}
+        try:
+            smb_renames = {
+                (src, int(mid)): taskport.validate_media_name(name.strip())
+                for (src, mid), name in renames.items()
+                if type(src) is str and type(mid) is int
+                and type(name) is str and name.strip()
+            }
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return {"ok": False, "error": "Invalid SMB file name."}
+    if scan is not None and destination is not None:
+        return {
+            "ok": False,
+            "error": "SMB destination is not available for scan-new batches.",
+        }
+    if scan is not None and _scan_destination_present(scan):
+        return {
+            "ok": False,
+            "error": "SMB destination is not available for scan-new batches.",
+        }
+    custom_folder = folder if isinstance(folder, str) else ""
+    if destination is None and scan is None and custom_folder:
+        try:
+            folder = _validate_desktop_custom_folder(custom_folder, deps)
+        except (OSError, ValueError, TypeError):
+            return {"ok": False, "error": "Local folder is unavailable."}
+    smb_destination = None
+    if destination is not None:
+        validator = getattr(deps, "validate_smb_destination", None)
+        if not callable(validator):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
+        try:
+            smb_destination = validator(destination)
+        except (OSError, ValueError, TypeError):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
+        if not isinstance(smb_destination, dict):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
     pool_map = {}
     if job_id:
         with deps.preview_lock:
@@ -620,6 +886,10 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
         if source_task is None or source_task.get("id") != scan.get("scan_task_id"):
             return {"ok": False, "error": "扫新来源任务不存在",
                     "skipped_in_task": 0}
+        inherits_smb = "smb_destination" in source_task
+        if inherits_smb and not scan.get("scan_token"):
+            return {"ok": False, "error": "扫新令牌已失效或属于其它逻辑库，请重新扫新",
+                    "skipped_in_task": 0}
         info = deps.scan_group_info(source_task)
         token_error = deps.validate_scan_token(
             scan.get("scan_token"), info)
@@ -628,6 +898,16 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
                     "skipped_in_task": 0}
         if scan.get("scan_token"):
             scan["_token_verified"] = True
+        if inherits_smb:
+            # The destination is taken exclusively from the persisted source,
+            # after the group token is verified. No caller override is allowed.
+            try:
+                smb_destination = _validate_smb_task(source_task, deps)
+                if not isinstance(smb_destination, dict):
+                    raise ValueError(_SMB_DESTINATION_ERROR)
+                smb_renames = _smb_item_renames(keys, deps.default_source)
+            except (OSError, ValueError, TypeError, KeyError, ImportError):
+                return {"ok":False,"error":_SMB_DESTINATION_ERROR,"skipped_in_task":0}
         before = len(todo)
         todo = [rec for rec in todo
                 if (rec.get("src", deps.default_source), rec["msg"].id)
@@ -642,35 +922,74 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
         params_in = dict(scan.get("params") or {})
         scan_date = str(params_in.get("scan_date")
                         or time.strftime("%Y-%m-%d"))
+        if inherits_smb:
+            # Persist the server-selected source/group, not caller-supplied
+            # metadata. On restart the source will be checked again.
+            scan_date = time.strftime("%Y-%m-%d")
+            params_in.update({"scan_task_id":source_task["id"],
+                              "scan_base_title":info["base_title"],
+                              "scan_date":scan_date})
         channel = info["channel"]
         title = info["base_title"] + " · 扫新 " + scan_date
         folder = info["folder"]
-    if not folder:
-        raw_root = deps.config().get("download_root") or str(
-            deps.default_download_root
+    spool_root = None
+    if smb_destination is not None:
+        try:
+            spool_root = _smb_spool_root(deps)
+        except (OSError, ValueError, TypeError):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
+        folder_dest = spool_root
+    else:
+        if not folder:
+            raw_root = deps.config().get("download_root") or str(
+                deps.default_download_root
+            )
+        else:
+            raw_root = folder
+        root, folder_error = deps.resolve_runtime_folder(
+            raw_root, create=True
         )
-    else:
-        raw_root = folder
-    root, folder_error = deps.resolve_runtime_folder(
-        raw_root, create=True
-    )
-    if folder_error:
-        return {"ok": False, "error": folder_error}
-    if scan:
-        folder_dest = root
-    else:
-        safe = "".join(
-            c for c in (title or channel) if c not in '\\/:*?"<>|').strip()
-        folder_dest = root / (safe or "channel")
-    # N-01：父目录可进入但子目录不可写时 mkdir 会抛 PermissionError，
-    # 这里与 _resolve_runtime_folder 同语义收敛为业务错误（不再冒到
-    # /rpc 变 HTTP 500）。
-    try:
-        folder_dest.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        return {"ok": False,
-                "error": f"目录不可用：{type(e).__name__}: {e}"}
+        if folder_error:
+            return {"ok": False, "error": folder_error}
+        if scan or folder_name == "":
+            folder_dest = root
+        elif folder_name is not None:
+            folder_dest = root / folder_name
+            try:
+                if taskport.is_reparse_point(folder_dest):
+                    return {"ok":False,"error":"Local folder is unavailable."}
+            except (OSError,ValueError):
+                return {"ok":False,"error":"Local folder is unavailable."}
+        else:
+            safe = "".join(
+                c for c in (title or channel) if c not in '\\/:*?"<>|').strip()
+            folder_dest = root / (safe or "channel")
+        # N-01：父目录可进入但子目录不可写时 mkdir 会抛 PermissionError，
+        # 这里与 _resolve_runtime_folder 同语义收敛为业务错误（不再冒到
+        # /rpc 变 HTTP 500）。
+        try:
+            folder_dest.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            return {"ok": False,
+                    "error": f"目录不可用：{type(e).__name__}: {e}"}
 
+    if smb_destination is not None and scan is None and folder_name:
+        ensure = getattr(deps, "ensure_smb_folder", None)
+        if not callable(ensure):
+            return {"ok": False, "error": _SMB_DESTINATION_ERROR}
+        parent = smb_destination["subdir"]
+        expected = "/".join(filter(None, (parent, folder_name)))
+        try:
+            from tvd_smb import normalize_smb_subdir
+            if len(expected) > 240 or normalize_smb_subdir(expected) != expected:
+                return {"ok":False,"error":"Invalid custom folder name."}
+            result = ensure(smb_destination["id"], parent, folder_name)
+            if not isinstance(result, dict) or not result.get("ok") or (
+                result.get("id"),result.get("path")) != (smb_destination["id"],expected):
+                return {"ok":False,"error":"Could not prepare the SMB download folder."}
+            smb_destination = dict(smb_destination, subdir=expected)
+        except (OSError, ValueError, TypeError, ImportError):
+            return {"ok":False,"error":"Could not prepare the SMB download folder."}
     task_items = [deps.make_task_item(r) for r in todo]
     task_params = {
         "parallel": max(1, min(int(parallel), 8)),
@@ -686,6 +1005,15 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
     tasks = deps.build_task_dicts(
         channel, title, task_params, str(folder_dest), task_items,
     )
+    if smb_destination is not None:
+        for task in tasks:
+            task["smb_destination"] = dict(smb_destination)
+            _apply_smb_item_renames(task, smb_renames, deps.default_source)
+            try:
+                task["folder"] = str(
+                    _prepare_task_spool(spool_root, task["id"], deps))
+            except (OSError, ValueError, TypeError):
+                return {"ok": False, "error": _SMB_DESTINATION_ERROR}
     if scan:
         max_mid = max(
             [int(rec["msg"].id) for rec in todo
@@ -695,6 +1023,12 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
         for task in tasks:
             if max_mid > 0:
                 task["last_msg_id"] = max_mid
+    if scan and smb_destination is not None:
+        try:
+            for task in tasks:
+                _preflight_smb_task(task, deps)
+        except (OSError, ValueError, TypeError, ImportError):
+            return {"ok":False,"error":_SMB_DESTINATION_ERROR}
     result = create_task_group(
         tasks, create_task=deps.create_task, delete_task=deps.delete_task)
     if not result["ok"]:
@@ -714,6 +1048,10 @@ def start_download_impl(channel, title, keys, parallel, folder="", job_id="", qu
         planned = deps.build_planned(first, first_todo, None)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    try:
+        _preflight_smb_task(first, deps)
+    except (OSError, ValueError, TypeError, ImportError):
+        return {"ok": False, "error": _SMB_DESTINATION_ERROR}
     # T50 反向防线：目录搬运中禁开下载（拆分任务通常新 id 不会命中，
     # 属防御性检查；与 resume_task/open_download_session 同源）
     if deps.is_task_moving(first["id"]):
@@ -796,10 +1134,18 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
     # 未注册的窗口；open_download_session 内另有同源兜底）
     if deps.is_task_moving(task_id):
         return {"ok": False, "error": "任务目录正在移动中，暂不能开始下载"}
+    try:
+        _preflight_smb_task(t, deps)
+    except (OSError, ValueError, TypeError, ImportError) as exc:
+        return {"ok": False, "error": _smb_preflight_error(exc)}
     # T23：会话启动前对账（FR-10）——与 run_download_session d 段
     # 同的对账内核。此处先行的原因是：本方法后续的 n 计数与
     # build_planned 都基于清单 status，必须在磁盘事实重建后取值。
-    r = deps.reconcile_task(t)
+    try:
+        _preflight_smb_task(t, deps)
+        r = deps.reconcile_task(t)
+    except (OSError, ValueError, TypeError, KeyError, ImportError):
+        return {"ok": False, "error": "Could not verify the download destination."}
     if r["changed"]:
         deps.save_task(t, force=True)
     # T57：only_skipped 只拉 skipped（C10：语义单一，不兼带
@@ -823,12 +1169,24 @@ def resume_task(task_id, only_failed=False, only_skipped=False, *, deps):
         planned = deps.build_planned(t, [], statuses)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    try:
+        _preflight_smb_task(t, deps)
+    except (OSError, ValueError, TypeError, ImportError) as exc:
+        return {"ok": False, "error": _smb_preflight_error(exc)}
     job_id, cancel_event = deps.jobs.create("download")
     deps.jobs.update(job_id, force=True, state="running",
                      phase="preparing",
                      phase_detail=deps.phase_text("preparing"),
                      total=n)
     cb = deps.make_dl_phase_cb(task_id)
+    try:
+        _preflight_smb_task(t, deps)
+    except (OSError, ValueError, TypeError, ImportError) as exc:
+        error = _smb_preflight_error(exc)
+        deps.jobs.update(job_id, state="error", phase="error",
+                         phase_detail=deps.phase_text("error"),
+                         error=error)
+        return {"ok": False, "error": error}
     try:
         fut = asyncio.run_coroutine_threadsafe(
             deps.open_download_session(

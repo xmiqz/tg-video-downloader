@@ -5,8 +5,11 @@ import re
 from enum import Enum
 from typing import Any, Literal, TypedDict
 
+from tvd_smb import normalize_smb_subdir
+
 
 _TASK_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
+_SMB_TARGET_ID_RE = re.compile(r"smb-[a-f0-9]{64}")
 
 
 class ItemStatus(str, Enum):
@@ -65,6 +68,7 @@ class Task(_TaskRequired, total=False):
     folder: str
     params: dict[str, Any]
     last_msg_id: int
+    smb_destination: dict[str, str]
 
 
 class PlannedItem(TypedDict):
@@ -93,6 +97,7 @@ class _TaskBundleItemRequired(TypedDict):
 
 
 class TaskBundleItem(_TaskBundleItemRequired, total=False):
+    rename: str
     src: str
     date: str
     duration: int
@@ -263,6 +268,23 @@ def validate_task_header(task: Any) -> str | None:
         if (isinstance(last_msg_id, bool) or not isinstance(last_msg_id, int)
                 or last_msg_id < 0):
             return "last_msg_id: expected nonnegative integer"
+    if "smb_destination" in task:
+        destination = task["smb_destination"]
+        if (
+            type(destination) is not dict
+            or set(destination) != {"kind", "id", "subdir"}
+            or destination.get("kind") != "smb"
+            or not isinstance(destination.get("id"), str)
+            or _SMB_TARGET_ID_RE.fullmatch(destination["id"]) is None
+            or not isinstance(destination.get("subdir"), str)
+        ):
+            return "smb_destination: invalid destination"
+        try:
+            normalized = normalize_smb_subdir(destination["subdir"])
+        except (TypeError, ValueError):
+            return "smb_destination: invalid subdir"
+        if normalized != destination["subdir"]:
+            return "smb_destination: subdir must use normalized forward slashes"
     return None
 
 
