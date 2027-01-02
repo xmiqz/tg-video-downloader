@@ -147,6 +147,10 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root,
     recognizable name falls back to the current root instead of creating a
     path from another machine.
     """
+    # Native NAS tasks use explicit volume mappings. A missing share must
+    # never redirect an existing task into an unrelated default directory.
+    if taskport.nas_scope_active():
+        return []
     cfg = load_config()
     try:
         root = get_download_root(cfg)

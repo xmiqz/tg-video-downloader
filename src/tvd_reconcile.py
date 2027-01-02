@@ -151,6 +151,7 @@ def reconcile_task(task, *, part_size, done_statuses, active_statuses,
      "promote": 补登 exists 条数, "markers": purge+trim 删除标记数,
      "stale_work": 成品匹配清理的 work+markers 文件数}。"""
     folder = pathlib.Path(task["folder"])
+    taskport.check_download_root(folder)
     tid = task.get("id", "?")
     stats = {"changed": 0, "reset": 0, "promote": 0,
              "markers": 0, "stale_work": 0}

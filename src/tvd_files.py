@@ -170,6 +170,8 @@ def plan_move_files(task, new_path, *, norm_dir):
     分片标记 glob 用真实写出名 {name}.dl.part*.done（T50 修正：旧实现
     模式 {name}.part*.done 与下载管线实际写出的 {name}.dl.part{idx}.done
     前缀不符，永远匹配不到，跨目录移动从不搬续传标记）。"""
+    taskport.check_download_root(pathlib.Path(task["folder"]))
+    taskport.check_download_root(pathlib.Path(new_path))
     old = norm_dir(task["folder"])
     new = norm_dir(new_path)
     plan, total_bytes = [], 0
@@ -323,13 +325,20 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
     if "smb_destination" in task:
         return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
                 "pending": [], "error": "SMB 任务的本地暂存目录和目标不能通过任务编辑修改。"}
+    try:
+        taskport.check_download_root(pathlib.Path(new_path))
+        if move_files:
+            taskport.check_download_root(pathlib.Path(task["folder"]))
+    except (OSError, RuntimeError):
+        return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
+                "pending": [], "error": "下载目录授权已失效，请重新授权或只修改保存位置。"}
     new_path = norm_dir(new_path)
     os.makedirs(new_path, exist_ok=True)
     old = norm_dir(task["folder"])
     # Case aliases, short names and mount aliases can refer to the same
     # directory. Never schedule duplicate cleanup against that directory.
     same_dir = new_path == old
-    if not same_dir:
+    if not same_dir and (move_files or not taskport.nas_scope_active()):
         try:
             same_dir = os.path.samefile(old, new_path)
         except OSError:
@@ -412,6 +421,8 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
             disp = fn[:80]
             _emit(done, n, bytes_done, total_bytes, disp)   # 文件开始帧
             try:
+                taskport.check_download_root(pathlib.Path(task["folder"]))
+                taskport.check_download_root(pathlib.Path(new_path))
                 if act == "skip":
                     skipped.append(fn)
                 elif act == "clean":

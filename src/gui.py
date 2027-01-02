@@ -622,6 +622,10 @@ class Api:
         if core.is_task_active(task_id):
             return {"ok": False, "busy": True,
                     "error": "任务正在下载中，请先停止或走新流程"}
+        if taskport.nas_scope_active():
+            _, error = self._resolve_runtime_folder(task.get("folder"))
+            if error:
+                return {"ok": False, "error": error}
         info = core.scan_group_info(task)
         params = {key: value for key, value in (task.get("params") or {}).items()
                   if key in self._scan_param_whitelist()}
@@ -2349,6 +2353,10 @@ class Api:
                 return {"ok": False,
                         "error": "目录正在移动中，请勿重复提交"}
         if bool(fields.get("move_files")):
+            if taskport.nas_scope_active():
+                _, error = self._resolve_runtime_folder(t.get("folder"))
+                if error:
+                    return {"ok": False, "error": error}
             # 请求线程只做：建目标目录 + stat 级规划（首帧 total/
             # bytes_total 估算），不做任何阻塞搬运 IO
             try:
@@ -2409,6 +2417,10 @@ class Api:
         t = core.load_task(task_id)
         if t is None or t.get("id") != task_id:
             return {"ok": False, "error": "任务不存在"}
+        if taskport.nas_scope_active():
+            _, error = self._resolve_runtime_folder(t.get("folder"))
+            if error:
+                return {"ok": False, "error": error}
         # 下载中的 live 会话持有旧 items 快照并会周期性 force 保存；
         # 此时追加条目/写 last_msg_id 会被旧快照覆盖。先要求停止下载。
         if core.is_task_active(task_id):

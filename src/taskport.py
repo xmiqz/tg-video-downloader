@@ -47,6 +47,10 @@ def pin_download_root(folder):
         return False
 
 
+def nas_scope_active():
+    return _nas_scope is not None
+
+
 def check_download_root(folder):
     if _nas_scope is not None:
         resolved = folder.resolve()
@@ -160,7 +164,9 @@ def resolve_item_path(folder, name):
     """
     validate_media_name(name)
     try:
-        root = pathlib.Path(folder).resolve(strict=False)
+        root = pathlib.Path(folder)
+        check_download_root(root)
+        root = root.resolve(strict=False)
         if root.exists() and not root.is_dir():
             raise ValueError("任务保存目录不是目录")
         target = root / name
