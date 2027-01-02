@@ -221,7 +221,11 @@ export function bindLiquidTrack(track, buttons, {bar = false, selected, activate
   listen(track,"pointermove",move);
   listen(track,"pointerup",release);
 
-  listen(track,"lostpointercapture",()=>{if (gesture) reset();});
+  // Touch starts with implicit capture on the child. Its loss bubbles
+  // while the track takes over the same pointer for dragging.
+  listen(track,"lostpointercapture",e=>{
+    if (e.pointerId===gesture?.id && !track.hasPointerCapture(e.pointerId)) reset();
+  });
   listen(track,"dragstart",e=>{if(gesture)e.preventDefault();});
   listen(track,"click",e=>{
     if (!suppress || !e.detail) return;
