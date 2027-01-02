@@ -275,14 +275,21 @@ def build_cli(dist):
         bin_path = os.path.join(dist, name)
         os.chmod(bin_path, 0o755)
         wrapper = os.path.join(dist, name + ".command")
-        with open(wrapper, "w", encoding="utf-8") as f:
-            q = '"'
+        with open(wrapper, "w", encoding="utf-8", newline="\n") as f:
+            # GitHub renames both downloads to ASCII after PyInstaller runs.
+            published = name.replace("TG视频下载器", "TGVideoDownloader", 1)
             f.write(
                 '#!/bin/bash\n'
-                'cd "$(dirname "$0")"\n'
-                f'{q}./{name}{q}\n'
+                'cd -- "$(dirname -- "$0")" || exit 1\n'
+                f'if [[ "${{0##*/}}" == "{published}.command" ]]; then\n'
+                f'    "./{published}" "$@"\n'
+                'else\n'
+                f'    "./{name}" "$@"\n'
+                'fi\n'
+                'status=$?\n'
                 'echo ""\n'
                 'read -n 1 -s -r -p "按任意键关闭窗口..."\n'
+                'exit "$status"\n'
             )
         os.chmod(wrapper, 0o755)
         print("已生成可双击启动的 .command 启动器：", wrapper)
