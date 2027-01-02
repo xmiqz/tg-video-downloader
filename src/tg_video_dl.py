@@ -2990,6 +2990,8 @@ def set_item_status(task, key, status):
     ti = find_item(task, key)
     if ti is None or status not in ("pending", "skipped"):
         return False
+    if ti.get("history_only") is True and file_service.history_conflict(task, [key], SRC_CHANNEL):
+        return False
     model_types.transition_item(ti, status, cause="manual")
     ti.pop("error", None)
     save_task(task, force=True)
@@ -3001,6 +3003,8 @@ def set_items_status(task, keys, status):
     if status not in ("pending", "skipped"):
         return 0
     ks = set(keys)
+    if file_service.history_conflict(task, ks, SRC_CHANNEL):
+        return 0
     n = 0
     for ti in task["items"]:
         if item_key(ti) in ks:

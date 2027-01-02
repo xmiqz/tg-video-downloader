@@ -6,6 +6,7 @@ from typing import Any, Callable
 from tvd_models import TaskBundle, TaskExportResult, TaskImportResult
 from tvd_smb import normalize_smb_subdir
 import taskport
+import tvd_files
 from tvd_task_summary import summary
 
 
@@ -159,6 +160,9 @@ def item_action(task_id, action, keys, *, deps):
                     "error": "任务已完成，无需暂停"}
     if action == "remove":
         return {"ok": True, "removed": deps.remove_items(t, ks)}
+    conflict = tvd_files.history_conflict(t, ks, deps.default_source)
+    if conflict:
+        return {"ok": False, "error": conflict}
     changed = 0
     target = "skipped" if action == "skip" else "pending"
     for k in ks:
@@ -300,6 +304,9 @@ def set_item(task_id, src, mid, status, *, deps):
         item = deps.find_item(t, (src, int(mid)))
         if item is None or not _smb_manual_completion_allowed([item], status):
             return {"ok": False, "error": _SMB_MANUAL_COMPLETION_DENIED}
+    conflict = tvd_files.history_conflict(t, [(src, int(mid))], deps.default_source)
+    if conflict:
+        return {"ok": False, "error": conflict}
     ok = deps.set_item_status(t, (src, int(mid)), status)
     return {"ok": ok}
 
@@ -331,6 +338,9 @@ def editor_set_status(task_id, keys, status, *, deps):
         if (any(item is None for item in items)
                 or not _smb_manual_completion_allowed(items, status)):
             return {"ok": False, "error": _SMB_MANUAL_COMPLETION_DENIED}
+    conflict = tvd_files.history_conflict(t, ks, deps.default_source)
+    if conflict:
+        return {"ok": False, "error": conflict}
     n = deps.set_items_status(t, ks, status)
     return {"ok": True, "n": n}
 

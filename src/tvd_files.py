@@ -295,6 +295,50 @@ def _verify_existing_copy(src, dst):
                 return
 
 
+def destination_conflict(folder, items, *, allow_missing=False):
+    """Check the whole batch before associating any existing path with an item."""
+    try:
+        path = pathlib.Path(folder)
+        taskport.check_download_root(path)
+        if not path.is_absolute() or path.resolve() != path:
+            raise ValueError("non-canonical folder")
+        names = {taskport.validate_media_name(item["name"]).casefold() for item in items}
+        try:
+            entries = os.scandir(path)
+        except FileNotFoundError:
+            if not allow_missing:
+                raise
+            # A cleaned channel directory may be absent. Do not recreate it
+            # or accept a broken link or a missing grant as an empty folder.
+            parent = path
+            while not parent.exists():
+                if taskport.is_reparse_point(parent) or parent == parent.parent:
+                    raise ValueError("invalid folder")
+                parent = parent.parent
+            taskport.check_download_root(parent)
+            if not parent.is_dir() or not os.access(parent, os.R_OK | os.W_OK | os.X_OK):
+                raise PermissionError("unavailable parent")
+            return None
+        with entries:
+            for entry in entries:
+                key = entry.name.casefold()
+                if (key in names or key.removesuffix(".dl") in names
+                        or key.removesuffix(".dl.meta") in names
+                        or (key.endswith(".done") and ".dl.part" in key
+                            and key.rsplit(".dl.part", 1)[0] in names)):
+                    return "目标目录已有同名文件或下载分片，请选择其他目录。"
+    except (KeyError, TypeError, ValueError, OSError, RuntimeError):
+        return "无法核对目标目录，请检查目录授权。"
+    return None
+
+
+def history_conflict(task, keys, default_source):
+    selected = set(keys)
+    retired = [item for item in task.get("items", []) if item.get("history_only") is True
+               and (item.get("src", default_source), item.get("msg")) in selected]
+    return destination_conflict(task.get("folder"), retired, allow_missing=True) if retired else None
+
+
 def change_folder(task, new_path, move_files=False, progress=None, *,
                   norm_dir, save_task, move_lock, moving_tasks,
                   plan_move_files, copy_file_chunked):
@@ -357,16 +401,33 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
         except Exception:
             pass
 
+    retire_completed = False
+    if not move_files and taskport.nas_scope_active():
+        # A new grant permits access to a directory, not adoption of existing
+        # media or resume markers based on a basename alone.
+        error = destination_conflict(new_path, task["items"])
+        if error:
+            return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
+                    "pending": [], "error": error}
+        try:
+            taskport.check_download_root(pathlib.Path(old))
+        except (OSError, RuntimeError):
+            retire_completed = True
+
     def persist_folder():
         updated = dict(task, folder=new_path)
         updated["items"] = [dict(item) for item in task.get("items", [])]
         for item in updated["items"]:
             item.pop("interpolation", None)
+            if retire_completed and item.get("status") in ("done", "exists"):
+                item["history_only"] = True
         if save_task(updated, force=True) is False:
             return False
         task["folder"] = new_path
-        for item in task.get("items", []):
+        for item, persisted in zip(task.get("items", []), updated["items"]):
             item.pop("interpolation", None)
+            if persisted.get("history_only") is True:
+                item["history_only"] = True
         return True
 
     if not move_files:
