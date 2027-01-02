@@ -214,7 +214,11 @@ async def _create_copy(task, sess, item, deps):
         sess.abort.set()
         # Wait for the writer to relinquish the source and report any
         # already-published result before releasing the task.
-        await asyncio.shield(job)
+        while not job.done():
+            try:
+                await asyncio.shield(job)
+            except asyncio.CancelledError:
+                continue
         raise
     finally:
         if (job.done() and not job.cancelled() and job.exception() is None
@@ -257,6 +261,9 @@ async def _retry_copies(task, sess, deps):
             status, detail = "done", "补帧副本已生成"
         elif any(i.get("interpolation") == "conflict" for i in todo):
             detail = "已有同名文件，未覆盖。请另存副本或更改文件名后重试"
+    except asyncio.CancelledError:
+        status, detail = "aborted", "已取消补帧"
+        raise
     except (OSError, ValueError, KeyError, TypeError):
         detail = "无法生成补帧副本，请检查原文件和目录权限"
     finally:
@@ -668,19 +675,19 @@ async def _run_transfers(client, task, sess, gui, lazy_statuses, deps):
         raise
     finally:
         heartbeat.cancel()
-        # T25：让路巡检随 run 收尾取消（退出前打 loop=exit 生命周期行）；
-        # cancel 后补一拍 0 秒让出——_run 的 finally 打印落在本会话
-        # 生命周期内（否则 asyncio.run 清理循环时才打，脱离调用方
-        # 的 stdout 捕获窗口），行为语义零变化。
-        if yield_mgr is not None:
-            yield_mgr.stop()
-            await asyncio.sleep(0)
-        keys.stop()
-        if translate is not None:
-            translate.cancel()
-        if display is not None:
-            await asyncio.sleep(0.5)   # 让面板定格在最终状态
-            display.cancel()
+        try:
+            if yield_mgr is not None:
+                yield_mgr.stop()
+                await asyncio.sleep(0)  # 让巡检在当前会话内退出
+        finally:
+            keys.stop()
+            if translate is not None:
+                translate.cancel()
+            if display is not None:
+                try:
+                    await asyncio.sleep(0.5)   # 让面板定格在最终状态
+                finally:
+                    display.cancel()
 
     # ---- i. 收尾判定 + 终态墓碑 ----
     if getattr(sess, "copy_save_failed", False) is True:
