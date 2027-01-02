@@ -2715,9 +2715,9 @@ class Api:
             return {"ok": False, "reason": "no_roots", "roots": [], "error": "没有可浏览的目录根"}
 
         raw = str(path or "").strip()
-        if not raw:
-            raw = str(core.get_download_root(self.cfg))
         try:
+            if not raw:
+                raw = str(core.get_download_root(self.cfg))
             current, error = self._resolve_runtime_folder(raw)
             if error:
                 return {"ok": False, "roots": shortcuts, "reason": "outside_roots", "error": error}

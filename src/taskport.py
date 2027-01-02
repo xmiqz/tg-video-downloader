@@ -24,6 +24,13 @@ from tvd_models import (
 
 # NAS workers register canonical roots once before starting any API threads.
 _download_roots = {}
+_nas_scope = None
+
+
+def begin_nas_scope(roots):
+    global _nas_scope
+    _download_roots.clear()
+    _nas_scope = set(roots)
 
 
 def pin_download_root(folder):
@@ -33,12 +40,19 @@ def pin_download_root(folder):
             return False
         info = folder.stat()
         _download_roots[folder] = (info.st_dev, info.st_ino)
+        if _nas_scope is not None:
+            _nas_scope.add(folder)
         return True
     except (OSError, RuntimeError):
         return False
 
 
 def check_download_root(folder):
+    if _nas_scope is not None:
+        resolved = folder.resolve()
+        if not any(folder.is_relative_to(root) and resolved.is_relative_to(root)
+                   for root in available_roots(_nas_scope)):
+            raise PermissionError("下载目录不在已授权范围内")
     for root in _download_roots:
         if folder.is_relative_to(root) and (not tuple(available_roots((root,)))
                                             or not folder.resolve().is_relative_to(root)):

@@ -148,7 +148,11 @@ def relocate_imported_tasks(*, task_root, load_config, get_download_root,
     path from another machine.
     """
     cfg = load_config()
-    root = get_download_root(cfg)
+    try:
+        root = get_download_root(cfg)
+    except (OSError, RuntimeError):
+        # Leave tasks untouched until the user restores directory access.
+        return []
     changed = []
     if not task_root.exists():
         return changed

@@ -35,6 +35,7 @@ def attach(config, directory):
                     continue
                 candidates.append((folder, owned))
     roots = list(config.allowed_roots)
+    taskport.begin_nas_scope(roots)
     default = None
     for folder, owned in candidates:
         if (not folder.is_absolute() or len(folder.parts) < 3

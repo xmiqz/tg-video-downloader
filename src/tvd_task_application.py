@@ -451,7 +451,7 @@ def import_tasks(bundle: TaskBundle | dict[str, Any], *,
             if pathlib.Path(task["folder"]) != safe_folder:
                 raise ValueError("导入目录最终路径与校验结果不一致")
             task["folder"] = str(safe_folder)
-    except ValueError as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         return {
             "ok": False, "partial": False, "count": 0, "tasks": [],
             "failed": {"stage": "validate"},
