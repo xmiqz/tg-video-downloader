@@ -238,6 +238,12 @@ def _serve(directory, path):
         ["--data-dir", str(data), "--host", "0.0.0.0", "--port", str(PORT)])
     if not config.auth_required or config.desktop_mode or config.data_dir != data.resolve():
         raise RuntimeError("Invalid NAS runtime configuration")
+    if os.environ.get("SYNOPKG_PKGDEST"):
+        from dataclasses import replace
+        from dsm_folder import configured
+        extra = configured(directory)
+        if extra and extra not in config.allowed_roots:
+            config = replace(config, allowed_roots=(*config.allowed_roots, extra))
     stop = False
 
     def finish(*_args):

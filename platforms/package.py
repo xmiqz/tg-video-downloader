@@ -230,11 +230,29 @@ def macos(source, files):
     return output.getvalue()
 
 
+def dsm_folder_wizard(wrapper):
+    translations = {
+        "chs": ("已有下载目录（可选）", "请填已有目录的完整路径，如 /volume1/video/TVD。先为系统内部用户 TVD 授予该目录读写权限。留空保留设置。只添加目录入口，不移动文件或更改原任务。"),
+        "enu": ("Existing download folder (optional)", "Enter an existing path such as /volume1/video/TVD. Grant the TVD system internal user read/write access first. Leave blank to keep settings. Adds a shortcut without moving files or changing tasks."),
+        "jpn": ("既存のダウンロード先（任意）", "例 /volume1/video/TVD。先にシステム内部ユーザー TVD に読み書きを許可してください。空欄で設定を保持します。ファイルやタスクは変更しません。"),
+    }
+    for lang, (title, hint) in translations.items():
+        field = dict(key="wizard_tvd_download_root", desc=title, defaultValue="",
+                     validator=dict(allowBlank=True))
+        page = dict(step_title=title, items=[dict(type="textfield", desc=hint, subitems=[field])])
+        for operation in ("install", "upgrade"):
+            name = "WIZARD_UIFILES/" + operation + "_uifile"
+            put(wrapper, name + "_" + lang, json_bytes([page]))
+            if lang == "chs":
+                put(wrapper, name, json_bytes([page]))
+
+
 def nas(source, files, arch, target, fnpack, *, dsm_webstation=False):
     dsm = target == "spk"
     menu = {"title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
     entry = "SYNO.SDS.App.TVD.Instance" if dsm else ENTRY
     if dsm:
+        put(files, "dsm_folder.py", source.files["platforms/nas/dsm_folder.py"])
         port = 8787
         menu.update(type="app", appWindow=entry, allowMultiInstance=False, hidden=False)
         script = source.files["platforms/nas/desktop.js"]
@@ -285,8 +303,17 @@ def nas(source, files, arch, target, fnpack, *, dsm_webstation=False):
         put(wrapper, "PACKAGE_ICON.PNG", icon(source, 64))
         put(wrapper, "PACKAGE_ICON_256.PNG", icon(source, 256))
         put(wrapper, "scripts/start-stop-status", command, EXEC)
-        for command_name in ("preinst", "postinst", "preuninst", "postuninst",
-                             "preupgrade", "postupgrade"):
+        dsm_folder_wizard(wrapper)
+        register = """#!/bin/sh
+set -eu
+[ -n "${wizard_tvd_download_root:-}" ] || exit 0
+exec "$SYNOPKG_PKGDEST/python/bin/python3.12" -I -B "$SYNOPKG_PKGDEST/dsm_folder.py"
+"""
+        for command_name in ("postinst", "postupgrade"):
+            put(wrapper, "scripts/" + command_name, register, EXEC)
+        for command_name in ("preinst", "preupgrade"):
+            put(wrapper, "scripts/" + command_name, source.files["platforms/nas/dsm_check.sh"], EXEC)
+        for command_name in ("preuninst", "postuninst"):
             put(wrapper, "scripts/" + command_name, stub, EXEC)
         put(wrapper, "package.tgz", tar(files, source.epoch))
         return tar(wrapper, source.epoch, compress=False)
