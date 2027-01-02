@@ -208,7 +208,7 @@ def nas(source, files, arch, target, fnpack):
     dsm = target == "spk"
     menu = {"type": "url", "title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
     if dsm:
-        menu.update(url="3rdparty/TVD/launch.html")
+        menu.update(url="webman/3rdparty/TVD/launch.html")
         for name in ("launch.html", "launch.js"):
             put(files, "ui/" + name, source.files["platforms/nas/" + name])
     else:
