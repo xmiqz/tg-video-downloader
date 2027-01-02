@@ -21,6 +21,11 @@ on:
       - "tools/dependency_security_gate.py"
   workflow_dispatch:
     inputs:
+      retain_candidate:
+        description: "Keep encrypted QA packages for the dispatch SHA only"
+        required: false
+        default: false
+        type: boolean
       release_tag:
         description: "Existing release tag to rebuild after signed verification"
         required: false
@@ -80,6 +85,21 @@ jobs:
             --ref "$GITHUB_REF" \
             --sha "$GITHUB_SHA" \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Require signed dispatch SHA for private QA retention
+        if: inputs.retain_candidate
+        env:
+          SOURCE: ${{ steps.plan.outputs.source_sha }}
+          PUBLISH: ${{ steps.plan.outputs.publish }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RECIPIENT: ${{ vars.TVD_QA_RECIPIENT_PEM }}
+        run: |
+          set -euo pipefail
+          test "$PUBLISH" = false
+          test "$SOURCE" = "$GITHUB_SHA"
+          test -n "$RECIPIENT"
+          case "$GITHUB_REF" in refs/heads/develop/3.2|refs/heads/release/3.2) ;; *) exit 1 ;; esac
+          python3 -I tools/verify_qa.py "$SOURCE"
 
       - name: Audit exact release source dependencies before publishing
         if: steps.plan.outputs.publish == 'true'
@@ -252,6 +272,33 @@ jobs:
               norm "dist/*mac_arm64" "TGVideoDownloader_mac_arm64"
               ;;
           esac
+
+      - name: Use CI lock interpreter for sealing
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_candidate && needs.preflight.outputs.publish == 'false'
+        uses: actions/setup-python@v5
+        with:
+          architecture: ${{ runner.os == 'Windows' && 'x64' || runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+          python-version: "3.12"
+
+      - name: Seal exact candidate binaries
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_candidate && needs.preflight.outputs.publish == 'false'
+        shell: bash
+        env:
+          RECIPIENT: ${{ vars.TVD_QA_RECIPIENT_PEM }}
+        run: |
+          set -euo pipefail
+          python tools/seal_candidate.py lock > candidate-lock.txt
+          python -m pip install --require-hashes --only-binary=:all: -r candidate-lock.txt
+          python tools/seal_candidate.py "${{ matrix.target }}" "${{ needs.preflight.outputs.source_sha }}"
+
+      - name: Retain encrypted candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_candidate && needs.preflight.outputs.publish == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ needs.preflight.outputs.source_sha }}-${{ matrix.target }}
+          path: sealed/*.p7m
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload artifact
         if: needs.preflight.outputs.publish == 'true'
