@@ -849,6 +849,37 @@ class ItemCtl:
         return None
 
 
+def _console_keys_posix(watch, dispatch):
+    """Return the terminal to the next prompt even when no key was pressed."""
+    import select
+    import termios
+    import tty
+
+    try:
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+    except (AttributeError, OSError, ValueError, termios.error):
+        return
+    try:
+        tty.setcbreak(fd, termios.TCSANOW)
+        while not watch._quit:
+            if not select.select([fd], [], [], 0.05)[0]:
+                continue
+            if watch._quit:
+                return
+            # Hotkeys are ASCII. A partial UTF-8 sequence must not block stop.
+            key = os.read(fd, 1)
+            if not key or dispatch(key.decode("ascii", errors="ignore")):
+                return
+    except (OSError, ValueError, termios.error):
+        pass
+    finally:
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, old)
+        except (OSError, termios.error):
+            pass
+
+
 class KeyWatch:
     """后台线程监听键盘：P=暂停当前，R=继续一个暂停，S=跳过当前，
     X=移除当前，Q=中止全部，I=切换简洁/详细。
@@ -862,13 +893,17 @@ class KeyWatch:
         self.resume = threading.Event()
         self.remove = threading.Event()
         self._quit = False
+        self._thread = None
 
     def start(self):
         target = self._listen_win if os.name == "nt" else self._listen_posix
-        threading.Thread(target=target, daemon=True).start()
+        self._thread = threading.Thread(target=target, daemon=True)
+        self._thread.start()
 
     def stop(self):
         self._quit = True
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=0.3 if os.name == "nt" else None)
 
     def clear(self):
         self.skip.clear()
@@ -900,27 +935,7 @@ class KeyWatch:
             time.sleep(0.1)
 
     def _listen_posix(self):
-        import termios, tty
-        try:
-            fd = sys.stdin.fileno()
-            old = termios.tcgetattr(fd)
-        except (AttributeError, termios.error):
-            return   # 无真实终端时按键功能不可用，不影响下载
-        try:
-            tty.setcbreak(fd)
-            while not self._quit:
-                ch = sys.stdin.read(1)
-                if ch:
-                    self._dispatch(ch)
-                else:
-                    time.sleep(0.1)
-        except Exception:
-            pass
-        finally:
-            try:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old)
-            except termios.error:
-                pass
+        _console_keys_posix(self, self._dispatch)
 
 
 # ---------------- 扫描 ----------------
@@ -4621,8 +4636,10 @@ class _SearchWatch:
         self.stop = stop          # threading.Event：q 置位
         self._quit = False
         self._thread = None
+        self._console = False
 
     def start_console(self):
+        self._console = True
         target = self._listen_win if os.name == "nt" else self._listen_posix
         self._thread = threading.Thread(target=target, daemon=True)
         self._thread.start()
@@ -4635,6 +4652,8 @@ class _SearchWatch:
         """置退出标志：轮询型线程随即退出；阻塞读线程读到下一行后退出。
         线程为 daemon，进程退出不受未竟读取影响。"""
         self._quit = True
+        if self._console and self._thread is not threading.current_thread():
+            self._thread.join(timeout=0.3 if os.name == "nt" else None)
 
     def _listen_pipe(self):
         try:
@@ -4661,28 +4680,13 @@ class _SearchWatch:
             time.sleep(0.05)
 
     def _listen_posix(self):
-        try:
-            import termios, tty
-            fd = sys.stdin.fileno()
-            old = termios.tcgetattr(fd)
-        except Exception:
-            return   # 无真实终端时按键功能不可用，不影响搜索
-        try:
-            tty.setcbreak(fd)
-            while not self._quit:
-                ch = sys.stdin.read(1)
-                if ch and ch.lower() == "q":
-                    self.stop.set()
-                    return
-                if not ch:
-                    time.sleep(0.1)
-        except Exception:
-            pass
-        finally:
-            try:
-                termios.tcsetattr(fd, termios.TCSADRAIN, old)
-            except Exception:
-                pass
+        def dispatch(key):
+            if key.lower() == "q":
+                self.stop.set()
+                return True
+            return False
+
+        _console_keys_posix(self, dispatch)
 
 
 async def preview_records(client, entity, title, params, auto_all):
