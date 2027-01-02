@@ -3,6 +3,7 @@
 UI, persistence, Telegram account and transfer dependencies are supplied by the
 composition root; this module does not import the legacy engine.
 """
+from tvd_scheduler import drain_transfers
 from tvd_models import (
     DownloadSessionResult, PlannedItem, Task, SessionSnapshot,
     transition_item,
@@ -272,6 +273,20 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     import collections
     if getattr(sess, "retry_copies", False) is True:
         return await _retry_copies(task, sess, deps)
+    try:
+        return await _run_transfers(client, task, sess, gui, lazy_statuses, deps)
+    except (Exception, asyncio.CancelledError) as exc:
+        if deps.active_sessions.get(task["id"]) is sess:
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            await deps.close_session(task["id"], "aborted" if cancelled else "error",
+                                     "未完成视频可随时继续" if cancelled else "下载会话异常结束")
+        raise
+    finally:
+        if sess.pool is not None:
+            sess.pool.stop_sampler()
+
+
+async def _run_transfers(client, task, sess, gui, lazy_statuses, deps):
     mon = sess.mon
     folder = pathlib.Path(task["folder"])
     planned_n = len(mon.entries)
@@ -327,31 +342,18 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             f"重置 {r['reset']} 条，补登 {r['promote']} 条，"
             f"清理分片工件 {(r['markers'] + r['stale_work'])} 个")
 
-    # 磁盘检查的交互输入结束后再启动按键监听（现状语义）
-    if gui is None:
-        keys.start()
-
     feeder_task = None
     feeder_done = lazy_statuses is None
 
-    # ---- e. fetching（边读边下） / f. downloading（非 lazy 直接入队） ----
+    # 预填期间不接管终端，消息读取与下载在同一清理区启动。
     if lazy_statuses is None:
-        # 常规模式：记录已在内存（调用方经 sess.queue_source 传入），直接全部入队
         todo = getattr(sess, "queue_source", None) or []
         sess.records = {deps.record_key(it): it for it in todo}
         sess.queue = collections.deque(todo)
-
-        async def _prefill():
-            for it in todo:
-                await mon.fill(it)
-        await _prefill()
-        # T49 缺口 A：非 lazy 全程此前停在 disk_check，终态 done 会被转移表
-        # 拒绝；_prefill 后立即切 downloading（disk_check→downloading 合法），
-        # 空清单时也给出明确细节。
-        await mon.set_phase(
-            "downloading", "" if todo else "没有可下载条目")
+        for it in todo:
+            await mon.fill(it)
+        await mon.set_phase("downloading", "" if todo else "没有可下载条目")
     else:
-        # 边读边下：后台分批拉取，取到一批补占位信息并立即入队
         mon.fetching = True
         await mon.set_phase("fetching", "", index=0, total=mon.fetch_total)
 
@@ -404,7 +406,6 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
 
         sess.records = {}
         sess.queue = collections.deque()
-        feeder_task = asyncio.create_task(_feed())
 
     FINAL_LABEL = {"ok": "完成", "skipped": "已跳过",
                    "skip-exists": "已存在"}
@@ -650,11 +651,21 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         yield_mgr.start()
 
     try:
+        if gui is None:
+            keys.start()
+        if lazy_statuses is not None:
+            feeder_task = asyncio.create_task(_feed())
         await schedule()
         for item in interrupted:
             if sess.abort.is_set() or sess.fatal_error:
                 break
             await _create_copy(task, sess, item, deps)
+    except (Exception, asyncio.CancelledError):
+        # 外层任务被取消时调度器无法再处理 abort。等所有写入者退出后
+        # 才能释放会话，否则重试可能与旧下载同时写入同一文件。
+        sess.abort.set()
+        await drain_transfers(sess, feeder_task)
+        raise
     finally:
         heartbeat.cancel()
         # T25：让路巡检随 run 收尾取消（退出前打 loop=exit 生命周期行）；
@@ -664,10 +675,6 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         if yield_mgr is not None:
             yield_mgr.stop()
             await asyncio.sleep(0)
-        # T51：慢速采样任务随 run 收尾取消（与 open 的启动同生命周期）
-        _pool = getattr(sess, "pool", None)
-        if _pool is not None:
-            _pool.stop_sampler()
         keys.stop()
         if translate is not None:
             translate.cancel()

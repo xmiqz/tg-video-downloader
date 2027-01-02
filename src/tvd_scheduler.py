@@ -3,18 +3,32 @@ import asyncio
 import time
 
 
+async def drain_transfers(sess, feeder_task):
+    """Keep the session reserved until all writers and the reader have exited."""
+    pending = list(sess.tasks.values())
+    if feeder_task is not None:
+        pending.append(feeder_task)
+    if not pending:
+        return
+    for child in pending:
+        if not child.done() and not child.cancelling():
+            child.cancel()
+    joined = asyncio.gather(*pending, return_exceptions=True)
+    # Another cancel must not interrupt a writer's asynchronous cleanup.
+    cancelled = False
+    while not joined.done():
+        try:
+            await asyncio.shield(joined)
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 async def schedule(sess, sem, worker, *, feeder_task, feeder_done, record_key):
     while True:
         if sess.abort.is_set():
-            if feeder_task is not None:
-                feeder_task.cancel()
-            for tsk in list(sess.tasks.values()):
-                tsk.cancel()
-            pending = list(sess.tasks.values())
-            if feeder_task is not None:
-                pending.append(feeder_task)
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+            await drain_transfers(sess, feeder_task)
             return
         if sess.breaker_until > time.monotonic() or sess.breaker_hold:
             if not await sess.await_breaker():
@@ -33,13 +47,12 @@ async def schedule(sess, sem, worker, *, feeder_task, feeder_done, record_key):
             finally:
                 if not acq.done():
                     acq.cancel()
+                abt.cancel()
             if sess.abort.is_set():
                 if acq.done():
                     # 竞态：槽位与 abort 同时到达，释放未用槽位
                     sem.release()
-                abt.cancel()
                 continue
-            abt.cancel()
             rec = (sess.resume_q.popleft() if sess.resume_q
                    else sess.queue.popleft())
             sess.tasks[record_key(rec)] = asyncio.create_task(
