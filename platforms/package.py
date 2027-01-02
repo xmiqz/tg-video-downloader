@@ -212,7 +212,8 @@ def nas(source, files, arch, target, fnpack):
         for name in ("launch.html", "launch.js"):
             put(files, "ui/" + name, source.files["platforms/nas/" + name])
     else:
-        menu.update(type="iframe", protocol="http", port="8787", url="/")
+        menu.update(type="iframe", protocol="", gatewayPrefix="/app/TVD",
+                    gatewaySocket="app.sock", url="/app/TVD/")
     put(files, "ui/config", json_bytes({".url": {ENTRY: menu}}))
     for size in (16, 24, 32, 48, 64, 72, 256):
         put(files, f"ui/images/icon_{size}.png", icon(source, size))

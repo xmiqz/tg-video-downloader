@@ -16,6 +16,7 @@
 // ============================================================
 
 // ---------- ① 鉴权：桌面 Bearer 或浏览器会话 Cookie ----------
+const serviceRoot = globalThis.location?.pathname?.startsWith("/app/TVD/") ? "/app/TVD" : "";
 function readToken() {
   // 形如 #t=<token>；兼容与其他片段以 & 共存的情况，其余片段保持原样
   const m = location.hash.match(/[#&]t=([^&]*)/);
@@ -49,14 +50,14 @@ async function startBridge() {
     return;
   }
   try {
-    const resp = await fetch("/auth/status", { cache: "no-store" });
+    const resp = await fetch(serviceRoot + "/auth/status", { cache: "no-store" });
     const status = resp.ok ? await resp.json() : null;
     if (status && status.setup_required) {
-      location.replace("/setup");
+      location.replace(serviceRoot + "/setup");
       return;
     }
     if (!status || !status.authenticated) {
-      location.replace("/login");
+      location.replace(serviceRoot + "/login");
       return;
     }
   } catch (e) {
@@ -69,7 +70,7 @@ async function startBridge() {
 startBridge();
 
 function boot() {
-  const baseUrl = location.origin; // 页面与服务同源
+  const baseUrl = location.origin + serviceRoot; // 页面与服务同源
 
   // ---------- ② RPC：fetch POST /rpc ----------
   const RPC_TIMEOUT_DEFAULT_MS = 30000;
@@ -168,7 +169,7 @@ function boot() {
         body: JSON.stringify({ method: name, params: Array.from(args || []) }),
         signal: request.controller.signal,
       });
-      if (resp.status === 401 && !token) location.replace("/login");
+      if (resp.status === 401 && !token) location.replace(serviceRoot + "/login");
 
       let raw;
       try {
@@ -364,7 +365,7 @@ function boot() {
   // ---------- ④ WS：鉴权、白名单投递、断线指数退避重连 ----------
   const wsUrl =
     (location.protocol === "https:" ? "wss:" : "ws:") +
-    "//" + location.host + "/events";
+    "//" + location.host + serviceRoot + "/events";
 
   // 推送事件白名单：未列入的事件只 console.debug，绝不执行
   const EVENT_WHITELIST = {

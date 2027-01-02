@@ -73,7 +73,7 @@ import {
   el, createSegmented, createOverlay, createToaster,
 } from "../ui/index.js";
 import { stageEffectsReduced, setStageEffectsReduced, stageViewportProfile } from "../stage-preferences.js";
-import { logoutBrowser } from "../browser-session.js";
+import { logoutBrowser, serviceRoot } from "../browser-session.js";
 import { activeLanguage, applyTranslations, languageOptions, languagePreference, setLanguage, t } from "../i18n.js";
 
 // T17 手势增量：边缘返回与输入聚焦保持。
@@ -227,7 +227,7 @@ export function assetToken() {
 export function assetUrl(path) {
   const u = String(path || "");
   const tok = assetToken();
-  if (!tok) return u;
+  if (!tok) return u.startsWith("/wallpaper/") ? serviceRoot + u : u;
   return u + (u.indexOf("?") >= 0 ? "&" : "?") + "t=" + encodeURIComponent(tok);
 }
 
@@ -998,7 +998,7 @@ function buildDom() {
   root.append(versionCard);
   // This only reads the connected service, even on paired Android devices.
   if (typeof window.fetch === "function") {
-    window.fetch("/healthz", { cache: "no-store", redirect: "error" })
+    window.fetch(serviceRoot + "/healthz", { cache: "no-store", redirect: "error" })
       .then(response => response.ok ? response.json() : null)
       .then(info => {
         if (info?.version && !versionLabel.textContent) versionLabel.textContent = info.version;
@@ -1629,7 +1629,7 @@ async function uploadWallpaper(file) {
     const headers = { "content-type": file.type || "application/octet-stream" };
     const tok = assetToken();
     if (tok) headers.Authorization = "Bearer " + tok;
-    resp = await fetch("/wallpaper/upload?name=" + name, {
+    resp = await fetch(serviceRoot + "/wallpaper/upload?name=" + name, {
       method: "POST",
       body: file,
       headers: headers,

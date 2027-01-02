@@ -1,3 +1,4 @@
+import { serviceRoot } from "../browser-session.js";
 import { actionToastText } from "./action-toast-locale.js";
 import { playInline } from "../ui/inline-player.js";
 import { activeLanguage as editorLanguage } from "../i18n.js";
@@ -1816,7 +1817,7 @@ function openSheetEditor(taskId, options) {
       if (m) tokenHash = "#t=" + m[1];
     } catch (e) {}
   }
-  const directUrl = "/taskedit.html?id=" + encodeURIComponent(id) + tokenHash;
+  const directUrl = serviceRoot + "/taskedit.html?id=" + encodeURIComponent(id) + tokenHash;
   const hostMode = options.headless === true ? "headless" : "desktop";
   const notify = typeof options.notify === "function" ? options.notify : toast;
 
@@ -1842,7 +1843,7 @@ function openSheetEditor(taskId, options) {
             notify("error", "无法打开编辑页", "返回地址不在本站");
             return false;
           }
-          location.assign(target.href);
+          location.assign(serviceRoot + target.pathname + target.search + target.hash);
           return true;
         } catch (e) {
           notify("error", "无法打开编辑页", "返回地址无效");

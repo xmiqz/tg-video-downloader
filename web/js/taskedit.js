@@ -56,6 +56,7 @@ async function edConfirmAction(message,danger=false) {
 }
 function edNotice(message){return edQueueDialog(message);}
 
+const serviceRoot = globalThis.location?.pathname?.startsWith("/app/TVD/") ? "/app/TVD" : "";
 const TASK_ID = new URLSearchParams(location.search).get("id");
 
 const state = {
@@ -1493,7 +1494,7 @@ function edApplyBackdrop() {
   const q = tok ? "?t=" + encodeURIComponent(tok) : "";
   const paint = function (cur) {
     if (!cur || !cur.file) return;
-    const url = "/wallpaper/" + cur.file + q;
+    const url = serviceRoot + "/wallpaper/" + cur.file + q;
     if (typeof window._setBackdrop === "function") {
       window._setBackdrop(url, cur.lum);
     } else {

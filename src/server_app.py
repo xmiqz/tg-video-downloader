@@ -923,12 +923,12 @@ def create_app(config, *, engine, api, token="", auth=None,
     asset_prefix = _web_asset_prefix(web_dir)
     encoded_asset_prefix = asset_prefix.encode("ascii")
 
-    def web_document(name):
+    def web_document(request, name):
         path = pathlib.Path(web_dir, name)
         if not path.is_file():
             return Response(status_code=404, headers={"Cache-Control": "no-store"})
         body = _WEB_ASSET_ATTR.sub(
-            lambda m: m[1] + encoded_asset_prefix + b"/" + m[2],
+            lambda m: m[1] + request.scope.get("tvd_prefix", b"") + encoded_asset_prefix + b"/" + m[2],
             path.read_bytes(),
         )
         # A new loopback port starts with empty browser storage. Supply only
@@ -947,7 +947,7 @@ def create_app(config, *, engine, api, token="", auth=None,
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         ancestor = None
         if fnos_desktop and config.auth_required and not config.desktop_mode:
-            ancestor = _fnos_frame_origin(request)
+            ancestor = "'self'" if request.scope.get("tvd_prefix") else _fnos_frame_origin(request)
         if not ancestor:
             response.headers.setdefault("X-Frame-Options", "DENY")
             ancestor = "'none'"
@@ -1088,15 +1088,15 @@ def create_app(config, *, engine, api, token="", auth=None,
                 return RedirectResponse("/setup", status_code=303)
             if not _session_valid(request, auth):
                 return RedirectResponse("/login", status_code=303)
-        return web_document("index.html")
+        return web_document(request, "index.html")
 
     @app.get("/setup")
-    async def setup_page():
+    async def setup_page(request: Request):
         if auth is None:
             return RedirectResponse("/", status_code=303)
         if auth.configured:
             return RedirectResponse("/login", status_code=303)
-        return web_document("setup.html")
+        return web_document(request, "setup.html")
 
     @app.get("/login")
     async def login_page(request: Request):
@@ -1106,13 +1106,13 @@ def create_app(config, *, engine, api, token="", auth=None,
             return RedirectResponse("/setup", status_code=303)
         if _session_valid(request, auth):
             return RedirectResponse("/", status_code=303)
-        return web_document("setup.html")
+        return web_document(request, "setup.html")
 
     @app.api_route("/index.html", methods=["GET", "HEAD"])
     @app.api_route("/setup.html", methods=["GET", "HEAD"])
     @app.api_route("/taskedit.html", methods=["GET", "HEAD"])
     async def direct_web_document(request: Request):
-        return web_document(request.url.path.lstrip("/"))
+        return web_document(request, request.url.path.lstrip("/"))
 
     @app.get("/storage/smb/destinations")
     async def smb_destinations(request: Request):
@@ -1970,7 +1970,7 @@ def _make_listener(host, port):
     return listener
 
 
-def start_in_thread(config, *, fnos_desktop=False):
+def start_in_thread(config, *, fnos_desktop=False, gateway=None):
     """Start the service in a background thread for the Windows shell."""
     config = config.normalized()
     token = secrets.token_urlsafe(24)
@@ -1978,6 +1978,8 @@ def start_in_thread(config, *, fnos_desktop=False):
     try:
         app = create_app(config, engine=engine, api=api, token=token, auth=auth,
                          fnos_desktop=fnos_desktop)
+        if gateway is not None and not (fnos_desktop and config.auth_required and not config.desktop_mode):
+            raise ValueError("The gateway requires an authenticated fnOS service")
         listener = _make_listener(config.host, config.port)
     except Exception:
         _stop_engine_loop(engine)
@@ -1990,8 +1992,11 @@ def start_in_thread(config, *, fnos_desktop=False):
         api.base_url = base_url
         api.token = token
 
+    sockets = [listener]
+    if gateway is not None:
+        sockets.append(gateway.listener)
     uv_config = uvicorn.Config(
-        app,
+        gateway.wrap(app) if gateway is not None else app,
         host=config.host,
         port=actual_port,
         log_level="warning",
@@ -2009,7 +2014,7 @@ def start_in_thread(config, *, fnos_desktop=False):
 
     def _serve():
         try:
-            server.run(sockets=[listener])
+            server.run(sockets=sockets)
         except Exception:
             log.exception("server thread failed")
 

@@ -1,3 +1,4 @@
+import { serviceRoot } from "../browser-session.js";
 import { t as qaText } from "../i18n.js";
 // ============================================================
 // views/login.js — T11 登录视图（v2.2 W4-a）
@@ -894,7 +895,7 @@ async function loadBuildFoot() {
   if (buildFootLoaded || (!$.buildFoot && !$.buildFootAcct)) return;
   buildFootLoaded = true;
   try {
-    const resp = await fetch("/auth/status", { cache: "no-store" });
+    const resp = await fetch(serviceRoot + "/auth/status", { cache: "no-store" });
     if (!resp.ok) return;
     const st = await resp.json();
     const browser = hasBrowserSession(st);

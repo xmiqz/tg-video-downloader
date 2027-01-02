@@ -1,3 +1,4 @@
+export const serviceRoot = globalThis.location?.pathname?.startsWith("/app/TVD/") ? "/app/TVD" : "";
 // Web administrator session and Telegram accounts are deliberately separate.
 export function hasBrowserSession(status) {
   return status?.ok === true && status.auth_required === true &&
@@ -8,7 +9,7 @@ export async function logoutBrowser({
   send = globalThis.fetch,
   redirect = (path) => globalThis.location.replace(path),
 } = {}) {
-  const response = await send("/auth/logout", {
+  const response = await send(serviceRoot + "/auth/logout", {
     method: "POST",
     credentials: "same-origin",
     cache: "no-store",
@@ -19,5 +20,5 @@ export async function logoutBrowser({
     throw new Error("退出此浏览器失败，请重试。");
   }
   const phone = globalThis.navigator?.userAgent?.includes(" TVDPhone/3.2");
-  redirect(phone ? "/login#device-logout" : "/login");
+  redirect(serviceRoot + (phone ? "/login#device-logout" : "/login"));
 }

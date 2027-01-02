@@ -1,3 +1,10 @@
+import { serviceRoot } from "./browser-session.js";
+
+// Keep setup and login transitions relative to the current installation.
+const location = {
+  get pathname() { return globalThis.location.pathname.slice(serviceRoot.length); },
+  replace(path) { globalThis.location.replace(serviceRoot + path); },
+};
 import { activeLanguage, languageOptions, languagePreference, setLanguage, t, tr } from "./i18n.js";
 import { buildLabel, projectLink, PROJECT_LINK_LABEL } from "./build-label.js";
 
@@ -182,7 +189,7 @@ function busy(form, on, label) {
 }
 
 async function jsonFetch(url, body) {
-  const resp = await fetch(url, {
+  const resp = await fetch(serviceRoot + url, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -200,7 +207,7 @@ async function jsonFetch(url, body) {
 }
 
 async function rpc(method, ...params) {
-  const resp = await fetch("/rpc", {
+  const resp = await fetch(serviceRoot + "/rpc", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -233,7 +240,7 @@ async function continueAfterAdmin() {
 async function init() {
   let status;
   try {
-    const resp = await fetch("/auth/status", { cache: "no-store" });
+    const resp = await fetch(serviceRoot + "/auth/status", { cache: "no-store" });
     status = await resp.json();
     renderFoot(status);
   } catch (e) {

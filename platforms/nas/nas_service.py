@@ -5,6 +5,7 @@ during restart and upgrade. Power loss may leave the socket inode behind.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import http.client
 import json
@@ -67,6 +68,86 @@ def _status(path):
     return result
 
 
+class FnGateway:
+    """The dedicated Unix listener is the only trusted fnOS ingress."""
+
+    prefix = "/app/TVD"
+
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        # Called under the service lock. Never replace a regular file or link.
+        try:
+            if not stat.S_ISSOCK(self.path.lstat().st_mode):
+                raise RuntimeError("Unexpected gateway socket file")
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.listener.bind(str(self.path))
+            self.listener.listen(128)
+        except BaseException:
+            self.listener.close()
+            raise
+        return self
+
+    def __exit__(self, *_):
+        self.listener.close()
+        self.path.unlink(missing_ok=True)
+
+    def wrap(self, app):
+        from starlette.datastructures import Headers, MutableHeaders
+        from starlette.responses import PlainTextResponse
+        from starlette.requests import cookie_parser
+        from server_auth import COOKIE_NAME
+
+        async def route(scope, receive, send):
+            if scope.get("server") != (str(self.path), None):
+                return await app(scope, receive, send)
+            headers = Headers(scope=scope)
+            uid = headers.get("x-trim-userid", "")
+            path = scope["path"]
+            if (not uid.isascii() or not uid.isdecimal() or len(uid) > 20
+                    or headers.getlist("x-trim-userid") != [uid]
+                    or headers.getlist("x-trim-isadmin") != ["true"]
+                    or not (path == self.prefix or path.startswith(self.prefix + "/"))
+                    or ".." in path.split("/") or chr(92) in path):
+                if scope["type"] == "websocket":
+                    return await send({"type": "websocket.close", "code": 1008})
+                return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
+            # Isolate TVD cookies from the desktop, direct port and other admins.
+            cookie = "tvd_fn_" + uid
+            session = cookie_parser(headers.get("cookie", "")).get(cookie, "")
+            path = path[len(self.prefix):] or "/"
+            scope = dict(scope, path=path, raw_path=path.encode(), client=("fn-" + uid, 0),
+                         tvd_prefix=self.prefix.encode(), headers=list(scope["headers"]))
+            clean = MutableHeaders(scope=scope)
+            for key in ("cookie", "authorization", "x-trim-username", "x-trim-userid",
+                        "x-trim-isadmin", "x-forwarded-for", "x-forwarded-host"):
+                if key in clean:
+                    del clean[key]
+            if session and session.isascii() and all(c.isalnum() or c in "._-" for c in session):
+                clean["cookie"] = COOKIE_NAME + "=" + session
+
+            async def respond(message):
+                if message["type"] == "http.response.start":
+                    out = MutableHeaders(scope=message)
+                    target = out.get("location", "")
+                    if target.startswith("/"):
+                        out["location"] = self.prefix + target
+                    if "set-cookie" in out:
+                        value = out["set-cookie"]
+                        if not value.startswith(COOKIE_NAME + "="):
+                            raise RuntimeError("Unexpected gateway cookie")
+                        value = value.replace(COOKIE_NAME + "=", cookie + "=", 1)
+                        out["set-cookie"] = value.replace("Path=/", "Path=" + self.prefix + "/")
+                await send(message)
+            return await app(scope, receive, respond)
+        return route
+
+
 def _serve(directory, path):
     import server_app
     from server_config import load_runtime_config
@@ -100,26 +181,29 @@ def _serve(directory, path):
         listener.settimeout(0.5)
         try:
             stamp = json.loads((ROOT / "version.json").read_bytes())
-            handle = server_app.start_in_thread(config, fnos_desktop=stamp["target"] == "fpk")
-            try:
-                while not stop:
-                    try:
-                        client, _ = listener.accept()
-                    except TimeoutError:
-                        continue
-                    with client:
-                        client.settimeout(2)
+            fnos = stamp["target"] == "fpk"
+            gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock") if fnos else None
+            with gateway if gateway else contextlib.nullcontext():
+                handle = server_app.start_in_thread(config, fnos_desktop=fnos, gateway=gateway)
+                try:
+                    while not stop:
                         try:
-                            request = client.recv(16)
-                            if request == b"stop":
-                                stop = True
-                                client.sendall(b"stopping")
-                            elif request == b"status":
-                                client.sendall(b"ready" if _healthy() else b"unhealthy")
-                        except OSError:
+                            client, _ = listener.accept()
+                        except TimeoutError:
                             continue
-            finally:
-                handle.shutdown()
+                        with client:
+                            client.settimeout(2)
+                            try:
+                                request = client.recv(16)
+                                if request == b"stop":
+                                    stop = True
+                                    client.sendall(b"stopping")
+                                elif request == b"status":
+                                    client.sendall(b"ready" if _healthy() else b"unhealthy")
+                            except OSError:
+                                continue
+                finally:
+                    handle.shutdown()
         finally:
             path.unlink(missing_ok=True)
     return 0
