@@ -815,8 +815,29 @@ def _set_session_cookie(response, auth, session_token, *, max_age=None,
     return response
 
 
+def _dsm_frame_origin(request):
+    """Only DSM on the exact service hostname and default desktop port."""
+    endpoint = request.scope.get("server")
+    if not endpoint:
+        return None
+    host = request.headers.get("host", "")
+    if request.scope.get("scheme") == "https":
+        # The package TLS portal preserves Host. Only a loopback proxy
+        # supplies the HTTPS scheme, never a direct remote client.
+        name, _, port = host.partition(":")
+        if (endpoint[0] == "127.0.0.1" and port == str(endpoint[1] + 1)
+                and re.fullmatch(r"[a-z0-9-]+(?:[.][a-z0-9-]+)*", name)):
+            return f"https://{name}:5001"
+        return None
+    return _lan_desktop_origin(request, 5000)
+
+
 def _fnos_frame_origin(request):
-    """Allow only the local fnOS desktop on the same LAN address as the FPK."""
+    return _lan_desktop_origin(request, 5666)
+
+
+def _lan_desktop_origin(request, port):
+    """Allow only the local desktop on the same private IPv4 address."""
     from ipaddress import IPv4Address
 
     endpoint = request.scope.get("server")
@@ -832,13 +853,13 @@ def _fnos_frame_origin(request):
     if not (address.packed[0] == 10 or address.packed[:2] == bytes((192, 168))
             or (address.packed[0] == 172 and 16 <= address.packed[1] <= 31)):
         return None
-    return f"http://{address}:5666"
+    return f"http://{address}:{port}"
 
 
 def create_app(config, *, engine, api, token="", auth=None,
                smb_registry: SmbDestinationRegistry | None = None,
                smb_connector: SmbConnector | None = None,
-               preview_thumbnail_provider=None, fnos_desktop=False):
+               preview_thumbnail_provider=None, fnos_desktop=False, dsm_desktop=False):
     """Build the ASGI app without taking ownership of the process lifecycle."""
     config = config.normalized()
     core.configure_data_dir(config.data_dir)
@@ -948,6 +969,8 @@ def create_app(config, *, engine, api, token="", auth=None,
         ancestor = None
         if fnos_desktop and config.auth_required and not config.desktop_mode:
             ancestor = "'self'" if request.scope.get("tvd_prefix") else _fnos_frame_origin(request)
+        elif dsm_desktop and config.auth_required and not config.desktop_mode:
+            ancestor = _dsm_frame_origin(request)
         if not ancestor:
             response.headers.setdefault("X-Frame-Options", "DENY")
             ancestor = "'none'"
@@ -1970,14 +1993,14 @@ def _make_listener(host, port):
     return listener
 
 
-def start_in_thread(config, *, fnos_desktop=False, gateway=None):
+def start_in_thread(config, *, fnos_desktop=False, gateway=None, dsm_desktop=False):
     """Start the service in a background thread for the Windows shell."""
     config = config.normalized()
     token = secrets.token_urlsafe(24)
     config, engine, api, auth = _prepare_runtime(config)
     try:
         app = create_app(config, engine=engine, api=api, token=token, auth=auth,
-                         fnos_desktop=fnos_desktop)
+                         fnos_desktop=fnos_desktop, dsm_desktop=dsm_desktop)
         if gateway is not None and not (fnos_desktop and config.auth_required and not config.desktop_mode):
             raise ValueError("The gateway requires an authenticated fnOS service")
         listener = _make_listener(config.host, config.port)
@@ -1997,6 +2020,7 @@ def start_in_thread(config, *, fnos_desktop=False, gateway=None):
         sockets.append(gateway.listener)
     uv_config = uvicorn.Config(
         gateway.wrap(app) if gateway is not None else app,
+        forwarded_allow_ips="127.0.0.1" if dsm_desktop else None,
         host=config.host,
         port=actual_port,
         log_level="warning",

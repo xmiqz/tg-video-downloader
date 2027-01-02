@@ -239,7 +239,9 @@ def _serve(directory, path):
                 gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock",
                                     _desktop_origins())
             with gateway if gateway else contextlib.nullcontext():
-                handle = server_app.start_in_thread(config, fnos_desktop=fnos, gateway=gateway)
+                handle = server_app.start_in_thread(
+                    config, fnos_desktop=fnos, gateway=gateway,
+                    dsm_desktop=stamp["target"] == "spk")
                 try:
                     while not stop:
                         try:

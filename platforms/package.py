@@ -232,15 +232,17 @@ def macos(source, files):
 
 def nas(source, files, arch, target, fnpack):
     dsm = target == "spk"
-    menu = {"type": "url", "title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
+    menu = {"title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
+    entry = "SYNO.SDS.App.TVD.Instance" if dsm else ENTRY
     if dsm:
-        menu.update(url="webman/3rdparty/TVD/launch.html")
-        for name in ("launch.html", "launch.js"):
-            put(files, "ui/" + name, source.files["platforms/nas/" + name])
+        port = 8787
+        menu.update(type="app", appWindow=entry, allowMultiInstance=False, hidden=False)
+        script = source.files["platforms/nas/desktop.js"].replace(b"@PORT@", str(port).encode())
+        put(files, "ui/TVD.js", script)
     else:
         menu.update(type="iframe", protocol="", gatewayPrefix="/app/TVD",
                     gatewaySocket="app.sock", url="/app/TVD/")
-    put(files, "ui/config", json_bytes({".url": {ENTRY: menu}}))
+    put(files, "ui/config", json_bytes({("TVD.js" if dsm else ".url"): {entry: menu}}))
     for size in (16, 24, 32, 48, 64, 72, 256):
         put(files, f"ui/images/icon_{size}.png", icon(source, size))
     privilege = json_bytes({"defaults": {"run-as": "package"}})
@@ -252,8 +254,20 @@ def nas(source, files, arch, target, fnpack):
                     version=f"{VERSION}-{source.sequence}", thirdparty="yes",
                     maintainer="TVD contributors", os_min_ver="7.0-40000",
                     arch="x86_64" if arch == "x86_64" else "armv8",
-                    dsmuidir="ui", dsmappname=ENTRY, dsmapplaunchname=ENTRY,
-                    adminport="8787", adminprotocol="http", checkport="yes")
+                    dsmuidir="ui", dsmappname=entry, dsmapplaunchname=entry,
+                    install_dep_packages="WebStation>=3.0.0-0214",
+                    adminport=str(port), adminprotocol="http", checkport="yes")
+        # Web Station owns the TLS listener and removes it with the package.
+        headers = {"Host": "$http_host", "Upgrade": "$http_upgrade",
+                   "Connection": "$connection_upgrade", "X-Forwarded-Proto": "https",
+                   "X-Forwarded-For": "$remote_addr"}
+        service = dict(service="tvd", display_name="TVD", type="reverse_proxy",
+                       support_alias=False, support_server=True, icon="ui/images/icon_{0}.png",
+                       proxy_target=f"http://127.0.0.1:{port}", read_timeout=3600,
+                       proxy_headers=[dict(name=k, value=v) for k, v in headers.items()])
+        portal = dict(service="tvd", name="tvd", type="server", https_port=[port + 1])
+        put(wrapper, "conf/resource", json_bytes({"webservice": {
+            "services": [service], "portals": [portal], "pkg_dir_prepare": []}}))
         put(wrapper, "INFO", "".join(f'{k}="{v}"\n' for k, v in info.items()))
         put(wrapper, "conf/privilege", privilege)
         put(wrapper, "PACKAGE_ICON.PNG", icon(source, 64))
