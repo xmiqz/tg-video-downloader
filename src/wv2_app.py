@@ -623,7 +623,7 @@ class ShellWindow(wn.NativeWindow):
         if not self.is_aux:
             try:
                 from tvd_tray import Tray
-                self.tray = Tray(self.hwnd)
+                self.tray = Tray(self.hwnd, status=getattr(host_app, "tray_status", None))
             except (AttributeError, OSError):
                 # The normal minimize and close paths still work without Explorer.
                 self.tray = None
@@ -792,7 +792,9 @@ class _Interval(host.TimerHandle):
 class NativeHost(host.HostApp):
     """ctypes 直宿主系统 WebView2 的窗口宿主。"""
 
-    def __init__(self, data_dir, loader_path=None, debug=False, *, smb_panel_provider=None, smb_panel_closed=None, smb_panel_opened=None):
+    def __init__(self, data_dir, loader_path=None, debug=False, *, smb_panel_provider=None, smb_panel_closed=None, smb_panel_opened=None,
+                 tray_status=None):
+        self.tray_status = tray_status
         self._smb_panel_provider = smb_panel_provider
         self._smb_panel_closed = smb_panel_closed
         self._smb_panel_opened = smb_panel_opened

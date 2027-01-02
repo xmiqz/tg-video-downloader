@@ -18,7 +18,7 @@
 
 在设置的「服务版本」中点击「检查更新」，服务端会向 GitHub 查询最新正式版，并与当前服务版本比较。检查不会下载或安装程序。
 
-Windows 可从系统菜单最小化到托盘，便携程序可用[离线校验、更新和回滚](docs/portable-update.md)。[平台说明](docs/platforms.md)涵盖 Linux DEB、macOS 薄客户端、Android 手机、平板与 TV 配对，以及 DSM SPK 和 fnOS FPK。
+Windows 可从系统菜单最小化到托盘。右键单击托盘图标可查看当前任务数、处理中和已暂停的视频数。便携程序可用[离线校验、更新和回滚](docs/portable-update.md)。[平台说明](docs/platforms.md)涵盖 Linux DEB、macOS 薄客户端、Android 手机、平板与 TV 配对，以及 DSM SPK 和 fnOS FPK。
 
 在「新建下载」中按需加载视频封面，分别控制相似视频和疑似重复的合并。可以手动合并、拆分、恢复与选择实际下载的来源。在结果列表内筛选、排序、预览名称，再选择本机目录或已验证的 Windows SMB3 连接。
 

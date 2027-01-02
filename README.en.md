@@ -18,7 +18,7 @@ The [local control interface](docs/control-plane.md) provides a JSON CLI and an 
 
 In Settings, choose **Service version → Check for updates**. The server checks GitHub for the latest stable release and compares it with the running service. This does not download or install the application.
 
-Use the Windows system menu to minimize to the tray. Portable binaries support [offline verification, upgrades and rollback](docs/portable-update.md). The [platform guide](docs/platforms.md) covers Linux DEB, a macOS client, Android phone, tablet and TV pairing, DSM SPK and fnOS FPK.
+Use the Windows system menu to minimize to the tray. Right-click the tray icon to see active task counts and how many videos are processing or paused. Portable binaries support [offline verification, upgrades and rollback](docs/portable-update.md). The [platform guide](docs/platforms.md) covers Linux DEB, a macOS client, Android phone, tablet and TV pairing, DSM SPK and fnOS FPK.
 
 In New Download, load thumbnails on demand, group matches and suspected duplicates independently, split or restore groups and choose the actual source. Filter and order results, preview names, then select a local folder or a verified Windows SMB3 connection.
 

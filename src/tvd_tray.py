@@ -9,6 +9,7 @@ WM_SYSCOMMAND = 0x0112
 WM_TRAY = 0x8000 + 42
 TO_TRAY = 0x1D20
 RESTORE, EXIT = 1, 2
+MF_GRAYED, MF_SEPARATOR = 0x0001, 0x0800
 ICON_ID = 1
 NIM_ADD, NIM_DELETE, NIM_SETVERSION = 0, 2, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 1, 2, 4, 128
@@ -55,17 +56,19 @@ class Windows:
 
 
 class Tray:
-    def __init__(self, hwnd, api=None):
+    def __init__(self, hwnd, api=None, *, status=None):
         self.api = api or Windows()
         self.hwnd = hwnd
         self.hidden = False
         self.in_menu = False
         self.destroyed = False
         self.taskbar_created = self.api.register("TaskbarCreated")
+        self.status = status
+        self.language = self.api.language() & 1023
         self.labels = {
             4: ("最小化到托盘(&T)", "打开下载器(&O)", "退出下载器(&X)"),
             17: ("トレイに格納(&T)", "ダウンローダーを開く(&O)", "終了(&X)"),
-        }.get(self.api.language() & 1023, ("Minimize to &tray", "&Open downloader", "E&xit downloader"))
+        }.get(self.language, ("Minimize to &tray", "&Open downloader", "E&xit downloader"))
         self.data = NotifyIcon()
         self.data.cbSize = c.sizeof(NotifyIcon)
         self.data.hWnd = hwnd
@@ -102,6 +105,21 @@ class Tray:
         self.api.show(self.hwnd, SW_RESTORE if self.api.iconic(self.hwnd) else SW_SHOW)
         self.api.foreground(self.hwnd)
 
+    def _status_text(self):
+        idle, active, unavailable = {
+            4: ("当前无下载任务", "任务 {0} · 处理中 {1} · 已暂停 {2}", "下载状态暂不可用"),
+            17: ("実行中のダウンロードなし", "タスク {0} · 処理中 {1} · 一時停止 {2}", "ダウンロード状況を取得できません"),
+        }.get(self.language, ("No active downloads", "Tasks {0} · Processing {1} · Paused {2}",
+                               "Download status unavailable"))
+        try:
+            tasks, busy, paused = self.status()
+            if not all(type(n) is int and n >= 0 for n in (tasks, busy, paused)):
+                return unavailable
+            return active.format(tasks, busy, paused) if tasks else idle
+        except Exception:
+            # Status is optional. Always keep Restore and Exit accessible.
+            return unavailable
+
     def _menu(self, pos):
         if self.in_menu:
             return
@@ -111,6 +129,8 @@ class Tray:
             return
         self.in_menu = True
         try:
+            if self.status is not None and self.api.append(menu, MF_GRAYED, 0, self._status_text()):
+                self.api.append(menu, MF_SEPARATOR, 0, None)
             if not (self.api.append(menu, 0, RESTORE, self.labels[1])
                     and self.api.append(menu, 0, EXIT, self.labels[2])):
                 self.restore()

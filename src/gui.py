@@ -3606,6 +3606,14 @@ def _hold_desktop_profile(path):
     atexit.register(close, handle)
 
 
+def _tray_status():
+    # Read only the live registry and constant-time counters. A full session
+    # snapshot would walk every media item on the native window thread.
+    sessions = tuple(core.ACTIVE_SESSIONS.values())
+    return (len(sessions), sum(len(s.ctls) for s in sessions),
+            sum(len(s.paused) for s in sessions))
+
+
 def main():
     if sys.platform != "win32":
         sys.stderr.write("v2.0 原生壳仅支持 Windows 桌面系统。\n")
@@ -3656,6 +3664,7 @@ def main():
             api._desktop_smb_profiles = None
         host_app = wv2_app.NativeHost(
             os.path.join(str(core.DATA_DIR), "wv2"),
+            tray_status=_tray_status,
             smb_panel_provider=lambda: api._desktop_smb_profiles,
             smb_panel_opened=lambda: handle.push_event("smb_panel_opened", [{}]),
             smb_panel_closed=lambda: handle.push_event("smb_profiles_changed", [{}]))
