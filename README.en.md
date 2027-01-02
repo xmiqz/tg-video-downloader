@@ -8,17 +8,17 @@
 
 **English** · [简体中文](README.md) · [日本語](README.ja.md)
 
-[Stable download](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [Container images](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [Changelog](CHANGELOG.md)
+[Stable download](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [v3.1.0](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0) · [Container images](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [Changelog](CHANGELOG.md)
 
 </div>
 
-## 3.1.1 development build
+## 3.1.1 release candidate
 
 In New Download, load thumbnails on demand, group matches and suspected duplicates independently, split or restore groups and choose the actual source. Filter and order results, preview names, then select a local folder or a verified Windows SMB3 connection.
 
 Returning or reloading preserves valid choices. On Windows, **Save choices** keeps a draft for 24 hours. **Restore choices** runs a fresh search and restores unchanged items for review. Downloads require confirmation. The stage shows 30 seconds of speed history. [Media details and interpolated copies](docs/media.md) are available for completed local videos.
 
-This branch is built from source. Download links point to published versions.
+The download link points to the stable release. Pause tasks, exit the app and back up your configuration and data before testing the candidate. [Release notes](release-notes/v3.1.1-rc.1.md)
 
 On Windows, launch the GUI with `--data-dir "ABSOLUTE_LOCAL_DIRECTORY"` to reuse an existing profile. Close any other instance first. The login remains in that directory while authorization is valid. Run the terminal binary with `--version` to see the version and build.
 
@@ -66,14 +66,14 @@ Choose stable or RC in [Releases](https://github.com/xmiqz/tg-video-downloader/r
 
 ## Docker / NAS
 
-Use [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml), which defaults to the stable release. Select the desired image with the environment variable.
+Use [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0/compose.yaml), which defaults to the stable release. Select the desired image with the environment variable.
 
 | Tag | Purpose |
 | --- | --- |
 | `latest` / `stable` | Tracks stable releases |
 | `rc` | Tracks release candidates |
-| `v3.1.0-rc.3` | Pinned 3.1 pre-release |
-| `v3.0.2` | Pinned stable 3.0.2 |
+| `v3.1.1-rc.1` | Pinned 3.1.1 pre-release |
+| `v3.1.0` | Pinned stable 3.1.0 |
 
 ~~~sh
 export TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:latest

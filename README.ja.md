@@ -8,17 +8,17 @@
 
 [English](README.en.md) · [简体中文](README.md) · **日本語**
 
-[安定版](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [コンテナイメージ](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [変更履歴](CHANGELOG.md)
+[安定版](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [v3.1.0](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0) · [コンテナイメージ](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [変更履歴](CHANGELOG.md)
 
 </div>
 
-## 3.1.1 開発版
+## 3.1.1 リリース候補版
 
 新規ダウンロード画面で必要なサムネイルを読み込み、同じ動画と重複の可能性がある動画を別々にまとめられます。手動での結合、分割、復元とダウンロード元の選択に対応します。絞り込み、並べ替え、名前の確認後に、ローカルフォルダーまたは Windows で確認済みの SMB3 接続を選びます。
 
 画面に戻ったときと再読み込み時に有効な選択を引き継ぎます。Windows の「選択を保存」は24時間有効です。再起動後に「前回の選択を復元」で再検索し、変更のない項目を復元します。ダウンロードは確認後に開始します。ステージで直近30秒の速度履歴を確認できます。[メディア情報と補間コピー](docs/media.md)は保存済みのローカル動画で利用できます。
 
-この開発版はソースからビルドします。ダウンロードリンクは公開済みのバージョンを参照します。
+ダウンロードリンクは安定版を指します。候補版を試す前にタスクを一時停止し、アプリを終了して設定とデータをバックアップしてください。 [リリースノート](release-notes/v3.1.1-rc.1.md)
 
 Windows の GUI は `--data-dir "既存のローカルディレクトリの絶対パス"` で起動できます。先に他のインスタンスを終了してください。認証が有効な間は同じディレクトリでログイン状態を引き継げます。端末版では `--version` でバージョンとビルド番号を確認できます。
 
@@ -66,14 +66,14 @@ Windows の GUI は `--data-dir "既存のローカルディレクトリの絶�
 
 ## Docker / NAS
 
-[compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml) を取得します。既定は安定版で、環境変数でイメージを指定できます。
+[compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0/compose.yaml) を取得します。既定は安定版で、環境変数でイメージを指定できます。
 
 | タグ | 用途 |
 | --- | --- |
 | `latest` / `stable` | 安定版の追跡タグ |
 | `rc` | リリース候補の追跡タグ |
-| `v3.1.0-rc.3` | 3.1 固定のプレリリース |
-| `v3.0.2` | 3.0.2 固定の安定版 |
+| `v3.1.1-rc.1` | 3.1.1 固定のプレリリース |
+| `v3.1.0` | 3.1.0 固定の安定版 |
 
 ~~~sh
 export TGVD_IMAGE=ghcr.io/xmiqz/tg-video-downloader:latest

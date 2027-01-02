@@ -8,17 +8,17 @@
 
 [English](README.en.md) · **简体中文** · [日本語](README.ja.md)
 
-[稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [3.1 RC](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0-rc.3) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
+[稳定版下载](https://github.com/xmiqz/tg-video-downloader/releases/latest) · [v3.1.0](https://github.com/xmiqz/tg-video-downloader/releases/tag/v3.1.0) · [容器镜像](https://github.com/xmiqz/tg-video-downloader/pkgs/container/tg-video-downloader) · [更新日志](CHANGELOG.md)
 
 </div>
 
-## 3.1.1 开发版
+## 3.1.1 发布候选版
 
 在「新建下载」中按需加载视频封面，分别控制相似视频和疑似重复的合并。可以手动合并、拆分、恢复与选择实际下载的来源。在结果列表内筛选、排序、预览名称，再选择本机目录或已验证的 Windows SMB3 连接。
 
 返回列表和刷新页面会保留有效的选择。Windows 桌面版还可主动「保留选择」24 小时。重启后点「恢复上次选择」，重新搜索并核对未变化的条目。不会自动下载。下载舞台支持查看最近 30 秒的速度历史。[媒体信息与补帧副本](docs/media.md)适用于本地已完成的视频。
 
-公开下载链接仍指向已发布版本。开发版通过源码构建，尚未发布。
+下载链接指向正式版。试用候选版前请暂停任务、退出应用并备份配置与数据目录。 [发布说明](release-notes/v3.1.1-rc.1.md)
 
 Windows 图形版可用 `--data-dir "本机数据目录的绝对路径"` 打开已有目录。先退出其他实例。登录凭据留在该目录，授权有效时可以继续使用。终端版运行 `--version` 可查看程序版本与构建号。
 
@@ -66,14 +66,14 @@ Windows 图形版可用 `--data-dir "本机数据目录的绝对路径"` 打开�
 
 ## Docker / NAS
 
-使用 [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.0.2/compose.yaml)，默认正式版；可通过环境变量选择镜像。
+使用 [compose.yaml](https://github.com/xmiqz/tg-video-downloader/blob/v3.1.0/compose.yaml)，默认正式版；可通过环境变量选择镜像。
 
 | 标签 | 说明 |
 | --- | --- |
 | `latest` / `stable` | 正式版跟踪标签 |
 | `rc` | 预发布跟踪标签 |
-| `v3.1.0-rc.3` | 3.1 固定预发布版本 |
-| `v3.0.2` | 3.0.2 固定正式版本 |
+| `v3.1.1-rc.1` | 3.1.1 固定预发布版本 |
+| `v3.1.0` | 3.1.0 固定正式版本 |
 
 ~~~sh
 # 正式版部署（从 compose.yaml 所在目录）
