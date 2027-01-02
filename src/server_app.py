@@ -970,7 +970,7 @@ def create_app(config, *, engine, api, token="", auth=None,
         if fnos_desktop and config.auth_required and not config.desktop_mode:
             ancestor = "'self'" if request.scope.get("tvd_prefix") else _fnos_frame_origin(request)
         elif dsm_desktop and config.auth_required and not config.desktop_mode:
-            ancestor = _dsm_frame_origin(request)
+            ancestor = "'self'" if request.scope.get("tvd_prefix") else _dsm_frame_origin(request)
         if not ancestor:
             response.headers.setdefault("X-Frame-Options", "DENY")
             ancestor = "'none'"
@@ -2001,8 +2001,8 @@ def start_in_thread(config, *, fnos_desktop=False, gateway=None, dsm_desktop=Fal
     try:
         app = create_app(config, engine=engine, api=api, token=token, auth=auth,
                          fnos_desktop=fnos_desktop, dsm_desktop=dsm_desktop)
-        if gateway is not None and not (fnos_desktop and config.auth_required and not config.desktop_mode):
-            raise ValueError("The gateway requires an authenticated fnOS service")
+        if gateway is not None and not ((fnos_desktop or dsm_desktop) and config.auth_required and not config.desktop_mode):
+            raise ValueError("The gateway requires an authenticated NAS service")
         listener = _make_listener(config.host, config.port)
     except Exception:
         _stop_engine_loop(engine)
@@ -2020,7 +2020,7 @@ def start_in_thread(config, *, fnos_desktop=False, gateway=None, dsm_desktop=Fal
         sockets.append(gateway.listener)
     uv_config = uvicorn.Config(
         gateway.wrap(app) if gateway is not None else app,
-        forwarded_allow_ips="127.0.0.1" if dsm_desktop else None,
+        forwarded_allow_ips=("127.0.0.1" if gateway is None else "") if dsm_desktop else None,
         host=config.host,
         port=actual_port,
         log_level="warning",

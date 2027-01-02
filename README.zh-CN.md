@@ -20,7 +20,7 @@
 
 Windows 可从系统菜单最小化到托盘。右键单击托盘图标可查看当前任务数、处理中和已暂停的视频数。便携程序可用[离线校验、更新和回滚](docs/portable-update.md)。[平台说明](docs/platforms.md)涵盖 Linux DEB、macOS 薄客户端、Android 手机、平板与 TV 配对，以及 DSM SPK 和 fnOS FPK。
 
-群晖桌面窗口依赖 Web Station。默认 HTTP 服务使用 8787，套件申请 HTTPS 8788 供加密桌面使用。
+DSM 7.2 起默认由套件注册同源桌面路径 `/app/TVD/`，复用 DSM 的域名、端口和证书。移动端仍可直连 HTTP 8787。DSM 7.0/7.1 兼容包依赖 Web Station 和额外的 HTTPS 8788 端口。
 
 在「新建下载」中按需加载视频封面，分别控制相似视频和疑似重复的合并。可以手动合并、拆分、恢复与选择实际下载的来源。在结果列表内筛选、排序、预览名称，再选择本机目录或已验证的 Windows SMB3 连接。
 

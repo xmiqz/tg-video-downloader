@@ -80,8 +80,10 @@ def _desktop_origins():
             for key in ("tvd_desktop_primary", "tvd_desktop_alternate") if os.environ.get(key)]
 
 
-class FnGateway:
-    """The dedicated Unix listener is the only trusted fnOS ingress."""
+class DesktopGateway:
+    """Only requests arriving through the package socket enter the desktop adapter."""
+
+    dsm = False
 
     prefix = "/app/TVD"
 
@@ -114,6 +116,10 @@ class FnGateway:
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             self.listener.bind(str(self.path))
+            if self.dsm:
+                # DSM nginx runs outside the package account. This socket accepts
+                # ordinary authenticated TVD requests, never a DSM login assertion.
+                self.path.chmod(0o666)
             self.listener.listen(128)
         except BaseException:
             self.listener.close()
@@ -142,6 +148,24 @@ class FnGateway:
             hosts = headers.getlist("host")
             authority = hosts[0].lower() if len(hosts) == 1 else ""
             origin = origins[0].lower() if len(origins) == 1 else ""
+            if self.dsm:
+                proto = headers.get("x-forwarded-proto", "")
+                valid = (proto in ("http", "https") and
+                         (not origins or origin == proto + "://" + authority))
+                cookie = "tvd_dsm"
+                client = headers.get("x-real-ip", "")
+                from ipaddress import ip_address
+                try:
+                    client = str(ip_address(client))
+                except ValueError:
+                    valid = False
+            else:
+                valid = (uid.isascii() and uid.isdecimal() and len(uid) <= 20
+                         and headers.getlist("x-trim-userid") == [uid]
+                         and headers.getlist("x-trim-isadmin") == ["true"])
+                cookie = "tvd_fn_" + uid
+                client = "fn-" + uid
+                proto = "https" if origin.startswith("https://") else "http"
             # Some fnOS gateways replace Host on the private socket. Only
             # restore explicitly configured authorities, never forwarded input.
             if authority and origin in self.desktop_origins:
@@ -158,26 +182,24 @@ class FnGateway:
                             or scope.get("method") not in ("GET", "HEAD"))
             if (not authority or ((origins or needs_origin)
                                   and origin not in ("http://" + authority, "https://" + authority))
-                    or not uid.isascii() or not uid.isdecimal() or len(uid) > 20
-                    or headers.getlist("x-trim-userid") != [uid]
-                    or headers.getlist("x-trim-isadmin") != ["true"]
+                    or not valid
                     or not (path == self.prefix or path.startswith(self.prefix + "/"))
                     or ".." in path.split("/") or chr(92) in path):
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 return await PlainTextResponse("Forbidden", 403)(scope, receive, send)
             # Isolate TVD cookies from the desktop, direct port and other admins.
-            cookie = "tvd_fn_" + uid
             session = cookie_parser(headers.get("cookie", "")).get(cookie, "")
             path = path[len(self.prefix):] or "/"
-            scope = dict(scope, path=path, raw_path=path.encode(), client=("fn-" + uid, 0),
+            scope = dict(scope, path=path, raw_path=path.encode(), client=(client, 0),
                          tvd_prefix=self.prefix.encode(), headers=list(scope["headers"]))
-            if origin.startswith("https://"):
+            if proto == "https":
                 scope["scheme"] = "wss" if scope["type"] == "websocket" else "https"
             clean = MutableHeaders(scope=scope)
             clean["host"] = authority
             for key in ("cookie", "authorization", "x-trim-username", "x-trim-userid",
-                        "x-trim-isadmin", "x-forwarded-for", "x-forwarded-host"):
+                        "x-trim-isadmin", "x-forwarded-for", "x-forwarded-host",
+                        "x-real-ip", "x-forwarded-proto", "forwarded"):
                 if key in clean:
                     del clean[key]
             if session and session.isascii() and all(c.isalnum() or c in "._-" for c in session):
@@ -198,6 +220,14 @@ class FnGateway:
                 await send(message)
             return await app(scope, receive, respond)
         return route
+
+
+class FnGateway(DesktopGateway):
+    pass
+
+
+class DsmGateway(DesktopGateway):
+    dsm = True
 
 
 def _serve(directory, path):
@@ -238,6 +268,11 @@ def _serve(directory, path):
             if fnos:
                 gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock",
                                     _desktop_origins())
+            elif stamp["target"] == "spk" and (ROOT / "dsm/tvd.conf").is_file():
+                parent = directory.parent
+                if parent.stat().st_mode & 0o022:
+                    raise RuntimeError("Unsafe package socket directory")
+                gateway = DsmGateway(parent / "tvd.sock")
             with gateway if gateway else contextlib.nullcontext():
                 handle = server_app.start_in_thread(
                     config, fnos_desktop=fnos, gateway=gateway,
@@ -285,7 +320,17 @@ def manage(operation, state):
         raise SystemExit("Invalid package data permissions.")
     path = directory / ".control.sock"
     if operation == "serve":
-        return _serve(directory, path)
+        try:
+            return _serve(directory, path)
+        except PermissionError:
+            return 77
+        except ImportError:
+            return 70
+        except OSError as exc:
+            import errno
+            return 75 if exc.errno == errno.EADDRINUSE else 74
+        except (ValueError, RuntimeError):
+            return 78
     if operation == "stop":
         if _stopped(directory):
             return 0
@@ -302,7 +347,12 @@ def manage(operation, state):
     if current == b"ready":
         return 0
     if operation == "status":
-        return 3 if current == b"absent" else 1
+        # DSM status 1 means a dead process with a stale PID file.
+        # This supervisor has no PID file. A busy or mismatched worker
+        # cannot be identified as either stopped or ready.
+        if current == b"absent":
+            return 3
+        return 4 if os.environ.get("SYNOPKG_PKGDEST") else 1
     if current == b"unexpected":
         print("TVD is already running with an unexpected identity. "
               "Stop the previous package before upgrading.", file=sys.stderr)
@@ -318,8 +368,13 @@ def manage(operation, state):
     deadline = started + timeout
     warned = False
     while time.monotonic() < deadline:
-        if child.poll() is not None:
-            print("TVD exited during startup. Check the data directory and port 8787.",
+        code = child.poll()
+        if code is not None:
+            # Only fixed categories go to the DSM log, never exception text,
+            # environment variables, file paths or account data.
+            reason = {70: "import", 74: "I/O", 75: "address in use",
+                      77: "permission", 78: "configuration or runtime"}.get(code, "worker")
+            print(f"TVD startup failed ({reason}, exit {code}, port {PORT}).",
                   file=sys.stderr)
             return 1
         if _status(path) == b"ready":

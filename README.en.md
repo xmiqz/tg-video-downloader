@@ -20,7 +20,7 @@ In Settings, choose **Service version → Check for updates**. The server checks
 
 Use the Windows system menu to minimize to the tray. Right-click the tray icon to see active task counts and how many videos are processing or paused. Portable binaries support [offline verification, upgrades and rollback](docs/portable-update.md). The [platform guide](docs/platforms.md) covers Linux DEB, a macOS client, Android phone, tablet and TV pairing, DSM SPK and fnOS FPK.
 
-The DSM window requires Web Station. The package uses HTTP port 8787 and requests HTTPS port 8788 for secure desktops.
+On DSM 7.2 and later the default package registers `/app/TVD/` on the DSM origin, sharing its hostname, port and certificate. Mobile clients can still use HTTP 8787. The DSM 7.0/7.1 compatibility build requires Web Station and an additional HTTPS port 8788.
 
 In New Download, load thumbnails on demand, group matches and suspected duplicates independently, split or restore groups and choose the actual source. Filter and order results, preview names, then select a local folder or a verified Windows SMB3 connection.
 

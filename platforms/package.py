@@ -230,14 +230,19 @@ def macos(source, files):
     return output.getvalue()
 
 
-def nas(source, files, arch, target, fnpack):
+def nas(source, files, arch, target, fnpack, *, dsm_webstation=False):
     dsm = target == "spk"
     menu = {"title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
     entry = "SYNO.SDS.App.TVD.Instance" if dsm else ENTRY
     if dsm:
         port = 8787
         menu.update(type="app", appWindow=entry, allowMultiInstance=False, hidden=False)
-        script = source.files["platforms/nas/desktop.js"].replace(b"@PORT@", str(port).encode())
+        script = source.files["platforms/nas/desktop.js"]
+        if dsm_webstation:
+            script = script.replace(b"@PORT@", str(port).encode())
+        else:
+            script = script.replace(b"@PORT@", b"")
+            put(files, "dsm/tvd.conf", source.files["platforms/nas/tvd.conf"])
         put(files, "ui/TVD.js", script)
     else:
         menu.update(type="iframe", protocol="", gatewayPrefix="/app/TVD",
@@ -257,17 +262,24 @@ def nas(source, files, arch, target, fnpack):
                     dsmuidir="ui", dsmappname=entry, dsmapplaunchname=entry,
                     install_dep_packages="WebStation>=3.1.0",
                     adminport=str(port), adminprotocol="http", checkport="yes")
-        # Web Station owns the TLS listener and removes it with the package.
-        headers = {"Host": "$http_host", "Upgrade": "$http_upgrade",
-                   "Connection": "$connection_upgrade", "X-Forwarded-Proto": "https",
-                   "X-Forwarded-For": "$remote_addr"}
-        service = dict(service="tvd", display_name="TVD", type="reverse_proxy",
-                       support_alias=False, support_server=True, icon="ui/images/icon_{0}.png",
-                       proxy_target=f"http://127.0.0.1:{port}", read_timeout=3600,
-                       proxy_headers=[dict(name=k, value=v) for k, v in headers.items()])
-        portal = dict(service="tvd", name="tvd", type="server", https_port=[port + 1])
-        put(wrapper, "conf/resource", json_bytes({"webservice": {
-            "services": [service], "portals": [portal], "pkg_dir_prepare": []}}))
+        if not dsm_webstation:
+            info.pop("install_dep_packages")
+            info.update(os_min_ver="7.2-64570", instuninst_restart_services="nginx.service")
+            resource = {"web-config": {"nginx-static-config": {
+                "enable": [{"type": "dsm", "relpath": "dsm/tvd.conf"}]}}}
+            put(wrapper, "conf/resource", json_bytes(resource))
+        else:
+            # Web Station owns the TLS listener and removes it with the package.
+            headers = {"Host": "$http_host", "Upgrade": "$http_upgrade",
+                       "Connection": "$connection_upgrade", "X-Forwarded-Proto": "https",
+                       "X-Forwarded-For": "$remote_addr"}
+            service = dict(service="tvd", display_name="TVD", type="reverse_proxy",
+                           support_alias=False, support_server=True, icon="ui/images/icon_{0}.png",
+                           proxy_target=f"http://127.0.0.1:{port}", read_timeout=3600,
+                           proxy_headers=[dict(name=k, value=v) for k, v in headers.items()])
+            portal = dict(service="tvd", name="tvd", type="server", https_port=[port + 1])
+            put(wrapper, "conf/resource", json_bytes({"webservice": {
+                "services": [service], "portals": [portal], "pkg_dir_prepare": []}}))
         put(wrapper, "INFO", "".join(f'{k}="{v}"\n' for k, v in info.items()))
         put(wrapper, "conf/privilege", privilege)
         put(wrapper, "PACKAGE_ICON.PNG", icon(source, 64))
@@ -373,7 +385,11 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--fnpack", type=Path, help="Official fnpack executable for FPK validation")
     parser.add_argument("--release-tag", help="Existing 3.2 tag at HEAD, unsigned output only")
+    parser.add_argument("--dsm-webstation", action="store_true",
+                        help="Build the legacy DSM 7.0/7.1 Web Station variant")
     args = parser.parse_args()
+    if args.dsm_webstation and args.target != "spk":
+        parser.error("--dsm-webstation requires --target spk")
     if args.target == "fpk" and not args.fnpack:
         parser.error("Pass --fnpack for FPK builds")
     source = Source.current(args.release_tag)
@@ -384,10 +400,11 @@ def main():
         data = macos(source, files)
     else:
         data = nas(source, files, args.arch, args.target,
-                   args.fnpack.resolve() if args.fnpack else None)
+                   args.fnpack.resolve() if args.fnpack else None, dsm_webstation=args.dsm_webstation)
     ext = "zip" if args.target == "macos" else args.target
     args.out.mkdir(parents=True, exist_ok=True)
-    dest = args.out / f"TVD-{source.version}-{source.commit[:7]}-{args.target}-{args.arch}.{ext}"
+    variant = "spk-webstation" if args.dsm_webstation else args.target
+    dest = args.out / f"TVD-{source.version}-{source.commit[:7]}-{variant}-{args.arch}.{ext}"
     dest.write_bytes(data)
     metadata = source.stamp(args.target, args.arch)
     metadata.update(name=dest.name, size=len(data), sha256=hashlib.sha256(data).hexdigest(),

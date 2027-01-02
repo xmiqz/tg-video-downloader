@@ -5,8 +5,9 @@
     SYNO.namespace("SYNO.SDS.App.TVD");
     SYNO.SDS.App.TVD.Instance = Vue.extend({
         render(h) {
-            const service = new URL(location.origin);
-            service.port = String(Number("@PORT@") + (service.protocol === "https:" ? 1 : 0));
+            const legacyPort = Number("@PORT@");
+            const service = new URL(legacyPort ? "/" : "/app/TVD/", location.origin);
+            if (legacyPort) service.port = String(legacyPort + (service.protocol === "https:" ? 1 : 0));
             const frame = h("iframe", {
                 attrs: {
                     title: "TVD", src: service.href, referrerpolicy: "no-referrer",
