@@ -3,6 +3,7 @@
 UI, persistence, Telegram account and transfer dependencies are supplied by the
 composition root; this module does not import the legacy engine.
 """
+from tvd_scheduler import drain_transfers
 from tvd_models import (
     DownloadSessionResult, PlannedItem, Task, SessionSnapshot,
     transition_item,
@@ -275,6 +276,20 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     import collections
     if getattr(sess, "retry_copies", False) is True:
         return await _retry_copies(task, sess, deps)
+    try:
+        return await _run_transfers(client, task, sess, gui, lazy_statuses, deps)
+    except (Exception, asyncio.CancelledError) as exc:
+        if deps.active_sessions.get(task["id"]) is sess:
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            await deps.close_session(task["id"], "aborted" if cancelled else "error",
+                                     "未完成视频可随时继续" if cancelled else "下载会话异常结束")
+        raise
+    finally:
+        if sess.pool is not None:
+            sess.pool.stop_sampler()
+
+
+async def _run_transfers(client, task, sess, gui, lazy_statuses, deps):
     mon = sess.mon
     folder = pathlib.Path(task["folder"])
     planned_n = len(mon.entries)
@@ -335,28 +350,18 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     feeder_task = None
     feeder_done = lazy_statuses is None
 
-    # 队列准备期间不接管终端。预填失败时尚未进入调度器的清理区。
-    try:
-        if lazy_statuses is None:
-            todo = getattr(sess, "queue_source", None) or []
-            sess.records = {deps.record_key(it): it for it in todo}
-            sess.queue = collections.deque(todo)
-            for it in todo:
-                await mon.fill(it)
-            await mon.set_phase("downloading", "" if todo else "没有可下载条目")
-        else:
-            mon.fetching = True
-            await mon.set_phase("fetching", "", index=0, total=mon.fetch_total)
-    except (Exception, asyncio.CancelledError) as exc:
-        if deps.active_sessions.get(task["id"]) is sess:
-            if sess.pool is not None:
-                sess.pool.stop_sampler()
-            cancelled = isinstance(exc, asyncio.CancelledError)
-            await deps.close_session(task["id"], "aborted" if cancelled else "error",
-                                     "下载准备已取消" if cancelled else "下载队列准备失败")
-        raise
+    # 预填期间不接管终端，消息读取与下载在同一清理区启动。
+    if lazy_statuses is None:
+        todo = getattr(sess, "queue_source", None) or []
+        sess.records = {deps.record_key(it): it for it in todo}
+        sess.queue = collections.deque(todo)
+        for it in todo:
+            await mon.fill(it)
+        await mon.set_phase("downloading", "" if todo else "没有可下载条目")
+    else:
+        mon.fetching = True
+        await mon.set_phase("fetching", "", index=0, total=mon.fetch_total)
 
-    if lazy_statuses is not None:
         async def _tick_fetch(done, total):
             # 执行时再查：FloodWait 分支先调 _progress 再 enter_flood，
             # 排队时 phase 仍是 fetching；flood 期间组头归 enter_flood
@@ -406,7 +411,6 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
 
         sess.records = {}
         sess.queue = collections.deque()
-        feeder_task = asyncio.create_task(_feed())
 
     FINAL_LABEL = {"ok": "完成", "skipped": "已跳过",
                    "skip-exists": "已存在"}
@@ -663,11 +667,19 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
     try:
         if gui is None:
             keys.start()
+        if lazy_statuses is not None:
+            feeder_task = asyncio.create_task(_feed())
         await schedule()
         for item in interrupted:
             if sess.abort.is_set() or sess.fatal_error:
                 break
             await _create_copy(task, sess, item, deps)
+    except (Exception, asyncio.CancelledError):
+        # 外层任务被取消时调度器无法再处理 abort。等所有写入者退出后
+        # 才能释放会话，否则重试可能与旧下载同时写入同一文件。
+        sess.abort.set()
+        await drain_transfers(sess, feeder_task)
+        raise
     finally:
         heartbeat.cancel()
         # T25：让路巡检随 run 收尾取消（退出前打 loop=exit 生命周期行）；
@@ -677,10 +689,6 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         if yield_mgr is not None:
             yield_mgr.stop()
             await asyncio.sleep(0)
-        # T51：慢速采样任务随 run 收尾取消（与 open 的启动同生命周期）
-        _pool = getattr(sess, "pool", None)
-        if _pool is not None:
-            _pool.stop_sampler()
         keys.stop()
         if translate is not None:
             translate.cancel()
