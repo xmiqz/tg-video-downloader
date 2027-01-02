@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 
 from PIL import Image
-from runtime import PYTHON, runtime_files
+from runtime import PYTHON, SITE, runtime_files
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "3.2.0"
@@ -76,6 +76,30 @@ def put(files, name, data, mode=FILE):
     files[name] = (data.encode() if isinstance(data, str) else data, mode)
 
 
+def _dsm_import_cache(files):
+    """Avoid parsing large generated Telegram schemas on low-memory NAS units."""
+    import py_compile
+    import sys
+
+    if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+        raise RuntimeError("Build DSM packages with CPython 3.12 to match the bundled runtime")
+    # Keep source available. The target interpreter validates both bytecode
+    # magic and source hash before loading, including under python -I -B.
+    with tempfile.TemporaryDirectory() as temp:
+        for name, (source, _) in list(files.items()):
+            if not (name.startswith(SITE + "telethon/") and name.endswith(".py")
+                    and len(source) >= 160_000):
+                continue
+            path = Path(temp) / PurePosixPath(name).name
+            path.write_bytes(source)
+            compiled = py_compile.compile(
+                str(path), dfile=name, doraise=True, optimize=0,
+                invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+            )
+            target = PurePosixPath(name).parent / "__pycache__" / Path(compiled).name
+            put(files, str(target), Path(compiled).read_bytes())
+
+
 def payload(source, target, arch, cache, fetch):
     files = {}
     os_name = "macos" if target == "macos" else "linux"
@@ -100,6 +124,8 @@ def payload(source, target, arch, cache, fetch):
     put(files, script.split("/")[1], source.files["platforms/" + script])
     if target in ("deb", "macos"):
         put(files, "media_copies.py", source.files["platforms/desktop/media_copies.py"])
+    if target == "spk":
+        _dsm_import_cache(files)
     return files
 
 
