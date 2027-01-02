@@ -519,15 +519,17 @@ class Api:
         path = pathlib.Path(value).expanduser()
         if not path.is_absolute():
             path = core.DATA_DIR / path
+        if self.runtime_mode == "headless":
+            try:
+                taskport.check_download_root(path)
+            except (OSError, RuntimeError):
+                return None, "下载目录授权已失效"
         path = path.resolve()
         if self.runtime_mode != "headless":
             if create:
                 path.mkdir(parents=True, exist_ok=True)
             return path, ""
-        roots = tuple(
-            pathlib.Path(root).expanduser().resolve()
-            for root in (self.allowed_roots or (core.DATA_DIR,))
-        )
+        roots = tuple(taskport.available_roots(self.allowed_roots or (core.DATA_DIR,)))
         inside = False
         for root in roots:
             try:
@@ -2693,9 +2695,8 @@ class Api:
         can change after validation.
         """
         roots = []
-        for raw_root in (self.allowed_roots or (core.DATA_DIR,)):
+        for root in taskport.available_roots(self.allowed_roots or (core.DATA_DIR,)):
             try:
-                root = pathlib.Path(raw_root).expanduser().resolve()
                 if root.is_dir():
                     roots.append(root)
             except (OSError, ValueError, RuntimeError):
@@ -2899,8 +2900,7 @@ class Api:
         return self._wallpaper().set_save_history(enabled)
 
     def get_settings(self):
-        roots = [str(pathlib.Path(root).resolve())
-                 for root in (self.allowed_roots or ())]
+        roots = [str(root) for root in taskport.available_roots(self.allowed_roots or ())]
         profiles = getattr(self, "_desktop_smb_profiles", None)
         return {
             **({"smb_profiles": profiles.summary()} if profiles is not None

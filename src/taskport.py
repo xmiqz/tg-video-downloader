@@ -22,6 +22,46 @@ from tvd_models import (
     Task, TaskBundle, TaskBundleItem, TaskBundleTask, validate_task,
 )
 
+# NAS workers register canonical roots once before starting any API threads.
+_download_roots = {}
+
+
+def pin_download_root(folder):
+    try:
+        if (folder.resolve(strict=True) != folder or not folder.is_dir()
+                or not os.access(folder, os.R_OK | os.W_OK | os.X_OK)):
+            return False
+        info = folder.stat()
+        _download_roots[folder] = (info.st_dev, info.st_ino)
+        return True
+    except (OSError, RuntimeError):
+        return False
+
+
+def check_download_root(folder):
+    for root in _download_roots:
+        if folder.is_relative_to(root) and (not tuple(available_roots((root,)))
+                                            or not folder.resolve().is_relative_to(root)):
+            raise PermissionError("下载目录授权已失效")
+
+
+def available_roots(roots):
+    for raw in roots:
+        root = pathlib.Path(raw).expanduser()
+        try:
+            expected = _download_roots.get(root)
+            if expected is not None:
+                info = root.stat()
+                if ((info.st_dev, info.st_ino) != expected or root.resolve(strict=True) != root
+                        or not os.access(root, os.R_OK | os.W_OK | os.X_OK)):
+                    continue
+                yield root
+            else:
+                yield root.resolve()
+        except (OSError, RuntimeError):
+            continue
+
+
 BUNDLE_VERSION = 1
 # The shared RPC envelope limit is a transport constraint, not a task limit.
 RPC_BODY_LIMIT_BYTES = 1024 * 1024

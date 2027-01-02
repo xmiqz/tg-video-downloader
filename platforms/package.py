@@ -248,6 +248,7 @@ def dsm_folder_wizard(wrapper):
 
 
 def nas(source, files, arch, target, fnpack, *, dsm_webstation=False):
+    put(files, "nas_storage.py", source.files["platforms/nas/nas_storage.py"])
     dsm = target == "spk"
     menu = {"title": "TVD", "icon": "images/icon_{0}.png", "allUsers": False}
     entry = "SYNO.SDS.App.TVD.Instance" if dsm else ENTRY
@@ -285,6 +286,8 @@ def nas(source, files, arch, target, fnpack, *, dsm_webstation=False):
             info.update(os_min_ver="7.2-64570", instuninst_restart_services="nginx.service")
             resource = {"web-config": {"nginx-static-config": {
                 "enable": [{"type": "dsm", "relpath": "dsm/tvd.conf"}]}}}
+            resource["data-share"] = {"shares": [
+                {"name": "TVD-Downloads", "permission": {"rw": ["TVD"]}, "once": True}]}
             put(wrapper, "conf/resource", json_bytes(resource))
         else:
             # Web Station owns the TLS listener and removes it with the package.
@@ -327,7 +330,8 @@ exec "$SYNOPKG_PKGDEST/python/bin/python3.12" -I -B "$SYNOPKG_PKGDEST/dsm_folder
                     service_port="8787", checkport="true")
     put(wrapper, "manifest", "".join(f"{k}={v}\n" for k, v in manifest.items()))
     put(wrapper, "config/privilege", privilege)
-    put(wrapper, "config/resource", "{}\n")
+    put(wrapper, "config/resource", json_bytes({
+        "data-share": {"shares": [{"name": "TVD/downloads"}]}}))
     put(wrapper, "ICON.PNG", icon(source, 64))
     put(wrapper, "ICON_256.PNG", icon(source, 256))
     put(wrapper, "cmd/main", command, EXEC)

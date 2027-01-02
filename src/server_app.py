@@ -572,11 +572,12 @@ def _open_media(api, key, config, *, complete=False):
     if complete and (info.get("partial") or str(info["path"]).startswith(("\\\\", "//"))):
         raise FileNotFoundError
     path = pathlib.Path(info["path"])
+    taskport.check_download_root(path)
     # Task records can outlive a change to TGDL_ALLOWED_ROOTS.
     if taskport.is_reparse_point(path):
         raise FileNotFoundError
     path = path.resolve(strict=True)
-    roots = tuple(pathlib.Path(root).expanduser().resolve() for root in config.allowed_roots)
+    roots = tuple(taskport.available_roots(config.allowed_roots))
     if not config.desktop_mode and not any(path.is_relative_to(root) for root in roots):
         raise FileNotFoundError
     # Reject special files without blocking on FIFO open. O_NOFOLLOW and the

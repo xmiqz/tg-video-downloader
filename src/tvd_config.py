@@ -92,6 +92,7 @@ def get_download_root(cfg, *, default_root):
     """下载根目录：配置中可自定义，默认数据目录下 downloads"""
     raw = (cfg or {}).get("download_root")
     root = pathlib.Path(raw) if raw else default_root
+    taskport.check_download_root(root)
     root.mkdir(parents=True, exist_ok=True)
     return root
 

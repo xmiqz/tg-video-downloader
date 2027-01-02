@@ -1,5 +1,15 @@
 #!/bin/sh
 set -eu
+# DSM will also grant access to an existing share with the requested name.
+# Refuse visible collisions unless DSM already associated this share with TVD.
+if [ ! -L /var/packages/TVD/shares/TVD-Downloads ]; then
+    for entry in /volume[0-9]*/TVD-Downloads; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            echo "TVD-Downloads 已存在，请先确认共享文件夹归属。Share name in use." >&2
+            exit 1
+        fi
+    done
+fi
 folder="${wizard_tvd_download_root:-}"
 [ -n "$folder" ] || exit 0
 reject() {
