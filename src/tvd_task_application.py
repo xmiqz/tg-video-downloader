@@ -341,7 +341,7 @@ def item_file_info(task_id, src, mid, *, deps):
     if t is None:
         return {"ok": False}
     ti = deps.find_item(t, (src, int(mid)))
-    if ti is None:
+    if ti is None or ti.get("history_only") is True:
         return {"ok": False}
     try:
         p = taskport.resolve_item_path(t["folder"], ti["name"])
@@ -377,6 +377,9 @@ def items_file_info(task_id, *, deps, keys=None):
             if key not in remaining:
                 continue
             remaining.remove(key)
+        if ti.get("history_only") is True:
+            out[key] = {"exists": False, "partial": False}
+            continue
         try:
             p = taskport.resolve_item_path(folder, ti["name"])
             partial = pathlib.Path(str(p) + ".dl")
@@ -525,7 +528,7 @@ def scan_content_key(item):
 
 
 def can_retry_copy(item):
-    return (item.get("status") == "done" and
+    return (item.get("history_only") is not True and item.get("status") == "done" and
             item.get("interpolation") in ("pending", "cancelled", "failed", "conflict",
                                           "changed", "unavailable", "limit", "unsupported"))
 

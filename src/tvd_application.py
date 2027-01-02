@@ -204,7 +204,8 @@ def persist_download_item(task: Task, key, status: str, error=None, *, deps) -> 
 
 async def _create_copy(task, sess, item, deps):
     folder = pathlib.Path(task["folder"])
-    if not item or item.get("status") != "done" or item.get("interpolation") != "pending":
+    if (not item or item.get("history_only") is True or item.get("status") != "done"
+            or item.get("interpolation") != "pending"):
         return
     from tvd_item_media import scheduled_copy
     name = item["name"]
@@ -429,7 +430,8 @@ async def _run_transfers(client, task, sess, gui, lazy_statuses, deps):
 
     automatic = task.get("interpolate_downloads") is True and "smb_destination" not in task
     interrupted = [item for item in task["items"]
-                   if item.get("interpolation") == "pending" and item.get("status") == "done"
+                   if item.get("history_only") is not True
+                   and item.get("interpolation") == "pending" and item.get("status") == "done"
                    ] if automatic else []
 
     async def worker(it):

@@ -52,6 +52,9 @@ def apply_item_rename(task, ti, new_name=None, *, safe_name, split_name_stem,
     - 文件未落盘（未下载）：只登记 ti["rename"]（拟用新名），待下载
       完成由 apply_pending_rename 收口。
     返回 {"ok","renamed","name","error"}（不 print，P5）。"""
+    if ti.get("history_only") is True:
+        return {"ok": False, "renamed": False, "name": ti["name"],
+                "error": "原文件不存在，无法改名"}
     want = (new_name if new_name is not None else ti.get("rename", "")) or ""
     want = safe_name(str(want).strip(), "").strip()
     if not want:
@@ -104,7 +107,7 @@ def restore_item_names(task, keys, *, find_item, rename_on_disk):
     out = {"ok": True, "restored": 0, "skipped": 0, "errors": []}
     for key in keys:
         ti = find_item(task, (key[0], key[1]))
-        if ti is None:
+        if ti is None or ti.get("history_only") is True:
             out["skipped"] += 1
             continue
         if not ti.get("orig_name"):
@@ -171,6 +174,8 @@ def plan_move_files(task, new_path, *, norm_dir):
     new = norm_dir(new_path)
     plan, total_bytes = [], 0
     for ti in task["items"]:
+        if ti.get("history_only") is True:
+            continue
         name = taskport.validate_media_name(ti["name"])
         cands = [name, name + ".dl", name + ".dl.meta"]
         marker_prefix = name + ".dl.part"
@@ -478,7 +483,7 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
 def remove_task_media(task, keys, *, item_key, remove_items):
     """Best-effort local media and resume-artifact removal, then update task."""
     for ti in task["items"]:
-        if item_key(ti) in keys:
+        if item_key(ti) in keys and ti.get("history_only") is not True:
             try:
                 target = taskport.resolve_item_path(
                     task["folder"], ti["name"])

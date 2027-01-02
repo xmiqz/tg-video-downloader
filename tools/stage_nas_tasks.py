@@ -73,7 +73,7 @@ def remap(task, media, device, keep_cleaned):
         if item["status"] not in ("done", "exists"):
             continue
         if exists:
-            matched += 1
+            matched += int(item["size"] > 0)
             if item["size"] and target.stat().st_size != item["size"]:
                 raise Refusal("completed_size_mismatch")
         else:

@@ -456,7 +456,8 @@ class ItemMedia:
                 if not job:
                     raise MediaError("media_missing")
                 return preview_image(job, req.src, req.mid)
-            if "smb_destination" in task or items[0].get("status") not in ("done", "exists"):
+            if ("smb_destination" in task or items[0].get("history_only") is True
+                    or items[0].get("status") not in ("done", "exists")):
                 raise MediaError("media_missing")
             import av
             file, meta, name = open_item(req.key)
