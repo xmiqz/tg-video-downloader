@@ -332,34 +332,31 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
             f"重置 {r['reset']} 条，补登 {r['promote']} 条，"
             f"清理分片工件 {(r['markers'] + r['stale_work'])} 个")
 
-    # 磁盘检查的交互输入结束后再启动按键监听（现状语义）
-    if gui is None:
-        keys.start()
-
     feeder_task = None
     feeder_done = lazy_statuses is None
 
-    # ---- e. fetching（边读边下） / f. downloading（非 lazy 直接入队） ----
-    if lazy_statuses is None:
-        # 常规模式：记录已在内存（调用方经 sess.queue_source 传入），直接全部入队
-        todo = getattr(sess, "queue_source", None) or []
-        sess.records = {deps.record_key(it): it for it in todo}
-        sess.queue = collections.deque(todo)
-
-        async def _prefill():
+    # 队列准备期间不接管终端。预填失败时尚未进入调度器的清理区。
+    try:
+        if lazy_statuses is None:
+            todo = getattr(sess, "queue_source", None) or []
+            sess.records = {deps.record_key(it): it for it in todo}
+            sess.queue = collections.deque(todo)
             for it in todo:
                 await mon.fill(it)
-        await _prefill()
-        # T49 缺口 A：非 lazy 全程此前停在 disk_check，终态 done 会被转移表
-        # 拒绝；_prefill 后立即切 downloading（disk_check→downloading 合法），
-        # 空清单时也给出明确细节。
-        await mon.set_phase(
-            "downloading", "" if todo else "没有可下载条目")
-    else:
-        # 边读边下：后台分批拉取，取到一批补占位信息并立即入队
-        mon.fetching = True
-        await mon.set_phase("fetching", "", index=0, total=mon.fetch_total)
+            await mon.set_phase("downloading", "" if todo else "没有可下载条目")
+        else:
+            mon.fetching = True
+            await mon.set_phase("fetching", "", index=0, total=mon.fetch_total)
+    except (Exception, asyncio.CancelledError) as exc:
+        if deps.active_sessions.get(task["id"]) is sess:
+            if sess.pool is not None:
+                sess.pool.stop_sampler()
+            cancelled = isinstance(exc, asyncio.CancelledError)
+            await deps.close_session(task["id"], "aborted" if cancelled else "error",
+                                     "下载准备已取消" if cancelled else "下载队列准备失败")
+        raise
 
+    if lazy_statuses is not None:
         async def _tick_fetch(done, total):
             # 执行时再查：FloodWait 分支先调 _progress 再 enter_flood，
             # 排队时 phase 仍是 fetching；flood 期间组头归 enter_flood
@@ -664,6 +661,8 @@ async def run_download_session(client, task: Task, sess, *, gui=None,
         yield_mgr.start()
 
     try:
+        if gui is None:
+            keys.start()
         await schedule()
         for item in interrupted:
             if sess.abort.is_set() or sess.fatal_error:
