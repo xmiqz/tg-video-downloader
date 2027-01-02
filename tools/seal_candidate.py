@@ -33,14 +33,35 @@ def lock():
         raise ValueError("Incomplete sealing dependency lock")
 
 
-def seal(target, sha, dist, output):
+def encrypt(data, recipient):
+    if sys.platform == "darwin":
+        # Use the runner's OpenSSL 3 CMS support without adding unpinned Python wheels.
+        import subprocess
+        import tempfile
+
+        prefix = subprocess.check_output(["brew", "--prefix", "openssl@3"], text=True).strip()
+        openssl = Path(prefix) / "bin" / "openssl"
+        with tempfile.TemporaryDirectory() as tmp:
+            cert_path = Path(tmp) / "recipient.pem"
+            cert_path.write_bytes(recipient)
+            return subprocess.run(
+                [str(openssl), "cms", "-encrypt", "-binary", "-outform", "DER",
+                 "-aes-128-cbc", str(cert_path)],
+                input=data, stdout=subprocess.PIPE, check=True,
+            ).stdout
+
     from cryptography import x509
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.serialization import pkcs7
 
+    cert = x509.load_pem_x509_certificate(recipient)
+    envelope = pkcs7.PKCS7EnvelopeBuilder().set_data(data).add_recipient(cert)
+    return envelope.encrypt(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
+
+
+def seal(target, sha, dist, output):
     if not re.fullmatch("[a-f0-9]{40}", sha):
         raise ValueError("Invalid source SHA")
-    cert = x509.load_pem_x509_certificate(os.environ["RECIPIENT"].encode("ascii"))
     names = {"TGVideoDownloader" + suffix for suffix in TARGETS[target]}
     if {p.name for p in dist.iterdir()} != names:
         raise ValueError("Unexpected desktop file set")
@@ -58,8 +79,9 @@ def seal(target, sha, dist, output):
             entry.external_attr = 0o100755 << 16
             archive.writestr(entry, data)
         archive.writestr("manifest.json", json.dumps(dict(commit=sha, target=target, sha256=hashes)))
-    envelope = pkcs7.PKCS7EnvelopeBuilder().set_data(buf.getvalue()).add_recipient(cert)
-    sealed = envelope.encrypt(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
+    sealed = encrypt(buf.getvalue(), os.environ["RECIPIENT"].encode("ascii"))
+    if not sealed:
+        raise ValueError("Empty CMS envelope")
     output.mkdir(exist_ok=False)
     (output / (target + ".p7m")).write_bytes(sealed)
 

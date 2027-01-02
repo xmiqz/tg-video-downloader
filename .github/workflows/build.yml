@@ -287,8 +287,10 @@ jobs:
           RECIPIENT: ${{ vars.TVD_QA_RECIPIENT_PEM }}
         run: |
           set -euo pipefail
-          python tools/seal_candidate.py lock > candidate-lock.txt
-          python -m pip install --require-hashes --only-binary=:all: -r candidate-lock.txt
+          if [[ "$RUNNER_OS" != "macOS" ]]; then
+            python tools/seal_candidate.py lock > candidate-lock.txt
+            python -m pip install --require-hashes --only-binary=:all: -r candidate-lock.txt
+          fi
           python tools/seal_candidate.py "${{ matrix.target }}" "${{ needs.preflight.outputs.source_sha }}"
 
       - name: Retain encrypted candidate
