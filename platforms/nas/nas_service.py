@@ -109,7 +109,17 @@ class FnGateway:
             headers = Headers(scope=scope)
             uid = headers.get("x-trim-userid", "")
             path = scope["path"]
-            if (not uid.isascii() or not uid.isdecimal() or len(uid) > 20
+            # The socket is local even when the desktop uses TLS. Browser POSTs
+            # and WebSockets must identify the same origin as the gateway Host.
+            origins = headers.getlist("origin")
+            hosts = headers.getlist("host")
+            authority = hosts[0].lower() if len(hosts) == 1 else ""
+            origin = origins[0].lower() if len(origins) == 1 else ""
+            needs_origin = (scope["type"] == "websocket"
+                            or scope.get("method") not in ("GET", "HEAD"))
+            if (not authority or ((origins or needs_origin)
+                                  and origin not in ("http://" + authority, "https://" + authority))
+                    or not uid.isascii() or not uid.isdecimal() or len(uid) > 20
                     or headers.getlist("x-trim-userid") != [uid]
                     or headers.getlist("x-trim-isadmin") != ["true"]
                     or not (path == self.prefix or path.startswith(self.prefix + "/"))
@@ -123,6 +133,8 @@ class FnGateway:
             path = path[len(self.prefix):] or "/"
             scope = dict(scope, path=path, raw_path=path.encode(), client=("fn-" + uid, 0),
                          tvd_prefix=self.prefix.encode(), headers=list(scope["headers"]))
+            if origin.startswith("https://"):
+                scope["scheme"] = "wss" if scope["type"] == "websocket" else "https"
             clean = MutableHeaders(scope=scope)
             for key in ("cookie", "authorization", "x-trim-username", "x-trim-userid",
                         "x-trim-isadmin", "x-forwarded-for", "x-forwarded-host"):
