@@ -73,8 +73,20 @@ class FnGateway:
 
     prefix = "/app/TVD"
 
-    def __init__(self, path):
+    def __init__(self, path, desktop_origins=()):
+        from urllib.parse import urlsplit
+
         self.path = path
+        self.desktop_origins = {}
+        for value in desktop_origins:
+            parsed = urlsplit(value)
+            if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                    or parsed.username is not None or not value.isascii()
+                    or any(ord(c) <= 32 or ord(c) >= 127 or c in "\\,;*%" for c in value)
+                    or value != parsed.scheme + "://" + parsed.netloc
+                    or parsed.netloc.endswith(":") or parsed.port == 0):
+                raise ValueError("Invalid fnOS desktop origin")
+            self.desktop_origins[value.lower()] = parsed.netloc.lower()
 
     def __enter__(self):
         # Called under the service lock. Never replace a regular file or link.
@@ -115,6 +127,18 @@ class FnGateway:
             hosts = headers.getlist("host")
             authority = hosts[0].lower() if len(hosts) == 1 else ""
             origin = origins[0].lower() if len(origins) == 1 else ""
+            # Some fnOS gateways replace Host on the private socket. Only
+            # restore authorities pinned by the package, never forwarded input.
+            if authority and origin in self.desktop_origins:
+                pinned = self.desktop_origins[origin]
+                sites = headers.getlist("sec-fetch-site")
+                if ((authority in self.desktop_origins.values() and authority != pinned)
+                        or (sites and sites != ["same-origin"])):
+                    authority = ""
+                else:
+                    authority = pinned
+            elif origin and self.desktop_origins:
+                authority = ""
             needs_origin = (scope["type"] == "websocket"
                             or scope.get("method") not in ("GET", "HEAD"))
             if (not authority or ((origins or needs_origin)
@@ -136,6 +160,7 @@ class FnGateway:
             if origin.startswith("https://"):
                 scope["scheme"] = "wss" if scope["type"] == "websocket" else "https"
             clean = MutableHeaders(scope=scope)
+            clean["host"] = authority
             for key in ("cookie", "authorization", "x-trim-username", "x-trim-userid",
                         "x-trim-isadmin", "x-forwarded-for", "x-forwarded-host"):
                 if key in clean:
@@ -194,7 +219,13 @@ def _serve(directory, path):
         try:
             stamp = json.loads((ROOT / "version.json").read_bytes())
             fnos = stamp["target"] == "fpk"
-            gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock") if fnos else None
+            gateway = None
+            if fnos:
+                pins = ROOT / "fnos-origins.json"
+                origins = json.loads(pins.read_bytes()) if pins.exists() else []
+                if not isinstance(origins, list):
+                    raise ValueError("Expected a list of fnOS desktop origins")
+                gateway = FnGateway(Path(os.environ["TRIM_APPDEST"]) / "app.sock", origins)
             with gateway if gateway else contextlib.nullcontext():
                 handle = server_app.start_in_thread(config, fnos_desktop=fnos, gateway=gateway)
                 try:
