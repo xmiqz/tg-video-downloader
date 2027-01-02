@@ -313,6 +313,11 @@ def change_folder(task, new_path, move_files=False, progress=None, *,
     (i-1, n, 此前累计+本文件已拷, total_bytes, name)。done/bytes_done
     全程非递减，末帧即 (n, n, total_bytes, total_bytes)（最后文件的
     完成帧）。name 为 basename、超长截断 80 字符；回调异常 try 吞掉。"""
+    # SMB folder is the delivery spool, including any partial downloads.
+    # Reject even malformed metadata before touching the requested path.
+    if "smb_destination" in task:
+        return {"ok": False, "unchanged": True, "moved": [], "skipped": [],
+                "pending": [], "error": "SMB 任务的本地暂存目录和目标不能通过任务编辑修改。"}
     new_path = norm_dir(new_path)
     os.makedirs(new_path, exist_ok=True)
     old = norm_dir(task["folder"])

@@ -15,6 +15,9 @@ def text(message, *args):
 
 # Chinese source text → English, Japanese. Keep numbered arguments in sync.
 _MESSAGES = {
+    "SMB 保存位置已锁定": ("SMB destination locked", "SMB 保存先は変更できません"),
+    "任务设置（改名/并行）": ("Task settings (name, concurrency)", "タスク設定（名前・同時実行数）"),
+    "打开 SMB 本地暂存目录": ("Open local SMB staging folder", "SMB のローカル一時保存先を開く"),
     "\n本次处理 {0} 个；保存目录：{1}": ("\nItems: {0} | Destination: {1}", "\n対象：{0} 件｜保存先：{1}"),
     "!! 磁盘空间不足：需要约 {0}，仅剩 {1}": ("!! Not enough disk space. About {0} required, only {1} free.", "!! ディスク容量不足。約 {0} 必要ですが、空きは {1} です。"),
     "仍要开始下载吗？（y=继续，其他=取消）：": ("Start anyway? Enter y to continue or any other key to cancel: ", "続行しますか？（y で続行、それ以外でキャンセル）："),

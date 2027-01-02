@@ -4112,12 +4112,14 @@ def _tui_move_progress():
 
 
 async def task_edit_flow(client, task):
+    remote = "smb_destination" in task
     while True:
         cur_par = int(task.get("params", {}).get("parallel") or 1)
         opts = [
             ("1", _tr("修改显示名称：{0}", task['channel_title']), True),
             ("2", _tr("修改默认并行：{0} 路", cur_par), True),
-            ("3", _tr("修改保存目录：{0}", task['folder']), True),
+            ("3", _tr("SMB 保存位置已锁定") if remote else
+             _tr("修改保存目录：{0}", task['folder']), not remote),
             ("0", _tr("返回"), True),
         ]
         key = choose_menu(_tr("任务设置"), opts)
@@ -4127,7 +4129,7 @@ async def task_edit_flow(client, task):
             rename_task(task, ask(_tr("新的显示名称"), task["channel_title"]))
         elif key == "2":
             set_parallel(task, ask_int(_tr("默认并行路数（1-8）"), cur_par, 1, 8))
-        elif key == "3":
+        elif key == "3" and not remote:
             newp = ask(_tr("新保存目录（绝对路径）"), task["folder"])
             move = ask_yesno(_tr("把已下载文件一起搬过去"), False)
             if task["id"] in ACTIVE_SESSIONS:
@@ -4169,6 +4171,7 @@ async def task_edit_flow(client, task):
 
 
 async def task_menu(client, task, pool=None):
+    remote = "smb_destination" in task
     r = reconcile_task(task)
     if r["changed"]:
         save_task(task, force=True)
@@ -4196,9 +4199,11 @@ async def task_menu(client, task, pool=None):
             ("2", _tr("仅重试失败（{0}）", c['failed']), bool(c["failed"])),
             ("3", _tr("查看视频明细"), True),
             ("4", _tr("条目管理（状态/删除/打开）"), True),
-            ("5", _tr("任务设置（改名/并行/目录）"), True),
+            ("5", _tr("任务设置（改名/并行）") if remote else
+             _tr("任务设置（改名/并行/目录）"), True),
             ("6", _tr("追加视频"), True),
-            ("7", _tr("打开下载目录"), True),
+            ("7", _tr("打开 SMB 本地暂存目录") if remote else
+             _tr("打开下载目录"), True),
             ("8", _tr("删除任务记录（保留视频）"), True),
             ("0", _tr("返回上级"), True),
         ]
